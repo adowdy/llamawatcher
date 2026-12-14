@@ -241,10 +241,172 @@
     .pill.warn { color: var(--amber); border-color: rgba(245,158,11,0.45); background: var(--amber-dim); }
 
     main {
-      display: grid;
-      grid-template-rows: 1fr 270px;
+      display: flex;
+      flex-direction: column;
       min-height: 0;
       min-width: 0;
+    }
+    .view-config {
+      display: grid;
+      grid-template-rows: 1fr 270px;
+      flex: 1;
+      min-height: 0;
+    }
+    .nav-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: #0b101b;
+      padding: 3px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+    }
+    .nav-tab {
+      padding: 5px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .nav-tab:hover:not(:disabled) { color: var(--text); background: var(--panel-2); border-color: transparent; }
+    .nav-tab.active {
+      background: var(--accent-dim);
+      color: var(--accent);
+      border-color: rgba(56, 189, 248, 0.4);
+    }
+    .view-bench {
+      display: none;
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 16px 18px;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .bench-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .suite-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
+    }
+    .suite-item {
+      background: #0d1423;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .suite-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-weight: 600;
+    }
+    .suite-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .score-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+    }
+    .kpi-box {
+      background: #0d1423;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 10px 12px;
+    }
+    .kpi-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 22px; font-weight: 700; margin-top: 2px; font-family: var(--mono); }
+    .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 3px; font-family: var(--mono); }
+    .prog-track {
+      height: 7px;
+      border-radius: 999px;
+      background: #1a2438;
+      overflow: hidden;
+    }
+    .prog-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent), var(--green));
+      transition: width 0.25s ease;
+    }
+    table.bench-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    table.bench-table th {
+      text-align: left;
+      padding: 7px 8px;
+      color: var(--muted);
+      font-weight: 600;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    table.bench-table td {
+      padding: 7px 8px;
+      border-bottom: 1px solid rgba(36, 50, 77, 0.55);
+      vertical-align: top;
+    }
+    table.bench-table tr.clickable:hover { background: rgba(56, 189, 248, 0.06); cursor: pointer; }
+    table.bench-table tr.selected-row { background: rgba(56, 189, 248, 0.12); }
+    .flag-pill {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-family: var(--mono);
+      margin-right: 4px;
+      background: var(--red-dim);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.4);
+    }
+    .flag-pill.warn {
+      background: var(--amber-dim);
+      color: #fde68a;
+      border-color: rgba(245, 158, 11, 0.4);
+    }
+    .pass-pill { color: var(--green); font-weight: 600; }
+    .fail-pill { color: var(--red); font-weight: 600; }
+    .delta-pos { color: var(--green); font-family: var(--mono); font-size: 11px; }
+    .delta-neg { color: var(--red); font-family: var(--mono); font-size: 11px; }
+    .transcript-box {
+      margin-top: 6px;
+      padding: 8px 10px;
+      background: #070b12;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 220px;
+      overflow-y: auto;
+      color: #cbd5e1;
+    }
+    .pareto-wrap {
+      display: grid;
+      grid-template-columns: minmax(320px, 440px) 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    @media (max-width: 1100px) {
+      .pareto-wrap { grid-template-columns: 1fr; }
     }
     .editor-pane {
       display: flex;
@@ -367,12 +529,56 @@
       z-index: 50;
     }
     .toast.show { opacity: 1; transform: translateY(0); }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(7, 11, 18, 0.88);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 100;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: 100%;
+      max-width: 390px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal-card h2 { margin: 0; font-size: 17px; }
+    .form-field { display: flex; flex-direction: column; gap: 5px; }
+    .form-field label { font-size: 12px; color: var(--muted); }
+    .form-field input, select.ui-select {
+      background: #080c15;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+    }
+    select.ui-select { padding: 4px 8px; font-size: 12px; }
+    .form-field input:focus, select.ui-select:focus { border-color: var(--accent); }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
       <h1>LlamaWatcher</h1>
+      <div class="nav-tabs">
+        <button id="tabConfig" class="nav-tab active">Config &amp; Logs</button>
+        <button id="tabBench" class="nav-tab">Tests &amp; Benchmarks <span id="benchRunningDot" class="pill warn" style="display:none;">running</span></button>
+      </div>
       <span id="statusBadge" class="badge"><span class="dot"></span><span id="statusText">stopped</span></span>
       <div id="statusMeta" class="status-meta">No active llama-server</div>
     </div>
@@ -380,6 +586,8 @@
       <button id="btnStart" class="primary">Launch Selected</button>
       <button id="btnRestart">Restart</button>
       <button id="btnStop" class="danger">Stop</button>
+      <button id="btnAccount" class="small" style="display:none;" title="Change admin password">Password</button>
+      <button id="btnLogout" class="small" style="display:none;">Sign Out</button>
     </div>
   </header>
 
@@ -401,6 +609,7 @@
     </aside>
 
     <main>
+      <div id="viewConfig" class="view-config">
       <section class="editor-pane">
         <div class="pane-top">
           <div>
@@ -439,7 +648,154 @@
         </div>
         <div id="logsBody" class="logs-body"></div>
       </section>
+      </div>
+
+      <div id="viewBench" class="view-bench">
+        <div class="bench-card">
+          <div class="pane-top">
+            <div>
+              <div class="pane-title">Test Suites (Speed vs. Intelligence)</div>
+              <div id="benchTargetBanner" class="status-meta">Waiting for active server status...</div>
+            </div>
+            <div class="pane-actions">
+              <button id="btnReloadSuites" class="small" title="Reload custom YAML suites from suites/">Reload Suites</button>
+              <button id="btnRunAllBench" class="primary">Run Full Suite</button>
+              <button id="btnCancelBench" class="danger" style="display:none;">Cancel Run</button>
+            </div>
+          </div>
+          <div id="suiteGrid" class="suite-grid"></div>
+          <div id="benchProgressWrap" style="display:none;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;">
+              <span id="benchProgressTask" style="color:var(--accent);">Running...</span>
+              <span id="benchProgressCount" class="mono" style="color:var(--muted);">0 / 0</span>
+            </div>
+            <div class="prog-track"><div id="benchProgressFill" class="prog-fill" style="width:0%"></div></div>
+          </div>
+        </div>
+
+        <div id="benchDetailCard" class="bench-card" style="display:none;">
+          <div class="pane-top">
+            <div>
+              <div id="runDetailTitle" class="pane-title">Run Summary</div>
+              <div id="runDetailMeta" class="status-meta"></div>
+            </div>
+            <div id="runDetailFlags"></div>
+          </div>
+          <div id="runScoreGrid" class="score-grid"></div>
+          <div style="overflow-x:auto;">
+            <table class="bench-table">
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Category</th>
+                  <th>Result</th>
+                  <th>Score</th>
+                  <th>Wall</th>
+                  <th>TTFT</th>
+                  <th>pp / tg t/s</th>
+                  <th>Think %</th>
+                  <th>Flags</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="runTasksBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="pareto-wrap">
+          <div class="bench-card">
+            <div class="pane-top">
+              <div>
+                <div class="pane-title">Speed vs. Intelligence (Pareto)</div>
+                <div class="status-meta">Top-right = smartest &amp; fastest; smoke tests excluded by default</div>
+              </div>
+              <select id="paretoFilter" class="ui-select" title="Filter suites plotted on Pareto chart">
+                <option value="workloads">Real Workloads (no smoke)</option>
+                <option value="all">All Suites</option>
+              </select>
+            </div>
+            <div id="paretoChart"></div>
+          </div>
+
+          <div class="bench-card">
+            <div class="pane-top">
+              <div>
+                <div class="pane-title">Run History &amp; Config Comparisons</div>
+                <div class="status-meta">Click any run to inspect task breakdowns &amp; transcripts</div>
+              </div>
+              <button id="btnClearBenchHistory" class="small">Clear History</button>
+            </div>
+            <div style="overflow-x:auto;">
+              <table class="bench-table">
+                <thead>
+                  <tr>
+                    <th>When</th>
+                    <th>Config</th>
+                    <th>Suite</th>
+                    <th>Intel</th>
+                    <th>Speed</th>
+                    <th>Eff</th>
+                    <th>Value</th>
+                    <th>Wall</th>
+                    <th>tg t/s</th>
+                    <th>Think %</th>
+                    <th>Flags</th>
+                  </tr>
+                </thead>
+                <tbody id="benchHistoryBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
     </main>
+  </div>
+
+  <div id="authOverlay" class="modal-backdrop">
+    <form id="loginForm" class="modal-card" method="post" action="/api/auth/login">
+      <div>
+        <h2>Sign in to LlamaWatcher</h2>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;">Use your admin password (check startup logs for the first-run temporary password).</div>
+      </div>
+      <div id="loginError" class="alert error" style="display:none;"></div>
+      <div class="form-field">
+        <label for="loginUser">Username</label>
+        <input id="loginUser" name="username" type="text" value="admin" autocomplete="username" required />
+      </div>
+      <div class="form-field">
+        <label for="loginPass">Password</label>
+        <input id="loginPass" name="password" type="password" autocomplete="current-password" required />
+      </div>
+      <button type="submit" class="primary">Sign In</button>
+    </form>
+  </div>
+
+  <div id="pwdModal" class="modal-backdrop">
+    <form id="changePwdForm" class="modal-card" method="post" action="/api/auth/change-password">
+      <div>
+        <h2>Update Admin Password</h2>
+        <div id="pwdNotice" class="status-meta" style="margin-top:4px;white-space:normal;">Choose a new password (at least 10 characters) to save in your password manager.</div>
+      </div>
+      <div id="pwdError" class="alert error" style="display:none;"></div>
+      <input type="text" name="username" value="admin" autocomplete="username" style="display:none;" readonly />
+      <div class="form-field">
+        <label for="curPwd">Current Password</label>
+        <input id="curPwd" name="current_password" type="password" autocomplete="current-password" required />
+      </div>
+      <div class="form-field">
+        <label for="newPwd">New Password (min 10 chars)</label>
+        <input id="newPwd" name="new_password" type="password" autocomplete="new-password" minlength="10" required />
+      </div>
+      <div class="form-field">
+        <label for="confirmPwd">Confirm New Password</label>
+        <input id="confirmPwd" type="password" autocomplete="new-password" minlength="10" required />
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="btnCancelPwd" type="button">Later</button>
+        <button type="submit" class="primary">Save Password</button>
+      </div>
+    </form>
   </div>
 
   <div id="toast" class="toast"></div>
@@ -451,6 +807,18 @@
       dirty: false,
       status: { state: 'stopped' },
       previewTimer: null,
+      activeTab: 'config',
+      benchSuites: [],
+      benchActive: null,
+      benchHistory: [],
+      selectedRunId: null,
+      benchPollTimer: null,
+      expandedTasks: {},
+      paretoFilter: 'workloads',
+      authenticated: false,
+      mustChangePwd: false,
+      dashboardBooted: false,
+      sse: null,
     };
 
     const el = (id) => document.getElementById(id);
@@ -470,6 +838,10 @@
         ...opts,
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401 && !url.startsWith('/api/auth/')) {
+        setAuthUI(false, false);
+        throw new Error(data.error || 'Authentication required');
+      }
       if (!res.ok) {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
@@ -507,6 +879,7 @@
         el('statusMeta').textContent = st.health_detail || 'No active llama-server';
       }
       renderConfigList();
+      renderBenchSuites();
     }
 
     function escapeHtml(str) {
@@ -677,7 +1050,13 @@
     }
 
     function connectSSE() {
+      if (!state.authenticated) return;
+      if (state.sse) {
+        state.sse.close();
+        state.sse = null;
+      }
       const es = new EventSource('/api/logs/stream');
+      state.sse = es;
       es.onmessage = (ev) => {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'log' && msg.log) appendLogEntry(msg.log);
@@ -685,7 +1064,8 @@
       };
       es.onerror = () => {
         es.close();
-        setTimeout(connectSSE, 2000);
+        state.sse = null;
+        if (state.authenticated) setTimeout(connectSSE, 2000);
       };
     }
 
@@ -794,18 +1174,512 @@
       }
     });
 
-    (async function init() {
+    function switchTab(tab) {
+      state.activeTab = tab;
+      el('tabConfig').classList.toggle('active', tab === 'config');
+      el('tabBench').classList.toggle('active', tab === 'bench');
+      el('viewConfig').style.display = tab === 'config' ? 'grid' : 'none';
+      el('viewBench').style.display = tab === 'bench' ? 'flex' : 'none';
+      if (tab === 'bench') {
+        refreshBenchState();
+      }
+    }
+
+    el('tabConfig').onclick = () => switchTab('config');
+    el('tabBench').onclick = () => switchTab('bench');
+
+    function isBenchRunning() {
+      return state.benchActive && state.benchActive.status === 'running';
+    }
+
+    function renderFlags(flags) {
+      if (!flags || flags.length === 0) return '<span style="color:var(--muted);">-</span>';
+      return flags.map((f) => {
+        const cls = f === 'OVERTHINK' ? 'flag-pill warn' : 'flag-pill';
+        return `<span class="${cls}">${escapeHtml(f)}</span>`;
+      }).join('');
+    }
+
+    function renderBenchSuites() {
+      const healthy = state.status && state.status.state === 'healthy';
+      const running = isBenchRunning();
+      const banner = el('benchTargetBanner');
+      if (healthy) {
+        banner.innerHTML = `Target ready: <b>${escapeHtml(state.status.active_config_name || state.status.active_config_id)}</b> (${escapeHtml(state.status.endpoint_url || '')})`;
+      } else {
+        banner.textContent = 'Start a config and wait for healthy status before running tests.';
+      }
+
+      el('btnRunAllBench').disabled = !healthy || running || state.benchSuites.length === 0;
+      el('btnCancelBench').style.display = running ? 'inline-block' : 'none';
+      el('benchRunningDot').style.display = running ? 'inline-block' : 'none';
+
+      const grid = el('suiteGrid');
+      grid.innerHTML = '';
+      for (const s of state.benchSuites) {
+        const card = document.createElement('div');
+        card.className = 'suite-item';
+        card.innerHTML = `
+          <div>
+            <div class="suite-head">
+              <span>${escapeHtml(s.name)}</span>
+              <span class="pill">${escapeHtml(s.category)} · ${s.task_count} tasks · ${escapeHtml(s.estimated_duration)}</span>
+            </div>
+            <div class="suite-desc" style="margin-top:6px;">${escapeHtml(s.description)}</div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button class="small primary" ${(!healthy || running) ? 'disabled' : ''}>Run Suite</button>
+          </div>
+        `;
+        card.querySelector('button').onclick = () => startBench(s.id);
+        grid.appendChild(card);
+      }
+    }
+
+    function renderBenchProgress() {
+      const wrap = el('benchProgressWrap');
+      if (!isBenchRunning()) {
+        wrap.style.display = 'none';
+        return;
+      }
+      wrap.style.display = 'block';
+      const done = state.benchActive.progress_done || 0;
+      const total = Math.max(1, state.benchActive.progress_total || 1);
+      const pct = Math.min(100, Math.round((done / total) * 100));
+      el('benchProgressTask').textContent = state.benchActive.current_task || 'Running...';
+      el('benchProgressCount').textContent = `${done} / ${total}`;
+      el('benchProgressFill').style.width = `${pct}%`;
+    }
+
+    function getDisplayedRun() {
+      if (isBenchRunning()) return state.benchActive;
+      if (state.selectedRunId) {
+        const found = state.benchHistory.find((r) => r.run_id === state.selectedRunId);
+        if (found) return found;
+      }
+      return state.benchHistory[0] || state.benchActive || null;
+    }
+
+    function renderRunDetail() {
+      const run = getDisplayedRun();
+      const card = el('benchDetailCard');
+      if (!run) {
+        card.style.display = 'none';
+        return;
+      }
+      card.style.display = 'flex';
+      const sum = run.summary || {};
+      const when = run.started_at ? new Date(run.started_at).toLocaleString() : '';
+      el('runDetailTitle').textContent = `${run.suite_name || run.suite_id} — ${run.config_name || run.config_id} (${run.status})`;
+      el('runDetailMeta').textContent = `${when} · hash:${run.config_hash || '-'} · ${run.runtime_dir || ''} · ctx:${run.context_size || '-'}${run.model_reported ? ' · model:' + run.model_reported : ''}`;
+      el('runDetailFlags').innerHTML = renderFlags(sum.flags);
+
+      const intelColor = (sum.intelligence || 0) >= 80 ? 'var(--green)' : (sum.intelligence || 0) >= 50 ? 'var(--amber)' : 'var(--red)';
+      el('runScoreGrid').innerHTML = `
+        <div class="kpi-box">
+          <div class="kpi-label">Intelligence</div>
+          <div class="kpi-val" style="color:${intelColor}">${(sum.intelligence ?? 0).toFixed(1)}</div>
+          <div class="kpi-sub">${sum.passed_tasks || 0}/${sum.total_tasks || 0} tasks passed</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Value Score</div>
+          <div class="kpi-val" style="color:var(--accent)">${(sum.value_score ?? 0).toFixed(1)}</div>
+          <div class="kpi-sub">Intel × Speed × Efficiency</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Speed &amp; Latency</div>
+          <div class="kpi-val">${(sum.speed_score ?? 0).toFixed(1)}</div>
+          <div class="kpi-sub">${(sum.total_wall_sec ?? 0).toFixed(1)}s · ${sum.avg_gen_tps || 0} tg t/s · TTFT ${sum.avg_ttft_ms || 0}ms</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Thinking Efficiency</div>
+          <div class="kpi-val">${((sum.efficiency ?? 1) * 100).toFixed(0)}%</div>
+          <div class="kpi-sub">${sum.reasoning_overhead_pct || 0}% think (${sum.total_reasoning_tokens || 0} / ${(sum.total_reasoning_tokens || 0) + (sum.total_content_tokens || 0)} tok)</div>
+        </div>
+      `;
+
+      const tbody = el('runTasksBody');
+      tbody.innerHTML = '';
+      for (const t of (run.tasks || [])) {
+        const tr = document.createElement('tr');
+        const rowKey = `${run.run_id}:${t.id}`;
+        const expanded = !!state.expandedTasks[rowKey];
+        tr.innerHTML = `
+          <td><b>${escapeHtml(t.name)}</b><div style="font-size:11px;color:var(--muted);margin-top:2px;">${escapeHtml(t.detail)}</div></td>
+          <td><span class="pill">${escapeHtml(t.category)}</span></td>
+          <td>${t.passed ? '<span class="pass-pill">PASS</span>' : '<span class="fail-pill">FAIL</span>'}</td>
+          <td class="mono">${(t.score ?? 0).toFixed(1)}</td>
+          <td class="mono">${((t.wall_time_ms || 0) / 1000).toFixed(2)}s</td>
+          <td class="mono">${t.ttft_ms || 0}ms</td>
+          <td class="mono">${t.prompt_tps || 0} / ${t.gen_tps || 0}</td>
+          <td class="mono">${Math.round((t.reasoning_ratio || 0) * 100)}%</td>
+          <td>${renderFlags(t.flags)}</td>
+          <td><button class="small">${expanded ? 'Hide' : 'Inspect'}</button></td>
+        `;
+        tr.querySelector('button').onclick = () => {
+          state.expandedTasks[rowKey] = !state.expandedTasks[rowKey];
+          renderRunDetail();
+        };
+        tbody.appendChild(tr);
+
+        if (expanded) {
+          const dtr = document.createElement('tr');
+          dtr.innerHTML = `<td colspan="10"><div class="transcript-box">${escapeHtml(t.transcript || '(no transcript captured)')}</div></td>`;
+          tbody.appendChild(dtr);
+        }
+      }
+    }
+
+    function isSmokeRun(r) {
+      return r.suite_category === 'smoke' || r.suite_id === 'smoke-fast';
+    }
+
+    function syncParetoFilterOptions() {
+      const sel = el('paretoFilter');
+      if (!sel) return;
+      const cur = state.paretoFilter || 'workloads';
+      const suiteIds = new Set();
+      for (const s of state.benchSuites) {
+        if (s.category !== 'smoke' && s.id !== 'smoke-fast') suiteIds.add(s.id);
+      }
+      for (const r of state.benchHistory) {
+        if (!isSmokeRun(r) && r.suite_id) suiteIds.add(r.suite_id);
+      }
+      const opts = [
+        '<option value="workloads">Real Workloads (no smoke)</option>',
+        '<option value="all">All Suites (incl. smoke)</option>',
+      ];
+      for (const sid of Array.from(suiteIds).sort()) {
+        opts.push(`<option value="${escapeHtml(sid)}">${escapeHtml(sid)}</option>`);
+      }
+      sel.innerHTML = opts.join('');
+      sel.value = [...sel.options].some((o) => o.value === cur) ? cur : 'workloads';
+      state.paretoFilter = sel.value;
+    }
+
+    function renderParetoChart() {
+      syncParetoFilterOptions();
+      const container = el('paretoChart');
+      const filterVal = state.paretoFilter || 'workloads';
+      const runs = state.benchHistory.filter((r) => {
+        if (r.status !== 'completed' || !(r.tasks || []).length) return false;
+        if (filterVal === 'workloads') return !isSmokeRun(r);
+        if (filterVal === 'all') return true;
+        return r.suite_id === filterVal;
+      });
+      if (runs.length === 0) {
+        container.innerHTML = '<div class="status-meta" style="padding:24px 0;text-align:center;">No matching workload runs yet (smoke tests are excluded by default).</div>';
+        return;
+      }
+
+      const W = 410, H = 250, padL = 38, padR = 16, padT = 16, padB = 32;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const palette = ['#38bdf8', '#22c55e', '#f59e0b', '#c084fc', '#fb7185', '#2dd4bf'];
+      const configColors = {};
+      let colorIdx = 0;
+      for (const r of runs) {
+        if (!configColors[r.config_id]) {
+          configColors[r.config_id] = palette[colorIdx++ % palette.length];
+        }
+      }
+
+      // Compute Pareto frontier (non-dominated in SpeedScore & Intelligence).
+      const pts = runs.map((r) => ({
+        run: r,
+        sx: r.summary?.speed_score ?? 0,
+        iy: r.summary?.intelligence ?? 0,
+      }));
+      const frontier = pts.filter((p) => !pts.some((q) =>
+        q !== p && q.sx >= p.sx && q.iy >= p.iy && (q.sx > p.sx || q.iy > p.iy)
+      )).sort((a, b) => a.sx - b.sx);
+
+      const xPx = (v) => padL + (Math.max(0, Math.min(100, v)) / 100) * plotW;
+      const yPx = (v) => padT + plotH - (Math.max(0, Math.min(100, v)) / 100) * plotH;
+
+      let grid = '';
+      for (const tick of [0, 25, 50, 75, 100]) {
+        const gx = xPx(tick).toFixed(1);
+        const gy = yPx(tick).toFixed(1);
+        grid += `<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="#1f2c45" stroke-width="1"/>`;
+        grid += `<line x1="${gx}" y1="${padT}" x2="${gx}" y2="${H - padB}" stroke="#1f2c45" stroke-width="1"/>`;
+        grid += `<text x="${padL - 6}" y="${Number(gy) + 3}" fill="#64748b" font-size="9" text-anchor="end">${tick}</text>`;
+        grid += `<text x="${gx}" y="${H - padB + 12}" fill="#64748b" font-size="9" text-anchor="middle">${tick}</text>`;
+      }
+
+      let frontierPath = '';
+      if (frontier.length >= 2) {
+        frontierPath = `<polyline fill="none" stroke="rgba(56,189,248,0.55)" stroke-width="1.5" stroke-dasharray="4 3" points="${frontier.map((p) => `${xPx(p.sx).toFixed(1)},${yPx(p.iy).toFixed(1)}`).join(' ')}"/>`;
+      }
+
+      const activeId = (getDisplayedRun() || {}).run_id;
+      let dots = '';
+      for (const p of pts) {
+        const cx = xPx(p.sx).toFixed(1);
+        const cy = yPx(p.iy).toFixed(1);
+        const col = configColors[p.run.config_id];
+        const sel = p.run.run_id === activeId;
+        const label = `${p.run.config_name} (${p.run.suite_id}): Intel ${p.iy.toFixed(1)}, Speed ${p.sx.toFixed(1)}, Value ${(p.run.summary?.value_score ?? 0).toFixed(1)}, ${(p.run.summary?.total_wall_sec ?? 0).toFixed(1)}s`;
+        dots += `<circle cx="${cx}" cy="${cy}" r="${sel ? 6.5 : 4.5}" fill="${col}" stroke="${sel ? '#ffffff' : '#0b101b'}" stroke-width="${sel ? 2 : 1}" style="cursor:pointer;" onclick="window.__selectBenchRun('${p.run.run_id}')"><title>${escapeHtml(label)}</title></circle>`;
+      }
+
+      const legend = Object.entries(configColors).map(([cid, col]) =>
+        `<span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);margin-right:10px;"><span style="width:8px;height:8px;border-radius:50%;background:${col};display:inline-block;"></span>${escapeHtml(cid)}</span>`
+      ).join('');
+
+      container.innerHTML = `
+        <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:#080c15;border:1px solid var(--border);border-radius:6px;">
+          ${grid}
+          ${frontierPath}
+          ${dots}
+          <text x="${padL + plotW / 2}" y="${H - 4}" fill="#8b9bb4" font-size="10" text-anchor="middle">Speed Score (0-100, faster →)</text>
+          <text x="11" y="${padT + plotH / 2}" fill="#8b9bb4" font-size="10" text-anchor="middle" transform="rotate(-90 11 ${padT + plotH / 2})">Intelligence</text>
+        </svg>
+        <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:4px;">${legend}</div>
+      `;
+    }
+
+    window.__selectBenchRun = (runId) => {
+      state.selectedRunId = runId;
+      renderRunDetail();
+      renderParetoChart();
+      renderBenchHistory();
+    };
+
+    function renderBenchHistory() {
+      const tbody = el('benchHistoryBody');
+      tbody.innerHTML = '';
+      if (state.benchHistory.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="11" style="color:var(--muted);text-align:center;padding:16px;">No benchmark runs recorded yet.</td></tr>';
+        return;
+      }
+
+      const selId = (getDisplayedRun() || {}).run_id;
+      for (let i = 0; i < state.benchHistory.length; i++) {
+        const r = state.benchHistory[i];
+        const sum = r.summary || {};
+        // Compare against previous completed run of same suite.
+        let deltaHtml = '';
+        for (let j = i + 1; j < state.benchHistory.length; j++) {
+          const prev = state.benchHistory[j];
+          if (prev.suite_id === r.suite_id && prev.status === 'completed' && r.status === 'completed') {
+            const d = (sum.value_score ?? 0) - (prev.summary?.value_score ?? 0);
+            if (Math.abs(d) >= 0.1) {
+              deltaHtml = d > 0
+                ? ` <span class="delta-pos">+${d.toFixed(1)}</span>`
+                : ` <span class="delta-neg">${d.toFixed(1)}</span>`;
+            }
+            break;
+          }
+        }
+
+        const tr = document.createElement('tr');
+        tr.className = 'clickable' + (r.run_id === selId ? ' selected-row' : '');
+        const dt = r.started_at ? new Date(r.started_at).toLocaleTimeString() : '';
+        tr.innerHTML = `
+          <td class="mono" style="white-space:nowrap;">${escapeHtml(dt)}</td>
+          <td><b>${escapeHtml(r.config_id)}</b><div class="mono" style="font-size:10px;color:var(--muted);">${escapeHtml(r.config_hash || '')}</div></td>
+          <td>${escapeHtml(r.suite_id)}</td>
+          <td class="mono">${(sum.intelligence ?? 0).toFixed(1)}</td>
+          <td class="mono">${(sum.speed_score ?? 0).toFixed(1)}</td>
+          <td class="mono">${((sum.efficiency ?? 1) * 100).toFixed(0)}%</td>
+          <td class="mono"><b>${(sum.value_score ?? 0).toFixed(1)}</b>${deltaHtml}</td>
+          <td class="mono">${(sum.total_wall_sec ?? 0).toFixed(1)}s</td>
+          <td class="mono">${sum.avg_gen_tps || 0}</td>
+          <td class="mono">${sum.reasoning_overhead_pct || 0}%</td>
+          <td>${renderFlags(sum.flags)}</td>
+        `;
+        tr.onclick = () => window.__selectBenchRun(r.run_id);
+        tbody.appendChild(tr);
+      }
+    }
+
+    async function refreshBenchState() {
+      try {
+        const data = await api('/api/bench/state');
+        state.benchActive = data.active || null;
+        state.benchHistory = data.history || [];
+        renderBenchSuites();
+        renderBenchProgress();
+        renderRunDetail();
+        renderParetoChart();
+        renderBenchHistory();
+        if (isBenchRunning()) {
+          clearTimeout(state.benchPollTimer);
+          state.benchPollTimer = setTimeout(refreshBenchState, 1000);
+        }
+      } catch (_) {}
+    }
+
+    async function startBench(suiteId) {
+      try {
+        const run = await api('/api/bench/run', {
+          method: 'POST',
+          body: JSON.stringify({ suite_id: suiteId }),
+        });
+        state.benchActive = run;
+        state.selectedRunId = run.run_id;
+        showToast(`Started ${run.suite_name}`);
+        refreshBenchState();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    el('paretoFilter').onchange = (e) => {
+      state.paretoFilter = e.target.value;
+      renderParetoChart();
+    };
+    el('btnReloadSuites').onclick = async () => {
+      try {
+        const data = await api('/api/bench/suites/reload', { method: 'POST' });
+        state.benchSuites = data.suites || [];
+        renderBenchSuites();
+        renderParetoChart();
+        showToast(`Loaded ${state.benchSuites.length} suite(s)`);
+      } catch (e) { showToast(e.message, true); }
+    };
+    el('btnRunAllBench').onclick = () => startBench('all');
+    el('btnCancelBench').onclick = async () => {
+      try {
+        await api('/api/bench/cancel', { method: 'POST' });
+        showToast('Cancelling benchmark...');
+        refreshBenchState();
+      } catch (e) { showToast(e.message, true); }
+    };
+    el('btnClearBenchHistory').onclick = async () => {
+      if (!confirm('Clear all saved benchmark run history?')) return;
+      try {
+        await api('/api/bench/history/clear', { method: 'POST' });
+        state.selectedRunId = null;
+        await refreshBenchState();
+        showToast('Benchmark history cleared');
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    function setAuthUI(authed, mustChange) {
+      state.authenticated = authed;
+      state.mustChangePwd = !!mustChange;
+      el('authOverlay').classList.toggle('open', !authed);
+      el('btnAccount').style.display = authed ? 'inline-block' : 'none';
+      el('btnLogout').style.display = authed ? 'inline-block' : 'none';
+      if (!authed) {
+        if (state.sse) {
+          state.sse.close();
+          state.sse = null;
+        }
+        el('pwdModal').classList.remove('open');
+        setTimeout(() => el('loginPass').focus(), 50);
+      } else if (mustChange) {
+        el('pwdNotice').textContent = 'Temporary password active — set your own password now so your password manager can save it.';
+        el('btnCancelPwd').style.display = 'inline-block';
+        el('pwdModal').classList.add('open');
+      }
+    }
+
+    async function bootDashboard() {
+      if (state.dashboardBooted) return;
+      state.dashboardBooted = true;
       await loadConfigs(false);
       const st = await api('/api/status');
       renderStatus(st);
       const logData = await api('/api/logs');
       for (const entry of (logData.logs || [])) appendLogEntry(entry);
+      const suiteData = await api('/api/bench/suites');
+      state.benchSuites = suiteData.suites || [];
+      await refreshBenchState();
       connectSSE();
       refreshGPUs();
-      setInterval(refreshGPUs, 2500);
+      setInterval(() => { if (state.authenticated) refreshGPUs(); }, 2500);
       setInterval(async () => {
+        if (!state.authenticated) return;
         try { renderStatus(await api('/api/status')); } catch (_) {}
       }, 3000);
+    }
+
+    el('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = el('loginError');
+      errBox.style.display = 'none';
+      try {
+        const res = await api('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({
+            username: el('loginUser').value.trim(),
+            password: el('loginPass').value,
+          }),
+        });
+        const enteredPwd = el('loginPass').value;
+        el('loginPass').value = '';
+        setAuthUI(true, res.must_change_password);
+        if (res.must_change_password) {
+          el('curPwd').value = enteredPwd;
+          el('newPwd').focus();
+        }
+        await bootDashboard();
+        if (!state.sse) connectSSE();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = 'block';
+      }
+    });
+
+    el('btnAccount').onclick = () => {
+      el('pwdError').style.display = 'none';
+      el('pwdNotice').textContent = 'Update your LlamaWatcher admin password (minimum 10 characters).';
+      el('curPwd').value = '';
+      el('newPwd').value = '';
+      el('confirmPwd').value = '';
+      el('pwdModal').classList.add('open');
+      el('curPwd').focus();
+    };
+    el('btnCancelPwd').onclick = () => el('pwdModal').classList.remove('open');
+
+    el('changePwdForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = el('pwdError');
+      errBox.style.display = 'none';
+      const np = el('newPwd').value;
+      if (np !== el('confirmPwd').value) {
+        errBox.textContent = 'New passwords do not match.';
+        errBox.style.display = 'block';
+        return;
+      }
+      try {
+        await api('/api/auth/change-password', {
+          method: 'POST',
+          body: JSON.stringify({
+            current_password: el('curPwd').value,
+            new_password: np,
+          }),
+        });
+        el('curPwd').value = '';
+        el('newPwd').value = '';
+        el('confirmPwd').value = '';
+        state.mustChangePwd = false;
+        el('pwdModal').classList.remove('open');
+        showToast('Admin password updated');
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = 'block';
+      }
+    });
+
+    el('btnLogout').onclick = async () => {
+      try { await api('/api/auth/logout', { method: 'POST' }); } catch (_) {}
+      setAuthUI(false, false);
+    };
+
+    (async function init() {
+      try {
+        const auth = await api('/api/auth/status');
+        setAuthUI(!!auth.authenticated, !!auth.must_change_password);
+        if (auth.authenticated) {
+          await bootDashboard();
+        }
+      } catch (_) {
+        setAuthUI(false, false);
+      }
     })();
   </script>
 </body>

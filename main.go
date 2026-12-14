@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"wingfoot-mono/llamawatcher/internal/auth"
+	"wingfoot-mono/llamawatcher/internal/bench"
 	"wingfoot-mono/llamawatcher/internal/config"
 	"wingfoot-mono/llamawatcher/internal/runner"
 	"wingfoot-mono/llamawatcher/internal/tray"
@@ -26,11 +28,29 @@ func main() {
 	hostFlag := flag.String("host", "", "Override dashboard HTTP host")
 	headlessFlag := flag.Bool("headless", false, "Run without system tray icon (for servers / Linux / CLI)")
 	startFlag := flag.String("start", "", "Optional config ID to launch automatically on startup")
+	resetPwdFlag := flag.Bool("reset-password", false, "Reset the admin login password to a new temporary password and exit")
 	flag.Parse()
 
 	configsDir := resolveConfigsDir(*configsFlag)
 	if err := os.MkdirAll(configsDir, 0o755); err != nil {
 		log.Fatalf("create configs dir %s: %v", configsDir, err)
+	}
+	appRoot := filepath.Dir(configsDir)
+	dataDir := filepath.Join(appRoot, "data")
+	authMgr, bootstrapPwd, err := auth.NewManager(dataDir)
+	if err != nil {
+		log.Fatalf("init auth: %v", err)
+	}
+	if *resetPwdFlag {
+		pwd, err := authMgr.ResetPassword()
+		if err != nil {
+			log.Fatalf("reset password: %v", err)
+		}
+		fmt.Printf("LlamaWatcher admin password reset.\nUsername: admin\nTemporary password: %s\n", pwd)
+		return
+	}
+	if bootstrapPwd != "" {
+		log.Printf("[AUTH] Initial admin login created -> username: admin | temporary password: %s (change on first login)", bootstrapPwd)
 	}
 
 	appCfg, err := config.LoadAppConfig(configsDir)
@@ -63,8 +83,13 @@ func main() {
 	}
 	dashboardURL := fmt.Sprintf("http://%s:%d", dashboardHost, appCfg.Server.Port)
 
+	benchHistoryPath := filepath.Join(appRoot, "benchmarks", "history.jsonl")
+	suitesDir := filepath.Join(appRoot, "suites")
+	benchMgr := bench.NewManager(benchHistoryPath, suitesDir)
+
 	srv := &http.Server{
-		Handler: web.NewServer(configsDir, appCfg, mgr).Handler(),
+		Handler:           authMgr.Middleware(web.NewServer(configsDir, appCfg, mgr, benchMgr).Handler()),
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	go func() {

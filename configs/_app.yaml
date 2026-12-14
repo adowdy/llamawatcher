@@ -2,7 +2,7 @@
 # Individual run configs in this folder can override runtime_dir or binary.
 
 server:
-  host: 127.0.0.1
+  host: 0.0.0.0
   port: 7860
 
 defaults:

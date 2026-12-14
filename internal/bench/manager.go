@@ -1,0 +1,382 @@
+package bench
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"wingfoot-mono/llamawatcher/internal/config"
+	"wingfoot-mono/llamawatcher/internal/gpu"
+	"wingfoot-mono/llamawatcher/internal/runner"
+)
+
+// Manager orchestrates pluggable benchmark suites and persists comparison history.
+type Manager struct {
+	mu          sync.RWMutex
+	builtins    []Suite
+	suites      []Suite
+	suiteByID   map[string]Suite
+	client      *Client
+	historyPath string
+	suitesDir   string
+	activeRun   *RunRecord
+	activeCanc  context.CancelFunc
+	history     []RunRecord
+}
+
+func NewManager(historyPath, suitesDir string) *Manager {
+	builtins := []Suite{&SmokeSuite{}, &RigorSuite{}}
+	m := &Manager{
+		builtins:    builtins,
+		suiteByID:   make(map[string]Suite),
+		client:      NewClient(),
+		historyPath: historyPath,
+		suitesDir:   suitesDir,
+	}
+	_ = m.ReloadSuites()
+	_ = m.loadHistory()
+	return m
+}
+
+// ReloadSuites resets to built-in suites and loads any *.yaml/*.yml files from suitesDir.
+func (m *Manager) ReloadSuites() error {
+	custom, err := LoadCustomSuitesFromDir(m.suitesDir)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.suites = nil
+	m.suiteByID = make(map[string]Suite)
+	for _, s := range m.builtins {
+		m.registerLocked(s)
+	}
+	for _, s := range custom {
+		m.registerLocked(s)
+	}
+	return err
+}
+
+// Register adds a benchmark suite (built-in or external wrapper) to the registry.
+func (m *Manager) Register(s Suite) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.registerLocked(s)
+}
+
+func (m *Manager) registerLocked(s Suite) {
+	info := s.Info()
+	if _, exists := m.suiteByID[info.ID]; exists {
+		return
+	}
+	m.suites = append(m.suites, s)
+	m.suiteByID[info.ID] = s
+}
+
+func (m *Manager) ListSuites() []SuiteInfo {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]SuiteInfo, 0, len(m.suites))
+	for _, s := range m.suites {
+		out = append(out, s.Info())
+	}
+	return out
+}
+
+func (m *Manager) GetState() (active *RunRecord, history []RunRecord) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.activeRun != nil {
+		cp := *m.activeRun
+		cp.Tasks = slices.Clone(m.activeRun.Tasks)
+		active = &cp
+	}
+	hist := make([]RunRecord, len(m.history))
+	copy(hist, m.history)
+	return active, hist
+}
+
+func (m *Manager) Cancel() error {
+	m.mu.Lock()
+	cancel := m.activeCanc
+	m.mu.Unlock()
+	if cancel == nil {
+		return errors.New("no benchmark run is currently active")
+	}
+	cancel()
+	return nil
+}
+
+func (m *Manager) ClearHistory() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.history = nil
+	if m.historyPath == "" {
+		return nil
+	}
+	if err := os.Remove(m.historyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// Start launches either a named suite ID or "all" (sequentially running every registered suite).
+func (m *Manager) Start(suiteID string, st runner.Status, rc config.RunConfig, appCfg config.AppConfig) (*RunRecord, error) {
+	if st.State != runner.StateHealthy || st.EndpointURL == "" {
+		return nil, errors.New("llama-server must be healthy before running benchmarks")
+	}
+
+	m.mu.Lock()
+	if m.activeRun != nil && m.activeRun.Status == "running" {
+		m.mu.Unlock()
+		return nil, errors.New("a benchmark run is already in progress")
+	}
+
+	var toRun []Suite
+	var suiteName string
+	var suiteCategory string
+	var totalTasks int
+	if suiteID == "all" {
+		toRun = slices.Clone(m.suites)
+		suiteName = "Full Benchmark Suite"
+		suiteCategory = "rigor"
+		for _, s := range toRun {
+			totalTasks += s.Info().TaskCount
+		}
+	} else {
+		s, ok := m.suiteByID[suiteID]
+		if !ok {
+			m.mu.Unlock()
+			return nil, fmt.Errorf("unknown benchmark suite %q", suiteID)
+		}
+		toRun = []Suite{s}
+		info := s.Info()
+		suiteName = info.Name
+		suiteCategory = info.Category
+		totalTasks = info.TaskCount
+	}
+
+	target := buildTarget(st, rc, appCfg)
+	runCtx, cancel := context.WithCancel(context.Background())
+
+	now := time.Now()
+	run := &RunRecord{
+		RunID:         fmt.Sprintf("run-%d", now.UnixMilli()),
+		StartedAt:     now,
+		Status:        "running",
+		SuiteID:       suiteID,
+		SuiteName:     suiteName,
+		SuiteCategory: suiteCategory,
+		ConfigID:      target.ConfigID,
+		ConfigName:    target.ConfigName,
+		ConfigHash:    target.ConfigHash,
+		RuntimeDir:    target.RuntimeDir,
+		EndpointURL:   target.EndpointURL,
+		ContextSize:   target.ContextSize,
+		ProgressTotal: totalTasks,
+		CurrentTask:   "Initializing...",
+	}
+	m.activeRun = run
+	m.activeCanc = cancel
+	cp := *run
+	m.mu.Unlock()
+
+	go m.execute(runCtx, cancel, run, toRun, target)
+	return &cp, nil
+}
+
+func (m *Manager) execute(ctx context.Context, cancel context.CancelFunc, run *RunRecord, suites []Suite, target Target) {
+	defer cancel()
+
+	// Capture GPU snapshot & advertised model ID without blocking Start().
+	snapCtx, snapCancel := context.WithTimeout(ctx, 4*time.Second)
+	gpuSnap := gpu.Query(snapCtx)
+	if modelID, err := m.client.FetchModelID(snapCtx, target.EndpointURL, target.APIKey); err == nil && modelID != "" {
+		target.ModelName = modelID
+	}
+	snapCancel()
+
+	m.mu.Lock()
+	if gpuSnap.Available {
+		run.GPUSnapshot = gpuSnap.GPUs
+	}
+	run.ModelReported = target.ModelName
+	m.mu.Unlock()
+
+	var (
+		allTasks      []TaskResult
+		completedBase int
+		runErr        error
+	)
+
+	for _, s := range suites {
+		if ctx.Err() != nil {
+			runErr = ctx.Err()
+			break
+		}
+		info := s.Info()
+		tasks, err := s.Run(ctx, m.client, target, func(done, _ int, currentTask string, completed *TaskResult) {
+			m.mu.Lock()
+			run.ProgressDone = completedBase + done
+			run.CurrentTask = fmt.Sprintf("[%s] %s", info.Name, currentTask)
+			if completed != nil {
+				run.Tasks = append(run.Tasks, *completed)
+				run.Summary = ComputeSummary(run.Tasks)
+			}
+			m.mu.Unlock()
+		})
+		// In case a suite returned tasks without reporting each via callback:
+		m.mu.Lock()
+		if len(run.Tasks) < len(allTasks)+len(tasks) {
+			run.Tasks = append(allTasks, tasks...)
+			run.Summary = ComputeSummary(run.Tasks)
+		}
+		allTasks = slices.Clone(run.Tasks)
+		completedBase += info.TaskCount
+		m.mu.Unlock()
+
+		if err != nil {
+			runErr = err
+			break
+		}
+	}
+
+	m.mu.Lock()
+	run.CompletedAt = time.Now()
+	run.CurrentTask = ""
+	run.Summary = ComputeSummary(run.Tasks)
+	if errors.Is(runErr, context.Canceled) {
+		run.Status = "cancelled"
+	} else if runErr != nil {
+		run.Status = "failed"
+		run.Error = runErr.Error()
+	} else {
+		run.Status = "completed"
+	}
+	finalCopy := *run
+	finalCopy.Tasks = slices.Clone(run.Tasks)
+	m.history = append([]RunRecord{finalCopy}, m.history...)
+	if len(m.history) > 200 {
+		m.history = m.history[:200]
+	}
+	m.activeCanc = nil
+	m.mu.Unlock()
+
+	_ = m.appendHistory(finalCopy)
+}
+
+func (m *Manager) loadHistory() error {
+	if m.historyPath == "" {
+		return nil
+	}
+	f, err := os.Open(m.historyPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer f.Close()
+
+	var loaded []RunRecord
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var rec RunRecord
+		if json.Unmarshal([]byte(line), &rec) == nil {
+			loaded = append(loaded, rec)
+		}
+	}
+	// Show newest first.
+	slices.Reverse(loaded)
+	if len(loaded) > 200 {
+		loaded = loaded[:200]
+	}
+	m.history = loaded
+	return scanner.Err()
+}
+
+func (m *Manager) appendHistory(rec RunRecord) error {
+	if m.historyPath == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(m.historyPath), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(m.historyPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(b, '\n'))
+	return err
+}
+
+func buildTarget(st runner.Status, rc config.RunConfig, appCfg config.AppConfig) Target {
+	runtimeDir := strings.TrimSpace(rc.RuntimeDir)
+	if runtimeDir == "" {
+		runtimeDir = strings.TrimSpace(appCfg.Defaults.RuntimeDir)
+	}
+	sum := sha256.Sum256([]byte(rc.RawYAML))
+	hash := hex.EncodeToString(sum[:])[:10]
+
+	ctxSize := 32768
+	for _, key := range []string{"ctx-size", "--ctx-size", "c", "-c"} {
+		if v, ok := rc.Args[key]; ok {
+			if n, err := strconv.Atoi(fmt.Sprint(v)); err == nil && n > 0 {
+				ctxSize = n
+				break
+			}
+		}
+	}
+
+	apiKey := ""
+	for _, key := range []string{"api-key", "--api-key"} {
+		if v, ok := rc.Args[key]; ok {
+			apiKey = strings.TrimSpace(fmt.Sprint(v))
+		}
+	}
+	if apiKey == "" {
+		for _, key := range []string{"api-key-file", "--api-key-file"} {
+			if v, ok := rc.Args[key]; ok {
+				p := strings.TrimSpace(fmt.Sprint(v))
+				if p != "" {
+					if data, err := os.ReadFile(p); err == nil {
+						lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+						if len(lines) > 0 {
+							apiKey = strings.TrimSpace(lines[0])
+						}
+					}
+				}
+			}
+		}
+	}
+
+	return Target{
+		EndpointURL: st.EndpointURL,
+		APIKey:      apiKey,
+		ConfigID:    st.ActiveConfigID,
+		ConfigName:  st.ActiveConfigName,
+		ConfigHash:  hash,
+		RuntimeDir:  runtimeDir,
+		ContextSize: ctxSize,
+		Args:        rc.Args,
+	}
+}

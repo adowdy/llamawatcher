@@ -1,0 +1,198 @@
+package bench
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"wingfoot-mono/llamawatcher/internal/config"
+	"wingfoot-mono/llamawatcher/internal/runner"
+)
+
+func TestDetectRepetitionLoop(t *testing.T) {
+	if DetectRepetitionLoop("Normal concise reasoning about the problem.") {
+		t.Fatal("did not expect loop on short normal text")
+	}
+	repeated := strings.Repeat("Wait let me recheck that value again carefully. ", 12)
+	if !DetectRepetitionLoop(repeated) {
+		t.Fatal("expected repetition loop to be detected")
+	}
+}
+
+func TestScoringValueAndOverthinkPenalty(t *testing.T) {
+	fastSmart := FinalizeTaskScore("t1", "T1", "smoke", 100, true, 1.0, "ok", ChatResult{
+		WallTimeMs:      2000,
+		TTFTMs:          150,
+		ContentTokens:   80,
+		ReasoningTokens: 40,
+		GenTPS:          95,
+	}, TaskBudget{MaxReasoningTokens: 1000})
+
+	overthinkSmart := FinalizeTaskScore("t1", "T1", "smoke", 100, true, 1.0, "ok", ChatResult{
+		WallTimeMs:      45000,
+		TTFTMs:          200,
+		ContentTokens:   80,
+		ReasoningTokens: 3200,
+		GenTPS:          95,
+	}, TaskBudget{MaxReasoningTokens: 1000})
+
+	fastDumb := FinalizeTaskScore("t1", "T1", "smoke", 20, false, 1.0, "bad", ChatResult{
+		WallTimeMs:      1000,
+		TTFTMs:          100,
+		ContentTokens:   40,
+		ReasoningTokens: 0,
+		GenTPS:          120,
+	}, TaskBudget{MaxReasoningTokens: 1000})
+
+	sFastSmart := ComputeSummary([]TaskResult{fastSmart})
+	sOverthink := ComputeSummary([]TaskResult{overthinkSmart})
+	sFastDumb := ComputeSummary([]TaskResult{fastDumb})
+
+	if !(sFastSmart.ValueScore > sOverthink.ValueScore && sOverthink.ValueScore > sFastDumb.ValueScore) {
+		t.Fatalf("expected fastSmart (%.1f) > overthink (%.1f) > fastDumb (%.1f)",
+			sFastSmart.ValueScore, sOverthink.ValueScore, sFastDumb.ValueScore)
+	}
+	if !slices.Contains(overthinkSmart.Flags, "OVERTHINK") {
+		t.Fatalf("expected OVERTHINK flag, got %v", overthinkSmart.Flags)
+	}
+}
+
+func TestSmokeSuiteAgainstMockServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]string{{"id": "mock-model"}},
+			})
+			return
+		}
+		var req struct {
+			Tools []ToolDef `json:"tools"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+
+		if len(req.Tools) > 0 {
+			chunk := `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_service_health","arguments":"{\"service_name\":\"payments-api\",\"include_metrics\":true}"}}]},"finish_reason":"tool_calls"}],"timings":{"prompt_n":40,"prompt_per_second":400,"predicted_n":16,"predicted_per_second":80}}`
+			_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+			flusher.Flush()
+			return
+		}
+		chunk := `{"choices":[{"delta":{"content":"{\"status\":\"ok\",\"primes_desc\":[43,41,37,31,29,23],\"sum\":204}"},"finish_reason":"stop"}],"timings":{"prompt_n":35,"prompt_per_second":350,"predicted_n":24,"predicted_per_second":90}}`
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+		flusher.Flush()
+	}))
+	defer srv.Close()
+
+	smoke := &SmokeSuite{}
+	results, err := smoke.Run(context.Background(), NewClient(), Target{
+		EndpointURL: srv.URL,
+		ModelName:   "mock-model",
+	}, nil)
+	if err != nil {
+		t.Fatalf("SmokeSuite.Run error: %v", err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("expected 2 results, got %d", len(results))
+	}
+	sum := ComputeSummary(results)
+	if sum.Intelligence != 100 {
+		t.Fatalf("expected Intelligence=100, got %.1f (%+v)", sum.Intelligence, results)
+	}
+}
+
+func TestManagerHistoryPersistence(t *testing.T) {
+	tmp := t.TempDir()
+	histPath := filepath.Join(tmp, "benchmarks", "history.jsonl")
+	suitesDir := filepath.Join(tmp, "suites")
+	mgr := NewManager(histPath, suitesDir)
+	if len(mgr.ListSuites()) < 2 {
+		t.Fatalf("expected at least 2 built-in suites")
+	}
+
+	rec := RunRecord{
+		RunID:      "run-1",
+		Status:     "completed",
+		SuiteID:    "smoke-fast",
+		SuiteName:  "Smoke Test",
+		ConfigID:   "gemma-4-e2b",
+		ConfigName: "Gemma",
+		Summary:    ScoreSummary{Intelligence: 90, ValueScore: 88, SpeedScore: 85, Efficiency: 1.0},
+	}
+	if err := mgr.appendHistory(rec); err != nil {
+		t.Fatalf("appendHistory: %v", err)
+	}
+
+	mgr2 := NewManager(histPath, suitesDir)
+	_, hist := mgr2.GetState()
+	if len(hist) != 1 || hist[0].RunID != "run-1" {
+		t.Fatalf("expected persisted run-1, got %+v", hist)
+	}
+
+	// Verify Start rejects unhealthy server.
+	_, err := mgr2.Start("smoke-fast", runner.Status{State: runner.StateStopped}, config.RunConfig{}, config.DefaultAppConfig())
+	if err == nil {
+		t.Fatal("expected error starting benchmark when server is stopped")
+	}
+}
+
+func TestCustomYAMLSuiteLoadAndRun(t *testing.T) {
+	tmp := t.TempDir()
+	suitesDir := filepath.Join(tmp, "suites")
+	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	yamlBody := `
+id: my-yaml-eval
+name: My YAML Eval
+description: Test custom YAML assertions
+category: custom
+tasks:
+  - id: check-json
+    name: JSON & Regex Check
+    prompt: Return JSON
+    checks:
+      json: true
+      json_fields:
+        meta.ok: true
+        meta.count: 3
+      contains:
+        - "SELECT"
+      not_contains:
+        - "DROP TABLE"
+      regex:
+        - "count\\\":\\s*3"
+`
+	if err := os.WriteFile(filepath.Join(suitesDir, "my-yaml-eval.yaml"), []byte(yamlBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk := `{"choices":[{"delta":{"content":"{\"sql\":\"SELECT 1\",\"meta\":{\"ok\":true,\"count\":3}}"},"finish_reason":"stop"}],"timings":{"prompt_n":10,"prompt_per_second":100,"predicted_n":12,"predicted_per_second":50}}`
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+		w.(http.Flusher).Flush()
+	}))
+	defer srv.Close()
+
+	mgr := NewManager(filepath.Join(tmp, "history.jsonl"), suitesDir)
+	suites := mgr.ListSuites()
+	if len(suites) != 3 {
+		t.Fatalf("expected 3 suites (2 builtin + 1 yaml), got %d", len(suites))
+	}
+	res, err := mgr.suiteByID["my-yaml-eval"].Run(context.Background(), NewClient(), Target{EndpointURL: srv.URL}, nil)
+	if err != nil {
+		t.Fatalf("custom suite Run: %v", err)
+	}
+	if len(res) != 1 || !res[0].Passed || res[0].Score != 100 {
+		t.Fatalf("expected passing 100 score, got %+v", res)
+	}
+}

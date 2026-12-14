@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"wingfoot-mono/llamawatcher/internal/bench"
 	"wingfoot-mono/llamawatcher/internal/config"
 	"wingfoot-mono/llamawatcher/internal/gpu"
 	"wingfoot-mono/llamawatcher/internal/runner"
@@ -28,13 +29,15 @@ type Server struct {
 	configsDir string
 	appCfg     config.AppConfig
 	manager    *runner.Manager
+	bench      *bench.Manager
 }
 
-func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manager) *Server {
+func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manager, benchMgr *bench.Manager) *Server {
 	return &Server{
 		configsDir: configsDir,
 		appCfg:     appCfg,
 		manager:    manager,
+		bench:      benchMgr,
 	}
 }
 
@@ -58,6 +61,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/logs", s.handleGetLogs)
 	mux.HandleFunc("POST /api/logs/clear", s.handleClearLogs)
 	mux.HandleFunc("GET /api/logs/stream", s.handleStreamLogs)
+
+	mux.HandleFunc("GET /api/bench/suites", s.handleBenchSuites)
+	mux.HandleFunc("POST /api/bench/suites/reload", s.handleBenchReloadSuites)
+	mux.HandleFunc("GET /api/bench/state", s.handleBenchState)
+	mux.HandleFunc("POST /api/bench/run", s.handleBenchRun)
+	mux.HandleFunc("POST /api/bench/cancel", s.handleBenchCancel)
+	mux.HandleFunc("POST /api/bench/history/clear", s.handleBenchClearHistory)
 
 	sub, err := fs.Sub(staticFS, "static")
 	if err == nil {
@@ -124,7 +134,7 @@ func (s *Server) handlePreviewYAML(w http.ResponseWriter, r *http.Request) {
 		ID      string `json:"id"`
 		RawYAML string `json:"raw_yaml"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -148,7 +158,7 @@ func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		RawYAML string `json:"raw_yaml"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -168,7 +178,7 @@ func (s *Server) handleDuplicateConfig(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		NewID string `json:"new_id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -225,7 +235,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ID string `json:"id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
+	if err := decodeJSONBody(w, r, &body); err != nil || strings.TrimSpace(body.ID) == "" {
 		writeError(w, http.StatusBadRequest, "missing config id")
 		return
 	}
@@ -340,6 +350,11 @@ func ptrStatus(st runner.Status) *runner.Status {
 	return &st
 }
 
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	return json.NewDecoder(r.Body).Decode(dst)
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -348,4 +363,87 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeError(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func (s *Server) handleBenchSuites(w http.ResponseWriter, _ *http.Request) {
+	if s.bench == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"suites": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"suites": s.bench.ListSuites()})
+}
+
+func (s *Server) handleBenchReloadSuites(w http.ResponseWriter, _ *http.Request) {
+	if s.bench == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"suites": []any{}})
+		return
+	}
+	if err := s.bench.ReloadSuites(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"suites": s.bench.ListSuites()})
+}
+
+func (s *Server) handleBenchState(w http.ResponseWriter, _ *http.Request) {
+	if s.bench == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"active": nil, "history": []any{}})
+		return
+	}
+	active, history := s.bench.GetState()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active":  active,
+		"history": history,
+	})
+}
+
+func (s *Server) handleBenchRun(w http.ResponseWriter, r *http.Request) {
+	if s.bench == nil {
+		writeError(w, http.StatusServiceUnavailable, "benchmark manager not initialized")
+		return
+	}
+	var body struct {
+		SuiteID string `json:"suite_id"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil || strings.TrimSpace(body.SuiteID) == "" {
+		writeError(w, http.StatusBadRequest, "missing suite_id")
+		return
+	}
+	st := s.manager.GetStatus()
+	rc, err := s.findConfig(st.ActiveConfigID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "no active healthy config found: "+err.Error())
+		return
+	}
+	run, err := s.bench.Start(strings.TrimSpace(body.SuiteID), st, rc, s.appCfg)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, run)
+}
+
+func (s *Server) handleBenchCancel(w http.ResponseWriter, _ *http.Request) {
+	if s.bench == nil {
+		writeError(w, http.StatusServiceUnavailable, "benchmark manager not initialized")
+		return
+	}
+	if err := s.bench.Cancel(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	active, _ := s.bench.GetState()
+	writeJSON(w, http.StatusOK, map[string]any{"active": active})
+}
+
+func (s *Server) handleBenchClearHistory(w http.ResponseWriter, _ *http.Request) {
+	if s.bench == nil {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	if err := s.bench.ClearHistory(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
