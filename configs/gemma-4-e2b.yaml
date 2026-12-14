@@ -1,0 +1,26 @@
+name: Gemma 4 E2B (Fast Test)
+description: Lightweight 3GB model for quick startup and config testing
+
+runtime_dir: C:\llamacpp
+binary: llama-server.exe
+
+priority: below_normal
+auto_restart: false
+
+host: 127.0.0.1
+port: 8082
+model: C:\weights\gemma-4-E2B-it-Q4_K_M.gguf
+
+args:
+  device: CUDA0
+  main-gpu: 0
+  ctx-size: 32768
+  n-gpu-layers: 99
+  flash-attn: on
+  jinja: true
+  threads: 8
+  batch-size: 512
+  ubatch-size: 512
+  cors-origins: "*"
+
+extra_args: []

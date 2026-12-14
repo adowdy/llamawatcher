@@ -1,0 +1,100 @@
+package tray
+
+import (
+	"fmt"
+	"os/exec"
+	"runtime"
+
+	"fyne.io/systray"
+	"wingfoot-mono/llamawatcher/internal/runner"
+)
+
+type Callbacks struct {
+	DashboardURL string
+	GetStatus    func() runner.Status
+	StopRunner   func()
+	QuitApp      func()
+}
+
+// Run blocks on the OS system tray event loop until Quit is clicked or systray.Quit is called.
+func Run(cb Callbacks, readyCh chan<- struct{}) {
+	systray.Run(func() {
+		systray.SetIcon(buildIconBytes())
+		systray.SetTitle("LlamaWatcher")
+		systray.SetTooltip("LlamaWatcher — llama.cpp launcher & monitor")
+
+		statusItem := systray.AddMenuItem("Status: Stopped", "Current llama-server state")
+		statusItem.Disable()
+
+		systray.AddSeparator()
+		openItem := systray.AddMenuItem("Open Dashboard", "Open web dashboard in browser")
+		stopItem := systray.AddMenuItem("Stop Server", "Stop active llama-server")
+		stopItem.Disable()
+		systray.AddSeparator()
+		quitItem := systray.AddMenuItem("Quit", "Stop server and exit LlamaWatcher")
+
+		if readyCh != nil {
+			close(readyCh)
+		}
+
+		// Update menu item text whenever requested via UpdateStatus.
+		go func() {
+			for {
+				select {
+				case <-openItem.ClickedCh:
+					openBrowser(cb.DashboardURL)
+				case <-stopItem.ClickedCh:
+					if cb.StopRunner != nil {
+						cb.StopRunner()
+					}
+				case <-quitItem.ClickedCh:
+					if cb.QuitApp != nil {
+						cb.QuitApp()
+					}
+					systray.Quit()
+					return
+				case st := <-statusUpdates:
+					applyStatusToMenu(st, statusItem, stopItem)
+				}
+			}
+		}()
+	}, func() {})
+}
+
+var statusUpdates = make(chan runner.Status, 16)
+
+// NotifyStatus pushes a status update to the tray menu (non-blocking).
+func NotifyStatus(st runner.Status) {
+	select {
+	case statusUpdates <- st:
+	default:
+	}
+}
+
+func applyStatusToMenu(st runner.Status, statusItem, stopItem *systray.MenuItem) {
+	label := fmt.Sprintf("Status: %s", st.State)
+	if st.ActiveConfigID != "" && st.State != runner.StateStopped {
+		label = fmt.Sprintf("%s: %s", st.State, st.ActiveConfigID)
+	}
+	statusItem.SetTitle(label)
+	systray.SetTooltip("LlamaWatcher — " + label)
+
+	if st.State == runner.StateStarting || st.State == runner.StateHealthy || st.State == runner.StateStopping {
+		stopItem.Enable()
+	} else {
+		stopItem.Disable()
+	}
+}
+
+func openBrowser(url string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	case "darwin":
+		cmd = exec.Command("open", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	_ = cmd.Start()
+}

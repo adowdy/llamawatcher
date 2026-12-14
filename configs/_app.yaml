@@ -1,0 +1,14 @@
+# Global application defaults for llamawatcher.
+# Individual run configs in this folder can override runtime_dir or binary.
+
+server:
+  host: 127.0.0.1
+  port: 7860
+
+defaults:
+  runtime_dir: C:\llamacpp
+  binary: llama-server.exe
+  health_path: /health
+  health_interval_ms: 2000
+  startup_timeout_sec: 180
+  log_lines: 1000

@@ -1,0 +1,50 @@
+name: Qwen4-35B-A3B (Baseline)
+description: Baseline single-GPU config matching models.ini on RTX 5090 (CUDA0)
+
+# Point to whichever llama.cpp runtime folder you want for this run config.
+# Swap this to test different llama.cpp builds or CUDA versions side-by-side.
+runtime_dir: C:\llamacpp
+binary: llama-server.exe
+
+# Process behavior
+priority: below_normal   # normal | below_normal | high
+auto_restart: false
+env:
+  # CUDA_VISIBLE_DEVICES: "0"
+
+# Server bind & model paths
+host: 0.0.0.0
+port: 8082
+model: C:\weights\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+mmproj: C:\weights\mmproj-BF16.gguf
+
+# Any llama-server flags can go here as key: value.
+# - string/number -> --<key> <value>
+# - true          -> --<key>
+# - list          -> repeated --<key> <item>
+args:
+  device: CUDA0
+  main-gpu: 0
+  ctx-size: 262144
+  n-gpu-layers: 99
+  parallel: 2
+  flash-attn: on
+  cache-type-k: q4_0
+  cache-type-v: q4_0
+  jinja: true
+  threads: 16
+  threads-batch: 16
+  batch-size: 512
+  ubatch-size: 512
+  n-cpu-moe: 2
+  spec-type: draft-mtp
+  spec-draft-n-max: 3
+  spec-draft-n-min: 1
+  api-key-file: C:\Users\Aaron\.config\llama.cpp\api-key
+  timeout: 300
+  cors-origins: "*"
+  override-tensor:
+    - per_layer_token_embd=CPU
+
+# Optional raw CLI tokens appended verbatim at the end
+extra_args: []

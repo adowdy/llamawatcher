@@ -1,0 +1,95 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestParseAndBuildCommand(t *testing.T) {
+	tmpDir := t.TempDir()
+	binName := "llama-server"
+	if runtime.GOOS == "windows" {
+		binName = "llama-server.exe"
+	}
+	fakeExe := filepath.Join(tmpDir, binName)
+	if err := os.WriteFile(fakeExe, []byte("stub"), 0o755); err != nil {
+		t.Fatalf("write stub binary: %v", err)
+	}
+
+	raw := `
+name: Test Config
+runtime_dir: ` + tmpDir + `
+host: 0.0.0.0
+port: 8085
+model: C:\weights\model.gguf
+mmproj: C:\weights\mmproj.gguf
+env:
+  CUDA_VISIBLE_DEVICES: "0"
+args:
+  ctx-size: 65536
+  -ngl: 99
+  jinja: true
+  no-mmap: false
+  override-tensor:
+    - per_layer_token_embd=CPU
+    - blk.0.ffn=GPU
+extra_args:
+  - --verbose
+`
+
+	rc, err := ParseRunConfigYAML(raw, "test-cfg")
+	if err != nil {
+		t.Fatalf("ParseRunConfigYAML: %v", err)
+	}
+
+	app := DefaultAppConfig()
+	preview := BuildCommand(app, rc)
+
+	if len(preview.LaunchErrors) != 0 {
+		t.Fatalf("expected no launch errors, got %v", preview.LaunchErrors)
+	}
+	if preview.ExePath != fakeExe {
+		t.Fatalf("expected exe %q, got %q", fakeExe, preview.ExePath)
+	}
+	if preview.EndpointURL != "http://127.0.0.1:8085" {
+		t.Fatalf("unexpected endpoint URL: %s", preview.EndpointURL)
+	}
+	if preview.Env["CUDA_VISIBLE_DEVICES"] != "0" {
+		t.Fatalf("expected env CUDA_VISIBLE_DEVICES=0, got %v", preview.Env)
+	}
+
+	joined := strings.Join(preview.Args, " ")
+	for _, want := range []string{
+		"--host 0.0.0.0",
+		"--port 8085",
+		"--model C:\\weights\\model.gguf",
+		"--mmproj C:\\weights\\mmproj.gguf",
+		"--ctx-size 65536",
+		"-ngl 99",
+		"--jinja",
+		"--override-tensor per_layer_token_embd=CPU",
+		"--override-tensor blk.0.ffn=GPU",
+		"--verbose",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("expected %q in args %q", want, joined)
+		}
+	}
+	if strings.Contains(joined, "--no-mmap") {
+		t.Errorf("did not expect false bool flag --no-mmap in args %q", joined)
+	}
+}
+
+func TestValidateID(t *testing.T) {
+	if err := ValidateID("qwen4-35b_v2"); err != nil {
+		t.Fatalf("expected valid ID, got %v", err)
+	}
+	for _, bad := range []string{"_app", "../escape", "bad space", ""} {
+		if err := ValidateID(bad); err == nil {
+			t.Errorf("expected error for invalid ID %q", bad)
+		}
+	}
+}
