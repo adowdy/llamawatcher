@@ -14,12 +14,13 @@ import (
 
 // Settings persists user-level workspace paths and startup preferences in AppBaseDir/settings.json.
 type Settings struct {
-	ConfigsDir       string `json:"configs_dir"`
-	RuntimesDir      string `json:"runtimes_dir"`
-	ModelsDir        string `json:"models_dir"`
-	SuitesDir        string `json:"suites_dir"`
-	DefaultConfigID  string `json:"default_config_id"`
-	AutoStartDefault bool   `json:"auto_start_default"`
+	ConfigsDir        string            `json:"configs_dir"`
+	RuntimesDir       string            `json:"runtimes_dir"`
+	EngineRuntimeDirs map[string]string `json:"engine_runtime_dirs,omitempty"`
+	ModelsDir         string            `json:"models_dir"`
+	SuitesDir         string            `json:"suites_dir"`
+	DefaultConfigID   string            `json:"default_config_id"`
+	AutoStartDefault  bool              `json:"auto_start_default"`
 }
 
 // AppBaseDir returns the OS-standard per-user config/data root for LlamaWatcher.
@@ -65,7 +66,10 @@ func DefaultSettings(baseDir string) Settings {
 		ConfigsDir:  filepath.Join(baseDir, "configs"),
 		SuitesDir:   filepath.Join(baseDir, "suites"),
 		RuntimesDir: filepath.Join(localDir, "runtimes"),
-		ModelsDir:   filepath.Join(localDir, "models"),
+		EngineRuntimeDirs: map[string]string{
+			"basalt": filepath.Join(localDir, "runtimes", "basalt"),
+		},
+		ModelsDir: filepath.Join(localDir, "models"),
 	}
 }
 
@@ -115,7 +119,25 @@ func (s *Store) loadLocked() Settings {
 	if strings.TrimSpace(loaded.ModelsDir) == "" {
 		loaded.ModelsDir = def.ModelsDir
 	}
+	loaded.EngineRuntimeDirs = mergeEngineDirDefaults(loaded.EngineRuntimeDirs, def.EngineRuntimeDirs)
 	return loaded
+}
+
+func mergeEngineDirDefaults(current, defaults map[string]string) map[string]string {
+	merged := make(map[string]string, len(defaults)+len(current))
+	for k, v := range defaults {
+		merged[k] = v
+	}
+	for k, v := range current {
+		key := strings.ToLower(strings.TrimSpace(k))
+		if key == "" {
+			continue
+		}
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			merged[key] = trimmed
+		}
+	}
+	return merged
 }
 
 // Save validates and writes Settings to settings.json (0600).
@@ -139,6 +161,7 @@ func (s *Store) saveLocked(st Settings) error {
 	if strings.TrimSpace(st.ModelsDir) == "" {
 		st.ModelsDir = def.ModelsDir
 	}
+	st.EngineRuntimeDirs = mergeEngineDirDefaults(st.EngineRuntimeDirs, def.EngineRuntimeDirs)
 	if err := os.MkdirAll(s.baseDir, 0o700); err != nil {
 		return fmt.Errorf("create settings dir %s: %w", s.baseDir, err)
 	}
@@ -168,6 +191,7 @@ func (s *Store) ResetDefaults() (Settings, error) {
 		st.ConfigsDir = def.ConfigsDir
 		st.SuitesDir = def.SuitesDir
 		st.RuntimesDir = def.RuntimesDir
+		st.EngineRuntimeDirs = def.EngineRuntimeDirs
 		st.ModelsDir = def.ModelsDir
 	})
 }

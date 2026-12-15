@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/adowdy/llamawatcher/internal/bench"
@@ -160,5 +161,77 @@ func TestAPICreatePreviewAndRuntimeSchema(t *testing.T) {
 	}
 	if schema.Engine != config.EngineLlamaCpp || schema.Available {
 		t.Fatalf("expected unavailable llama.cpp schema for missing exe, got %+v", schema)
+	}
+}
+
+func TestAPIBasaltTemplatesSettingsAndPreflight(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	srv.SetGPUNamesFunc(func() []string {
+		return []string{"NVIDIA GeForce RTX 4090"}
+	})
+	h := srv.Handler()
+
+	// /api/engines includes both llama.cpp and basalt.
+	engRec := doJSONReq(t, h, http.MethodGet, "/api/engines", nil)
+	if engRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/engines status=%d", engRec.Code)
+	}
+	var engResp struct {
+		Engines []config.EngineInfo `json:"engines"`
+	}
+	if err := json.Unmarshal(engRec.Body.Bytes(), &engResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(engResp.Engines) < 2 || engResp.Engines[0].ID != config.EngineLlamaCpp || engResp.Engines[1].ID != config.EngineBasalt {
+		t.Fatalf("expected [llama.cpp, basalt], got %+v", engResp.Engines)
+	}
+
+	// /api/configs/templates?engine=basalt returns Basalt templates.
+	tplRec := doJSONReq(t, h, http.MethodGet, "/api/configs/templates?engine=basalt", nil)
+	if tplRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/configs/templates?engine=basalt status=%d", tplRec.Code)
+	}
+	var tplResp struct {
+		Engine    string                  `json:"engine"`
+		Templates []config.ConfigTemplate `json:"templates"`
+	}
+	if err := json.Unmarshal(tplRec.Body.Bytes(), &tplResp); err != nil {
+		t.Fatal(err)
+	}
+	if tplResp.Engine != config.EngineBasalt || len(tplResp.Templates) != 3 {
+		t.Fatalf("unexpected basalt templates response: %+v", tplResp)
+	}
+
+	// PUT /api/settings persists engine_runtime_dirs.basalt.
+	basaltDir := filepath.Join(base, "basalt-bin")
+	if err := os.MkdirAll(basaltDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	putRec := doJSONReq(t, h, http.MethodPut, "/api/settings", map[string]any{
+		"engine_runtime_dirs": map[string]string{
+			"basalt": basaltDir,
+		},
+	})
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings status=%d body=%s", putRec.Code, putRec.Body.String())
+	}
+
+	// POST /api/configs/preview uses updated basalt dir and injects Blackwell GPU preflight warning.
+	prevRec := doJSONReq(t, h, http.MethodPost, "/api/configs/preview", map[string]any{
+		"id":       "basalt-test",
+		"raw_yaml": "engine: basalt\nname: Basalt Test\nmodel: model.basalt\n",
+	})
+	if prevRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/configs/preview status=%d body=%s", prevRec.Code, prevRec.Body.String())
+	}
+	var view ConfigView
+	if err := json.Unmarshal(prevRec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Preview.Engine != config.EngineBasalt || view.Preview.WorkingDir != basaltDir {
+		t.Fatalf("expected basalt preview with WorkingDir=%q, got %+v", basaltDir, view.Preview)
+	}
+	if !strings.Contains(strings.Join(view.Preview.Warnings, "\n"), "Blackwell") {
+		t.Fatalf("expected Blackwell preflight warning for RTX 4090, got %v", view.Preview.Warnings)
 	}
 }

@@ -234,8 +234,12 @@ func TestTemplatesForEngineAndSchemaCacheKey(t *testing.T) {
 	}
 
 	allTpls := ListTemplatesForEngine("all")
-	if len(allTpls) != len(llamaTpls)+len(stubTpls) {
-		t.Fatalf("expected %d total templates, got %d", len(llamaTpls)+len(stubTpls), len(allTpls))
+	expectedTotal := 0
+	for _, a := range AllEngineAdapters() {
+		expectedTotal += len(a.ListTemplates())
+	}
+	if len(allTpls) != expectedTotal {
+		t.Fatalf("expected %d total templates, got %d", expectedTotal, len(allTpls))
 	}
 
 	raw, err := RenderTemplateYAMLForEngine("stub-engine", "stub-default", "My Stub", "")

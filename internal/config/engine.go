@@ -64,6 +64,8 @@ func NormalizeEngine(raw string) string {
 	switch s {
 	case "", "llamacpp", "llama-cpp", "llama_cpp", "llama.cpp", "llama-server":
 		return EngineLlamaCpp
+	case "basalt", "basalt-server", "basalt.exe":
+		return EngineBasalt
 	default:
 		return s
 	}
