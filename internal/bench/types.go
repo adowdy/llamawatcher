@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"wingfoot-mono/llamawatcher/internal/gpu"
+	"github.com/adowdy/llamawatcher/internal/gpu"
 )
 
 // SuiteInfo describes a registered benchmark suite (built-in or external).

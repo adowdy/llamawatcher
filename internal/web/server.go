@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"wingfoot-mono/llamawatcher/internal/bench"
-	"wingfoot-mono/llamawatcher/internal/config"
-	"wingfoot-mono/llamawatcher/internal/gpu"
-	"wingfoot-mono/llamawatcher/internal/runner"
+	"github.com/adowdy/llamawatcher/internal/bench"
+	"github.com/adowdy/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/gpu"
+	"github.com/adowdy/llamawatcher/internal/runner"
 )
 
 //go:embed static/*

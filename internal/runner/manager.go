@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"wingfoot-mono/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/config"
 )
 
 type State string

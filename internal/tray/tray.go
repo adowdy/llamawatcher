@@ -6,7 +6,7 @@ import (
 	"runtime"
 
 	"fyne.io/systray"
-	"wingfoot-mono/llamawatcher/internal/runner"
+	"github.com/adowdy/llamawatcher/internal/runner"
 )
 
 type Callbacks struct {

@@ -15,13 +15,13 @@ import (
 	"syscall"
 	"time"
 
-	"wingfoot-mono/llamawatcher/internal/auth"
-	"wingfoot-mono/llamawatcher/internal/autostart"
-	"wingfoot-mono/llamawatcher/internal/bench"
-	"wingfoot-mono/llamawatcher/internal/config"
-	"wingfoot-mono/llamawatcher/internal/runner"
-	"wingfoot-mono/llamawatcher/internal/tray"
-	"wingfoot-mono/llamawatcher/internal/web"
+	"github.com/adowdy/llamawatcher/internal/auth"
+	"github.com/adowdy/llamawatcher/internal/autostart"
+	"github.com/adowdy/llamawatcher/internal/bench"
+	"github.com/adowdy/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/runner"
+	"github.com/adowdy/llamawatcher/internal/tray"
+	"github.com/adowdy/llamawatcher/internal/web"
 )
 
 func main() {

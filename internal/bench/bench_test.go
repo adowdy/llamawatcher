@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"wingfoot-mono/llamawatcher/internal/config"
-	"wingfoot-mono/llamawatcher/internal/runner"
+	"github.com/adowdy/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/runner"
 )
 
 func TestDetectRepetitionLoop(t *testing.T) {

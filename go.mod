@@ -1,4 +1,4 @@
-module wingfoot-mono/llamawatcher
+module github.com/adowdy/llamawatcher
 
 go 1.26.0
 

@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"wingfoot-mono/llamawatcher/internal/config"
-	"wingfoot-mono/llamawatcher/internal/gpu"
-	"wingfoot-mono/llamawatcher/internal/runner"
+	"github.com/adowdy/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/gpu"
+	"github.com/adowdy/llamawatcher/internal/runner"
 )
 
 // Manager orchestrates pluggable benchmark suites and persists comparison history.
