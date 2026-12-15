@@ -512,6 +512,8 @@
       flex: 1;
       min-height: 140px;
       display: flex;
+      overflow: hidden;
+      border-radius: 7px;
     }
     textarea.yaml-editor {
       flex: 1;
@@ -528,8 +530,26 @@
       line-height: 1.5;
       outline: none;
       tab-size: 2;
+      white-space: pre;
+      overflow-x: auto;
     }
     textarea.yaml-editor:focus { border-color: var(--accent); }
+    .yaml-arg-highlight {
+      position: absolute;
+      z-index: 5;
+      pointer-events: none;
+      display: none;
+      border-radius: 4px;
+      background: rgba(168, 85, 247, 0.20);
+      border: 1px solid rgba(168, 85, 247, 0.78);
+      box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.16);
+      transition: opacity 0.08s ease;
+    }
+    .yaml-arg-highlight.unknown {
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.65);
+      box-shadow: none;
+    }
     .yaml-tooltip {
       position: absolute;
       z-index: 40;
@@ -738,6 +758,7 @@
         </div>
 
         <div class="yaml-editor-wrap">
+          <div id="yamlArgHighlight" class="yaml-arg-highlight"></div>
           <div id="yamlTooltip" class="yaml-tooltip"></div>
           <textarea id="yamlEditor" class="yaml-editor" spellcheck="false" placeholder="Select a YAML run config on the left..."></textarea>
         </div>
@@ -1430,6 +1451,37 @@
       return firstReady || null;
     }
 
+    function visualColumnOfCharIndex(line, charIdx, tabSize = 2) {
+      let col = 0;
+      const limit = Math.min(charIdx, line.length);
+      for (let i = 0; i < limit; i++) {
+        if (line[i] === '\t') {
+          col += tabSize - (col % tabSize);
+        } else {
+          col += 1;
+        }
+      }
+      return col;
+    }
+
+    let cachedMonoMetrics = { font: '', width: 0 };
+    function measureMonoCharWidth(ta) {
+      const cs = getComputedStyle(ta);
+      const font = cs.font || `${cs.fontSize} ${cs.fontFamily}`;
+      if (cachedMonoMetrics.font === font && cachedMonoMetrics.width > 0) {
+        return cachedMonoMetrics.width;
+      }
+      const canvas = measureMonoCharWidth._canvas || (measureMonoCharWidth._canvas = document.createElement('canvas'));
+      const ctx = canvas.getContext('2d');
+      ctx.font = font;
+      const w = ctx.measureText('MMMMMMMMMM').width / 10;
+      if (w > 0) {
+        cachedMonoMetrics = { font, width: w };
+        return w;
+      }
+      return 7.8;
+    }
+
     function inspectArgsLineAtIndex(lines, lineIdx) {
       if (lineIdx < 0 || lineIdx >= lines.length) return null;
       let inArgs = false;
@@ -1451,30 +1503,38 @@
 
       const cur = lines[lineIdx];
       const noComment = cur.replace(/#.*$/, '');
-      const m = noComment.match(/^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
+      const m = noComment.match(/^(\s*)([A-Za-z0-9_-]+)(\s*:\s*)(.*)$/);
       if (!m) return null;
-      const key = m[1];
-      const val = m[2].trim().replace(/^["']|["']$/g, '');
-      const colStart = cur.indexOf(key);
-      return { key, val, colStart };
-    }
+      const key = m[2];
+      const keyCharStart = m[1].length;
+      const keyCharEnd = keyCharStart + key.length;
+      const rawValPart = m[4];
+      const valTrimRight = rawValPart.replace(/\s+$/, '');
+      const valLeadSpaces = valTrimRight.search(/\S/);
+      const val = valTrimRight.trim().replace(/^["']|["']$/g, '');
 
-    function hideYamlTooltip() {
-      const tip = el('yamlTooltip');
-      if (tip) tip.style.display = 'none';
-    }
-
-    function showYamlTooltipForLine(lineIdx, clientY, clientX) {
-      const tip = el('yamlTooltip');
-      const ta = el('yamlEditor');
-      if (!tip || !ta) return;
-      const lines = ta.value.split('\n');
-      const parsed = inspectArgsLineAtIndex(lines, lineIdx);
-      if (!parsed) {
-        hideYamlTooltip();
-        return;
+      const keyStartCol = visualColumnOfCharIndex(cur, keyCharStart);
+      const keyEndCol = visualColumnOfCharIndex(cur, keyCharEnd);
+      let valStartCol = -1;
+      let valEndCol = -1;
+      if (val !== '' && valLeadSpaces >= 0) {
+        const prefixLen = keyCharEnd + m[3].length + valLeadSpaces;
+        valStartCol = visualColumnOfCharIndex(cur, prefixLen);
+        valEndCol = visualColumnOfCharIndex(cur, keyCharEnd + m[3].length + valTrimRight.length);
       }
+      return {
+        key,
+        val,
+        keyCharStart,
+        keyCharEnd,
+        keyStartCol,
+        keyEndCol,
+        valStartCol,
+        valEndCol,
+      };
+    }
 
+    function resolveArgSymbol(parsed) {
       const schema = getActiveSchema();
       const flags = (schema && schema.flags) || {};
       const aliases = (schema && schema.aliases) || {};
@@ -1483,49 +1543,103 @@
       const doc = flags[canonical] || null;
       const enumsForFlag = (doc && doc.enum_values) || enumDocs[canonical] || enumDocs[parsed.key] || null;
       const enumDesc = enumsForFlag && parsed.val ? enumsForFlag[parsed.val] : '';
+      const recognized = !!(doc || enumDesc);
+      const unknown = !recognized && !!(schema && schema.available);
+      return {
+        recognized,
+        unknown,
+        doc,
+        canonical,
+        enumDesc,
+        enumsForFlag,
+        schema,
+      };
+    }
 
-      if (!doc && !enumDesc && (!schema || !schema.available)) {
+    function hideYamlHighlight() {
+      const hl = el('yamlArgHighlight');
+      if (hl) hl.style.display = 'none';
+    }
+
+    function hideYamlTooltip() {
+      const tip = el('yamlTooltip');
+      if (tip) tip.style.display = 'none';
+    }
+
+    function positionArgHighlight(ta, lineIdx, startCol, endCol, isUnknown) {
+      const hl = el('yamlArgHighlight');
+      if (!hl || !ta || startCol < 0 || endCol <= startCol) {
+        hideYamlHighlight();
+        return;
+      }
+      const cs = getComputedStyle(ta);
+      const padTop = parseFloat(cs.paddingTop) || 12;
+      const padLeft = parseFloat(cs.paddingLeft) || 12;
+      const lineHeight = parseFloat(cs.lineHeight) || 19.5;
+      const charW = measureMonoCharWidth(ta);
+
+      const lineTopInWrap = padTop + lineIdx * lineHeight - ta.scrollTop;
+      const leftPx = padLeft + startCol * charW - ta.scrollLeft - 2;
+      const widthPx = (endCol - startCol) * charW + 4;
+
+      if (lineTopInWrap + lineHeight < 2 || lineTopInWrap > ta.clientHeight - 2 || leftPx + widthPx < 2 || leftPx > ta.clientWidth - 2) {
+        hideYamlHighlight();
+        return;
+      }
+      hl.className = 'yaml-arg-highlight' + (isUnknown ? ' unknown' : '');
+      hl.style.left = `${leftPx}px`;
+      hl.style.top = `${lineTopInWrap}px`;
+      hl.style.width = `${widthPx}px`;
+      hl.style.height = `${lineHeight + 1}px`;
+      hl.style.display = 'block';
+    }
+
+    function renderAndShowYamlTooltip(lineIdx, parsed, info, anchorStartCol, anchorEndCol) {
+      const tip = el('yamlTooltip');
+      const ta = el('yamlEditor');
+      if (!tip || !ta || !parsed || !info) return;
+      if (!info.doc && !info.enumDesc && (!info.schema || !info.schema.available)) {
         hideYamlTooltip();
         return;
       }
 
       let html = '';
-      if (doc) {
-        const sig = `--${doc.flag}${doc.value_hint ? ' ' + doc.value_hint : ''}`;
-        const verShort = (schema.version || '').split('\n')[0].replace(/^version:\s*/i, '');
+      if (info.doc) {
+        const sig = `--${info.doc.flag}${info.doc.value_hint ? ' ' + info.doc.value_hint : ''}`;
+        const verShort = (info.schema?.version || '').split('\n')[0].replace(/^version:\s*/i, '');
         html += `<div class="yaml-tooltip-head"><span class="yaml-tooltip-flag">${escapeHtml(sig)}</span>${verShort ? `<span class="pill">${escapeHtml(verShort)}</span>` : ''}</div>`;
-        if (doc.description) {
-          html += `<div>${escapeHtml(doc.description)}</div>`;
+        if (info.doc.description) {
+          html += `<div>${escapeHtml(info.doc.description)}</div>`;
         }
-        if (doc.env_var) {
-          html += `<div class="status-meta" style="margin-top:3px;">Env: <code>${escapeHtml(doc.env_var)}</code></div>`;
+        if (info.doc.env_var) {
+          html += `<div class="status-meta" style="margin-top:3px;">Env: <code>${escapeHtml(info.doc.env_var)}</code></div>`;
         }
       } else {
         html += `<div class="yaml-tooltip-head"><span class="yaml-tooltip-flag">--${escapeHtml(parsed.key)}</span><span class="pill warn">not in --help</span></div>`;
         html += `<div class="yaml-tooltip-warn">Flag <code>--${escapeHtml(parsed.key)}</code> was not reported by the configured <code>llama-server --help</code>.</div>`;
       }
 
-      if (enumDesc) {
-        html += `<div class="yaml-tooltip-enum"><strong>${escapeHtml(parsed.val)}</strong>: ${escapeHtml(enumDesc)}</div>`;
-      } else if (enumsForFlag && !parsed.val) {
-        const choices = Object.keys(enumsForFlag).join(', ');
+      if (info.enumDesc) {
+        html += `<div class="yaml-tooltip-enum"><strong>${escapeHtml(parsed.val)}</strong>: ${escapeHtml(info.enumDesc)}</div>`;
+      } else if (info.enumsForFlag && !parsed.val) {
+        const choices = Object.keys(info.enumsForFlag).join(', ');
         html += `<div class="status-meta" style="margin-top:4px;">Choices: <code>${escapeHtml(choices)}</code></div>`;
       }
 
       tip.innerHTML = html;
       tip.style.display = 'block';
 
-      const rect = ta.getBoundingClientRect();
       const cs = getComputedStyle(ta);
       const padTop = parseFloat(cs.paddingTop) || 12;
       const padLeft = parseFloat(cs.paddingLeft) || 12;
       const lineHeight = parseFloat(cs.lineHeight) || 19.5;
+      const charW = measureMonoCharWidth(ta);
       const lineTopInWrap = padTop + lineIdx * lineHeight - ta.scrollTop;
 
       const tipW = tip.offsetWidth || 320;
       const tipH = tip.offsetHeight || 72;
-      const relX = (clientX != null ? clientX - rect.left : padLeft + Math.max(0, parsed.colStart) * 7.8) - 12;
-      const leftPx = Math.max(8, Math.min(ta.clientWidth - tipW - 8, relX));
+      const anchorLeft = padLeft + Math.max(0, anchorStartCol) * charW - ta.scrollLeft - 4;
+      const leftPx = Math.max(8, Math.min(ta.clientWidth - tipW - 8, anchorLeft));
       let topPx = lineTopInWrap - tipH - 8;
       if (topPx < 6) {
         topPx = Math.min(ta.clientHeight - tipH - 6, lineTopInWrap + lineHeight + 6);
@@ -1537,25 +1651,132 @@
     (() => {
       const ta = el('yamlEditor');
       if (!ta) return;
+
+      const HOVER_DELAY_MS = 1200;
+      let hoverTimer = null;
+      let hoverTargetKey = null;
+      let lastHoverSnapshot = null;
+
+      function cancelPendingHover() {
+        if (hoverTimer) {
+          clearTimeout(hoverTimer);
+          hoverTimer = null;
+        }
+        hoverTargetKey = null;
+      }
+
+      function highlightCaretArg() {
+        if (document.activeElement !== ta) {
+          hideYamlHighlight();
+          return;
+        }
+        const upto = ta.value.slice(0, ta.selectionStart || 0);
+        const lines = ta.value.split('\n');
+        const lineIdx = upto.split('\n').length - 1;
+        const parsed = inspectArgsLineAtIndex(lines, lineIdx);
+        if (!parsed) {
+          hideYamlHighlight();
+          return;
+        }
+        const info = resolveArgSymbol(parsed);
+        if (!info.recognized && !info.unknown) {
+          hideYamlHighlight();
+          return;
+        }
+        const caretCol = visualColumnOfCharIndex(lines[lineIdx] || '', (ta.selectionStart || 0) - upto.lastIndexOf('\n') - 1);
+        const onEnumVal = info.enumDesc && parsed.valStartCol >= 0 && caretCol >= parsed.valStartCol - 0.5 && caretCol <= parsed.valEndCol + 0.5;
+        const startCol = onEnumVal ? parsed.valStartCol : parsed.keyStartCol;
+        const endCol = onEnumVal ? parsed.valEndCol : parsed.keyEndCol;
+        positionArgHighlight(ta, lineIdx, startCol, endCol, info.unknown && !onEnumVal);
+      }
+
       ta.addEventListener('mousemove', (ev) => {
         const rect = ta.getBoundingClientRect();
         const cs = getComputedStyle(ta);
         const padTop = parseFloat(cs.paddingTop) || 12;
+        const padLeft = parseFloat(cs.paddingLeft) || 12;
         const lineHeight = parseFloat(cs.lineHeight) || 19.5;
+        const charW = measureMonoCharWidth(ta);
+
         const y = ev.clientY - rect.top + ta.scrollTop - padTop;
+        const x = ev.clientX - rect.left + ta.scrollLeft - padLeft;
         const lineIdx = Math.floor(y / lineHeight);
-        showYamlTooltipForLine(lineIdx, ev.clientY, ev.clientX);
+        const col = x / charW;
+
+        const lines = ta.value.split('\n');
+        const parsed = inspectArgsLineAtIndex(lines, lineIdx);
+        if (!parsed) {
+          cancelPendingHover();
+          hideYamlTooltip();
+          highlightCaretArg();
+          return;
+        }
+
+        const info = resolveArgSymbol(parsed);
+        const overKey = col >= parsed.keyStartCol - 0.35 && col <= parsed.keyEndCol + 0.35;
+        const overEnum = !!info.enumDesc && parsed.valStartCol >= 0 && col >= parsed.valStartCol - 0.35 && col <= parsed.valEndCol + 0.35;
+
+        if (!overKey && !overEnum) {
+          cancelPendingHover();
+          hideYamlTooltip();
+          highlightCaretArg();
+          return;
+        }
+
+        if (!info.recognized && !info.unknown) {
+          cancelPendingHover();
+          hideYamlTooltip();
+          hideYamlHighlight();
+          return;
+        }
+
+        const startCol = overEnum ? parsed.valStartCol : parsed.keyStartCol;
+        const endCol = overEnum ? parsed.valEndCol : parsed.keyEndCol;
+        const kind = overEnum ? 'enum' : 'arg';
+        positionArgHighlight(ta, lineIdx, startCol, endCol, info.unknown && !overEnum);
+
+        const nextKey = `${lineIdx}:${kind}:${parsed.key}:${overEnum ? parsed.val : ''}`;
+        lastHoverSnapshot = { lineIdx, parsed, info, startCol, endCol };
+
+        if (nextKey === hoverTargetKey) {
+          return;
+        }
+
+        cancelPendingHover();
+        hideYamlTooltip();
+        hoverTargetKey = nextKey;
+        const scheduledKey = nextKey;
+        hoverTimer = setTimeout(() => {
+          hoverTimer = null;
+          if (hoverTargetKey !== scheduledKey || !lastHoverSnapshot) return;
+          const snap = lastHoverSnapshot;
+          renderAndShowYamlTooltip(snap.lineIdx, snap.parsed, snap.info, snap.startCol, snap.endCol);
+        }, HOVER_DELAY_MS);
       });
-      const updateFromCaret = () => {
-        const upto = ta.value.slice(0, ta.selectionStart || 0);
-        const lineIdx = upto.split('\n').length - 1;
-        showYamlTooltipForLine(lineIdx, null, null);
+
+      const handleEditOrCaretMove = () => {
+        cancelPendingHover();
+        hideYamlTooltip();
+        highlightCaretArg();
       };
-      ta.addEventListener('keyup', updateFromCaret);
-      ta.addEventListener('click', updateFromCaret);
-      ta.addEventListener('mouseleave', hideYamlTooltip);
-      ta.addEventListener('blur', hideYamlTooltip);
-      ta.addEventListener('scroll', hideYamlTooltip);
+      ta.addEventListener('keyup', handleEditOrCaretMove);
+      ta.addEventListener('click', handleEditOrCaretMove);
+      ta.addEventListener('input', handleEditOrCaretMove);
+      ta.addEventListener('mouseleave', () => {
+        cancelPendingHover();
+        hideYamlTooltip();
+        highlightCaretArg();
+      });
+      ta.addEventListener('blur', () => {
+        cancelPendingHover();
+        hideYamlTooltip();
+        hideYamlHighlight();
+      });
+      ta.addEventListener('scroll', () => {
+        cancelPendingHover();
+        hideYamlTooltip();
+        hideYamlHighlight();
+      });
     })();
 
     function appendLogEntry(entry) {
