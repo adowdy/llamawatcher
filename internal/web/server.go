@@ -265,6 +265,13 @@ func (s *Server) handleDeleteConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if s.settingsStore != nil && s.settingsStore.Load().DefaultConfigID == id {
+		_, _ = s.settingsStore.Update(func(st *settings.Settings) {
+			if st.DefaultConfigID == id {
+				st.DefaultConfigID = ""
+			}
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
 
