@@ -16,6 +16,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/config"
 	"github.com/adowdy/llamawatcher/internal/gpu"
 	"github.com/adowdy/llamawatcher/internal/runner"
+	"github.com/adowdy/llamawatcher/internal/runtimes"
 	"github.com/adowdy/llamawatcher/internal/settings"
 	"github.com/adowdy/llamawatcher/internal/sysinfo"
 )
@@ -35,12 +36,13 @@ type Server struct {
 	manager           *runner.Manager
 	bench             *bench.Manager
 	settingsStore     *settings.Store
+	runtimes          *runtimes.Manager
 	onSettingsChanged func()
 	gpuNamesFn        func() []string
 }
 
 func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manager, benchMgr *bench.Manager, settingsStore *settings.Store) *Server {
-	return &Server{
+	s := &Server{
 		configsDir:    configsDir,
 		appCfg:        appCfg,
 		manager:       manager,
@@ -48,6 +50,26 @@ func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manag
 		settingsStore: settingsStore,
 		gpuNamesFn:    gpu.CachedGPUNames,
 	}
+	s.runtimes = runtimes.NewManager(func() string {
+		if s.settingsStore != nil {
+			return s.settingsStore.Load().RuntimesDir
+		}
+		return s.currentAppCfg().Defaults.RuntimeDir
+	})
+	return s
+}
+
+// SetRuntimeManager overrides the runtime manager (useful in tests).
+func (s *Server) SetRuntimeManager(rm *runtimes.Manager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runtimes = rm
+}
+
+func (s *Server) runtimeMgr() *runtimes.Manager {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.runtimes
 }
 
 // SetGPUNamesFunc overrides the GPU name lookup used for engine preflight warnings (useful in tests).
@@ -113,6 +135,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/settings/open-folder", s.handleOpenFolder)
 	mux.HandleFunc("GET /api/engines", s.handleListEngines)
+	mux.HandleFunc("GET /api/runtimes", s.handleListRuntimes)
+	mux.HandleFunc("GET /api/runtimes/catalog", s.handleRuntimeCatalog)
+	mux.HandleFunc("POST /api/runtimes/install", s.handleRuntimeInstall)
+	mux.HandleFunc("POST /api/runtimes/install/cancel", s.handleRuntimeInstallCancel)
+	mux.HandleFunc("DELETE /api/runtimes/{id}", s.handleDeleteRuntime)
 	mux.HandleFunc("GET /api/runtime/schema", s.handleRuntimeSchema)
 	mux.HandleFunc("GET /api/app-config", s.handleAppConfig)
 	mux.HandleFunc("GET /api/configs", s.handleListConfigs)
@@ -376,6 +403,7 @@ func (s *Server) handleCreateConfig(w http.ResponseWriter, r *http.Request) {
 		TemplateID string `json:"template_id"`
 		ID         string `json:"id"`
 		Name       string `json:"name"`
+		RuntimeDir string `json:"runtime_dir"`
 	}
 	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -440,6 +468,18 @@ func (s *Server) handleCreateConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	targetRuntimeDir := strings.TrimSpace(body.RuntimeDir)
+	hasGPU := len(s.gpuNames()) > 0
+	if rm := s.runtimeMgr(); rm != nil {
+		if targetRuntimeDir == "" {
+			targetRuntimeDir = rm.PreferredRuntimeDir(eng)
+		}
+		if !hasGPU {
+			hw := rm.Hardware(r.Context(), false)
+			hasGPU = hw.PrimaryVendor != "" && hw.PrimaryVendor != "cpu"
+		}
+	}
+	rawYAML = config.ApplyTemplateDefaults(rawYAML, targetRuntimeDir, hasGPU)
 	rc, err := config.SaveRunConfigYAML(configsDir, newID, rawYAML)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -836,6 +876,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Kind string `json:"kind"`
+		ID   string `json:"id"`
 	}
 	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -854,6 +895,23 @@ func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
 		target = s.currentConfigsDir()
 	case "runtimes":
 		target = st.RuntimesDir
+	case "runtime":
+		cleanID := strings.TrimSpace(body.ID)
+		if cleanID == "" || cleanID == "." || cleanID == ".." || strings.ContainsAny(cleanID, `/\`) {
+			writeError(w, http.StatusBadRequest, "invalid runtime id")
+			return
+		}
+		if cleanID == "_root" {
+			target = st.RuntimesDir
+		} else {
+			base := filepath.Clean(st.RuntimesDir)
+			cand := filepath.Clean(filepath.Join(base, cleanID))
+			if !strings.HasPrefix(cand, base+string(filepath.Separator)) {
+				writeError(w, http.StatusBadRequest, "invalid runtime path")
+				return
+			}
+			target = cand
+		}
 	case "models":
 		target = st.ModelsDir
 	case "suites":
@@ -875,6 +933,95 @@ func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"opened": target})
+}
+
+func (s *Server) handleListRuntimes(w http.ResponseWriter, r *http.Request) {
+	rm := s.runtimeMgr()
+	if rm == nil {
+		writeError(w, http.StatusServiceUnavailable, "runtime manager not initialized")
+		return
+	}
+	refresh := r.URL.Query().Get("refresh") == "1"
+	engineFilter := strings.TrimSpace(r.URL.Query().Get("engine"))
+	runtimesDir := s.currentAppCfg().Defaults.RuntimeDir
+	if s.settingsStore != nil {
+		runtimesDir = s.settingsStore.Load().RuntimesDir
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"hardware":     rm.Hardware(r.Context(), refresh),
+		"installed":    rm.ListInstalled(engineFilter),
+		"job":          rm.GetJob(),
+		"runtimes_dir": runtimesDir,
+	})
+}
+
+func (s *Server) handleRuntimeCatalog(w http.ResponseWriter, r *http.Request) {
+	rm := s.runtimeMgr()
+	if rm == nil {
+		writeError(w, http.StatusServiceUnavailable, "runtime manager not initialized")
+		return
+	}
+	eng := config.NormalizeEngine(r.URL.Query().Get("engine"))
+	refresh := r.URL.Query().Get("refresh") == "1"
+	cat, err := rm.GetCatalog(r.Context(), eng, refresh)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, cat)
+}
+
+func (s *Server) handleRuntimeInstall(w http.ResponseWriter, r *http.Request) {
+	rm := s.runtimeMgr()
+	if rm == nil {
+		writeError(w, http.StatusServiceUnavailable, "runtime manager not initialized")
+		return
+	}
+	var body struct {
+		Engine    string `json:"engine"`
+		VariantID string `json:"variant_id"`
+	}
+	_ = decodeJSONBody(w, r, &body)
+	job, err := rm.StartInstall(body.Engine, body.VariantID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, job)
+}
+
+func (s *Server) handleRuntimeInstallCancel(w http.ResponseWriter, _ *http.Request) {
+	rm := s.runtimeMgr()
+	if rm == nil {
+		writeError(w, http.StatusServiceUnavailable, "runtime manager not initialized")
+		return
+	}
+	if err := rm.CancelInstall(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": rm.GetJob()})
+}
+
+func (s *Server) handleDeleteRuntime(w http.ResponseWriter, r *http.Request) {
+	rm := s.runtimeMgr()
+	if rm == nil {
+		writeError(w, http.StatusServiceUnavailable, "runtime manager not initialized")
+		return
+	}
+	id := r.PathValue("id")
+	activeWorkingDir := ""
+	if s.manager.IsRunning() {
+		st := s.manager.GetStatus()
+		if rc, err := s.findConfig(st.ActiveConfigID); err == nil {
+			activeWorkingDir = config.BuildCommand(s.currentAppCfg(), rc).WorkingDir
+		}
+	}
+	if err := rm.DeleteInstalled(id, activeWorkingDir); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
 
 func ptrStatus(st runner.Status) *runner.Status {

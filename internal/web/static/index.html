@@ -987,14 +987,50 @@
           </div>
         </div>
 
-        <div class="bench-card">
+        <div id="runtimeManagerCard" class="bench-card">
           <div class="pane-top">
             <div>
-              <div class="pane-title">Runtimes &amp; Model Library</div>
-              <div class="status-meta">Direct llama.cpp release &amp; Hugging Face GGUF management (planned milestones)</div>
+              <div class="pane-title">Runtime Manager</div>
+              <div id="rtHardwareMeta" class="status-meta">Detecting host GPUs and latest llama.cpp builds...</div>
+            </div>
+            <div class="pane-actions">
+              <button id="btnRefreshRuntimeCatalog" type="button" class="small">Refresh Releases</button>
             </div>
           </div>
-          <div class="status-meta">Configured directories above will be used automatically by the Runtime Manager and Model Library.</div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
+            <div class="form-field" style="flex:1 1 320px;">
+              <label for="rtVariantSelect">Latest <code>ggml-org/llama.cpp</code> Build <span id="rtCatalogTag" class="pill" style="display:none;"></span></label>
+              <select id="rtVariantSelect" class="ui-select" style="padding:8px 10px;font-size:13px;"></select>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button id="btnPullRuntime" type="button" class="primary">Pull &amp; Install Latest</button>
+              <button id="btnCancelRuntime" type="button" class="danger" style="display:none;">Cancel</button>
+            </div>
+          </div>
+          <div id="rtRecommendNote" class="status-meta" style="white-space:normal;"></div>
+
+          <div id="rtProgressWrap" style="display:none;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;">
+              <span id="rtProgressPhase" style="color:var(--accent);">Downloading...</span>
+              <span id="rtProgressPct" class="mono" style="color:var(--muted);">0%</span>
+            </div>
+            <div class="prog-track"><div id="rtProgressFill" class="prog-fill" style="width:0%"></div></div>
+          </div>
+
+          <div id="rtErrorBox" class="alert error" style="display:none;"></div>
+
+          <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);">Installed Runtimes</span>
+              <span id="rtInstalledRoot" class="mono" style="font-size:11px;color:var(--muted);"></span>
+            </div>
+            <div id="rtInstalledList" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
+
+          <div class="status-meta" style="white-space:normal;">
+            Basalt (<code>jesdga95/basalt</code>) release pulling will be added next once <code>llama.cpp</code> runtime switching is verified.
+          </div>
         </div>
 
         <div class="bench-card">
@@ -1100,6 +1136,7 @@
       <div id="newConfigError" class="alert error" style="display:none;"></div>
       <div id="newCfgEnginePicker" class="engine-picker"></div>
       <div id="newCfgEngineNote" class="alert warn" style="display:none;"></div>
+      <div id="newCfgRuntimeHint" class="status-meta" style="display:none;white-space:normal;color:#7dd3fc;"></div>
       <div id="templateGrid" class="template-grid"></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div class="form-field">
@@ -1217,6 +1254,11 @@
       runtimeSchemas: {},
       activeSchemaKey: '',
       templatesByEngine: {},
+      installedRuntimes: [],
+      runtimeHardware: null,
+      runtimeCatalog: null,
+      runtimeJob: null,
+      runtimePollTimer: null,
       authenticated: false,
       mustChangePwd: false,
       dashboardBooted: false,
@@ -2011,6 +2053,17 @@
       } else if (note) {
         note.style.display = 'none';
       }
+
+      const rtHint = el('newCfgRuntimeHint');
+      if (rtHint) {
+        const match = (state.installedRuntimes || []).find((r) => normalizeEngineId(r.engine) === selectedEngineId);
+        if (match && match.path) {
+          rtHint.textContent = `Auto-fills runtime_dir: ${match.path}`;
+          rtHint.style.display = 'block';
+        } else {
+          rtHint.style.display = 'none';
+        }
+      }
     }
 
     async function selectNewConfigEngine(engineId) {
@@ -2060,6 +2113,7 @@
         if (!state.engines || state.engines.length === 0) {
           await loadEngines();
         }
+        await loadRuntimesState(false);
         await selectNewConfigEngine('llama.cpp');
         el('newConfigModal').classList.add('open');
         el('newCfgName').focus();
@@ -2366,6 +2420,10 @@
         refreshBenchState();
       } else if (tab === 'settings') {
         loadSettings();
+        loadRuntimesState(false);
+        if (!state.runtimeCatalog) {
+          loadRuntimeCatalog(false);
+        }
       }
     }
 
@@ -2861,6 +2919,7 @@
         el('setSuitesDir').value = s.suites_dir || '';
         state.runtimeSchemas = {};
         await loadConfigs(false);
+        await loadRuntimesState(true);
         showToast('Workspace settings saved');
       } catch (e) { showToast(e.message, true); }
     }
@@ -2882,11 +2941,254 @@
     el('btnOpenModelsDir').onclick = () => openWorkspaceFolder('models');
     el('btnOpenSuitesDir').onclick = () => openWorkspaceFolder('suites');
 
+    function formatBytes(bytes) {
+      if (!bytes || bytes <= 0) return '0 B';
+      const mb = bytes / (1024 * 1024);
+      if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+      if (mb >= 1) return `${mb.toFixed(1)} MB`;
+      return `${Math.round(bytes / 1024)} KB`;
+    }
+
+    function renderRuntimeHardware() {
+      const hw = state.runtimeHardware;
+      const meta = el('rtHardwareMeta');
+      if (!meta || !hw) return;
+      const parts = [`${hw.os || ''}/${hw.arch || ''}`, `Primary: ${hw.primary_gpu || hw.primary_vendor || 'CPU'}`];
+      if (hw.driver_version) parts.push(`Driver ${hw.driver_version}`);
+      if (hw.cuda_version) parts.push(`CUDA ${hw.cuda_version}`);
+      if (hw.has_blackwell) parts.push('Blackwell');
+      meta.textContent = parts.filter(Boolean).join(' · ');
+    }
+
+    function renderRuntimeCatalog() {
+      const sel = el('rtVariantSelect');
+      const note = el('rtRecommendNote');
+      const tagEl = el('rtCatalogTag');
+      if (!sel) return;
+      const cat = state.runtimeCatalog;
+      if (!cat || !(cat.variants || []).length) {
+        sel.innerHTML = '<option value="">No matching binaries loaded</option>';
+        if (tagEl) tagEl.style.display = 'none';
+        if (note) note.textContent = cat && cat.error ? cat.error : 'Click Refresh Releases to query ggml-org/llama.cpp.';
+        return;
+      }
+      if (tagEl) {
+        tagEl.textContent = cat.tag;
+        tagEl.style.display = 'inline-block';
+      }
+      const prevVal = sel.value;
+      sel.innerHTML = '';
+      for (const v of cat.variants) {
+        const opt = document.createElement('option');
+        opt.value = v.id;
+        const recTag = v.recommended ? ' [Recommended]' : '';
+        const instTag = v.already_installed ? ' (Installed)' : '';
+        opt.textContent = `${v.tag} · ${v.label}${recTag}${instTag} — ${formatBytes(v.total_size)}`;
+        sel.appendChild(opt);
+      }
+      if (prevVal && cat.variants.some((v) => v.id === prevVal)) {
+        sel.value = prevVal;
+      } else if (cat.recommended_id) {
+        sel.value = cat.recommended_id;
+      }
+      updateSelectedVariantNote();
+    }
+
+    function updateSelectedVariantNote() {
+      const sel = el('rtVariantSelect');
+      const note = el('rtRecommendNote');
+      if (!sel || !note || !state.runtimeCatalog) return;
+      const v = (state.runtimeCatalog.variants || []).find((item) => item.id === sel.value);
+      if (!v) {
+        note.textContent = '';
+        return;
+      }
+      const compText = (v.companion_assets || []).length > 0
+        ? `Includes ${(v.companion_assets || []).map((c) => c.name).join(', ')}. `
+        : '';
+      note.textContent = `${v.recommend_reason ? v.recommend_reason + '. ' : ''}${compText}Installs into ${v.install_dir_name}.`;
+    }
+
+    function renderInstalledRuntimes() {
+      const list = el('rtInstalledList');
+      if (!list) return;
+      const items = state.installedRuntimes || [];
+      if (items.length === 0) {
+        list.innerHTML = '<div class="status-meta">No runtimes found in your Runtimes Directory yet. Click Pull &amp; Install Latest above to download one.</div>';
+        return;
+      }
+      list.innerHTML = '';
+      for (const rt of items) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:#0b1220;border:1px solid var(--border);border-radius:7px;flex-wrap:wrap;';
+        const backendText = rt.backend ? `${rt.backend}${rt.cuda_version ? ' ' + rt.cuda_version : ''}` : (rt.managed ? 'managed' : 'unmanaged');
+        const compPill = (rt.companions || []).length > 0 ? `<span class="pill">+cudart</span>` : '';
+        const tagPill = rt.tag ? `<span class="pill">${escapeHtml(rt.tag)}</span>` : '';
+        row.innerHTML = `
+          <div style="min-width:220px;flex:1;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;">
+              <span>${escapeHtml(rt.id === '_root' ? rt.binary_name : rt.id)}</span>
+              ${tagPill}
+              <span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.4);">${escapeHtml(backendText)}</span>
+              ${compPill}
+              ${rt.size_bytes ? `<span class="status-meta">${formatBytes(rt.size_bytes)}</span>` : ''}
+            </div>
+            <div class="mono" style="font-size:11px;color:var(--muted);margin-top:3px;word-break:break-all;">${escapeHtml(rt.path)}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            <button type="button" class="small primary" data-copy-rt="${escapeHtml(rt.path)}" title="Copy runtime_dir path to clipboard">Copy Path</button>
+            <button type="button" class="small" data-open-rt="${escapeHtml(rt.id)}">Open</button>
+            ${rt.id !== '_root' ? `<button type="button" class="small danger" data-del-rt="${escapeHtml(rt.id)}">Delete</button>` : ''}
+          </div>
+        `;
+        row.querySelector('[data-copy-rt]').onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(rt.path);
+            showToast('Copied runtime path — paste into runtime_dir in any config');
+          } catch (_) {
+            showToast(rt.path);
+          }
+        };
+        row.querySelector('[data-open-rt]').onclick = async () => {
+          try {
+            await api('/api/settings/open-folder', {
+              method: 'POST',
+              body: JSON.stringify({ kind: 'runtime', id: rt.id }),
+            });
+          } catch (e) { showToast(e.message, true); }
+        };
+        const delBtn = row.querySelector('[data-del-rt]');
+        if (delBtn) {
+          delBtn.onclick = async () => {
+            if (!confirm(`Delete runtime folder "${rt.id}" from disk?`)) return;
+            try {
+              await api(`/api/runtimes/${encodeURIComponent(rt.id)}`, { method: 'DELETE' });
+              showToast(`Deleted runtime ${rt.id}`);
+              await loadRuntimesState(false);
+              if (state.runtimeCatalog) renderRuntimeCatalog();
+            } catch (e) { showToast(e.message, true); }
+          };
+        }
+        list.appendChild(row);
+      }
+    }
+
+    function renderRuntimeJob() {
+      const job = state.runtimeJob;
+      const running = !!(job && job.status === 'running');
+      const wrap = el('rtProgressWrap');
+      const errBox = el('rtErrorBox');
+      if (el('btnPullRuntime')) el('btnPullRuntime').disabled = running;
+      if (el('btnCancelRuntime')) el('btnCancelRuntime').style.display = running ? 'inline-block' : 'none';
+
+      if (wrap) {
+        if (running) {
+          wrap.style.display = 'block';
+          el('rtProgressPhase').textContent = job.phase || 'Installing...';
+          const pct = Math.max(0, Math.min(100, job.percent || 0));
+          const dlText = job.bytes_total > 0 ? `${pct}% (${formatBytes(job.bytes_downloaded)} / ${formatBytes(job.bytes_total)})` : `${pct}%`;
+          el('rtProgressPct').textContent = dlText;
+          el('rtProgressFill').style.width = `${pct}%`;
+        } else {
+          wrap.style.display = 'none';
+        }
+      }
+
+      if (errBox) {
+        if (job && job.status === 'failed' && job.error) {
+          errBox.textContent = 'Install failed: ' + job.error;
+          errBox.style.display = 'block';
+        } else {
+          errBox.style.display = 'none';
+        }
+      }
+    }
+
+    async function loadRuntimesState(refresh = false) {
+      try {
+        const prevStatus = state.runtimeJob ? state.runtimeJob.status : '';
+        const data = await api(`/api/runtimes${refresh ? '?refresh=1' : ''}`);
+        state.runtimeHardware = data.hardware || null;
+        state.installedRuntimes = data.installed || [];
+        state.runtimeJob = data.job || null;
+        if (el('rtInstalledRoot')) {
+          el('rtInstalledRoot').textContent = data.runtimes_dir || '';
+        }
+        renderRuntimeHardware();
+        renderInstalledRuntimes();
+        renderRuntimeJob();
+
+        if (state.runtimeJob && state.runtimeJob.status === 'running') {
+          clearTimeout(state.runtimePollTimer);
+          state.runtimePollTimer = setTimeout(() => loadRuntimesState(false), 600);
+        } else if (prevStatus === 'running' && state.runtimeJob && state.runtimeJob.status === 'completed') {
+          showToast(`Installed ${state.runtimeJob.tag} runtime`);
+          await loadRuntimeCatalog(false);
+          await loadConfigs(true);
+        }
+      } catch (_) {}
+    }
+
+    async function loadRuntimeCatalog(refresh = false) {
+      const note = el('rtRecommendNote');
+      if (note && refresh) note.textContent = 'Fetching latest ggml-org/llama.cpp release...';
+      try {
+        const cat = await api(`/api/runtimes/catalog?engine=llama.cpp${refresh ? '&refresh=1' : ''}`);
+        state.runtimeCatalog = cat;
+        if (cat.hardware) {
+          state.runtimeHardware = cat.hardware;
+          renderRuntimeHardware();
+        }
+        renderRuntimeCatalog();
+      } catch (e) {
+        if (note) note.textContent = 'Could not load release catalog: ' + e.message;
+      }
+    }
+
+    if (el('rtVariantSelect')) {
+      el('rtVariantSelect').onchange = updateSelectedVariantNote;
+    }
+    if (el('btnRefreshRuntimeCatalog')) {
+      el('btnRefreshRuntimeCatalog').onclick = async () => {
+        await loadRuntimesState(true);
+        await loadRuntimeCatalog(true);
+      };
+    }
+    if (el('btnPullRuntime')) {
+      el('btnPullRuntime').onclick = async () => {
+        try {
+          if (!state.runtimeCatalog) {
+            await loadRuntimeCatalog(false);
+          }
+          const variantId = el('rtVariantSelect') ? el('rtVariantSelect').value : '';
+          const job = await api('/api/runtimes/install', {
+            method: 'POST',
+            body: JSON.stringify({ engine: 'llama.cpp', variant_id: variantId }),
+          });
+          state.runtimeJob = job;
+          renderRuntimeJob();
+          clearTimeout(state.runtimePollTimer);
+          state.runtimePollTimer = setTimeout(() => loadRuntimesState(false), 600);
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+    if (el('btnCancelRuntime')) {
+      el('btnCancelRuntime').onclick = async () => {
+        try {
+          const res = await api('/api/runtimes/install/cancel', { method: 'POST' });
+          state.runtimeJob = res.job || null;
+          renderRuntimeJob();
+          showToast('Cancelled runtime download');
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+
     async function bootDashboard() {
       if (state.dashboardBooted) return;
       state.dashboardBooted = true;
       await loadEngines();
       await loadSettings();
+      await loadRuntimesState(false);
       await loadConfigs(false);
       const st = await api('/api/status');
       renderStatus(st);

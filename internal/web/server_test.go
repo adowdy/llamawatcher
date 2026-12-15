@@ -14,6 +14,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
 	"github.com/adowdy/llamawatcher/internal/runner"
+	"github.com/adowdy/llamawatcher/internal/runtimes"
 	"github.com/adowdy/llamawatcher/internal/settings"
 )
 
@@ -315,5 +316,73 @@ func TestUIAssetsAndMultiEngineWorkflow(t *testing.T) {
 	}
 	if schema.EnumDocs["gpu-mode"]["peer"] == "" {
 		t.Fatalf("expected basalt enum_docs populated even before binary install, got %+v", schema.EnumDocs)
+	}
+}
+
+func TestAPIRuntimesAndTemplateAutoFill(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	srv.SetGPUNamesFunc(func() []string { return []string{"NVIDIA GeForce RTX 5090"} })
+
+	runtimesDir := filepath.Join(base, "runtimes")
+	rtFolder := filepath.Join(runtimesDir, "llama-b13355-win-cuda-12.4-x64")
+	if err := os.MkdirAll(rtFolder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	adapter, _ := config.ResolveEngine(config.EngineLlamaCpp)
+	if err := os.WriteFile(filepath.Join(rtFolder, adapter.DefaultBinary()), []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rtFolder, ".llamawatcher-runtime.json"),
+		[]byte(`{"engine":"llama.cpp","tag":"b13355","backend":"cuda","cuda_version":"12.4"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rm := runtimes.NewManager(func() string { return runtimesDir })
+	srv.SetRuntimeManager(rm)
+	h := srv.Handler()
+
+	// GET /api/runtimes lists our installed runtime.
+	rtRec := doJSONReq(t, h, http.MethodGet, "/api/runtimes", nil)
+	if rtRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/runtimes status=%d body=%s", rtRec.Code, rtRec.Body.String())
+	}
+	var rtResp struct {
+		Installed []runtimes.InstalledRuntime `json:"installed"`
+	}
+	if err := json.Unmarshal(rtRec.Body.Bytes(), &rtResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(rtResp.Installed) != 1 || rtResp.Installed[0].ID != "llama-b13355-win-cuda-12.4-x64" {
+		t.Fatalf("unexpected installed runtimes: %+v", rtResp.Installed)
+	}
+
+	// POST /api/configs auto-populates runtime_dir with the installed runtime.
+	createRec := doJSONReq(t, h, http.MethodPost, "/api/configs", map[string]any{
+		"engine":      "llama.cpp",
+		"template_id": "gemma",
+		"name":        "Auto Runtime Gemma",
+		"id":          "auto-rt-gemma",
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/configs status=%d body=%s", createRec.Code, createRec.Body.String())
+	}
+	var view ConfigView
+	if err := json.Unmarshal(createRec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Config.RuntimeDir != rtFolder {
+		t.Fatalf("expected auto-filled RuntimeDir=%q, got %q", rtFolder, view.Config.RuntimeDir)
+	}
+	if view.Preview.WorkingDir != rtFolder {
+		t.Fatalf("expected Preview.WorkingDir=%q, got %q", rtFolder, view.Preview.WorkingDir)
+	}
+
+	// DELETE /api/runtimes/{id} removes the runtime folder.
+	delRec := doJSONReq(t, h, http.MethodDelete, "/api/runtimes/llama-b13355-win-cuda-12.4-x64", nil)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/runtimes status=%d body=%s", delRec.Code, delRec.Body.String())
+	}
+	if _, err := os.Stat(rtFolder); !os.IsNotExist(err) {
+		t.Fatalf("expected runtime folder deleted, stat err=%v", err)
 	}
 }

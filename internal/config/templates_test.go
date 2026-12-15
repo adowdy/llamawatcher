@@ -65,3 +65,36 @@ func TestNextAvailableIDAndRename(t *testing.T) {
 		t.Fatalf("expected YAML comments preserved:\n%s", renamed.RawYAML)
 	}
 }
+
+func TestApplyTemplateDefaults(t *testing.T) {
+	raw, err := RenderTemplateYAMLForEngine(EngineLlamaCpp, "gemma", "Gemma Local", "/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// With GPU available and runtimeDir provided: injects runtime_dir while keeping GPU flags.
+	withGPU := ApplyTemplateDefaults(raw, `C:\runtimes\llama-b13355`, true)
+	rcGPU, err := ParseRunConfigYAML(withGPU, "gemma-gpu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rcGPU.RuntimeDir != `C:\runtimes\llama-b13355` {
+		t.Fatalf("expected RuntimeDir injected, got %q\n%s", rcGPU.RuntimeDir, withGPU)
+	}
+	if rcGPU.Args["n-gpu-layers"] != 999 || rcGPU.Args["flash-attn"] != "on" {
+		t.Fatalf("expected GPU flags preserved, got %+v", rcGPU.Args)
+	}
+
+	// CPU-only host: sets n-gpu-layers: 0 and flash-attn: off.
+	cpuOnly := ApplyTemplateDefaults(raw, "/opt/llama-cpu", false)
+	rcCPU, err := ParseRunConfigYAML(cpuOnly, "gemma-cpu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rcCPU.RuntimeDir != "/opt/llama-cpu" {
+		t.Fatalf("expected RuntimeDir=/opt/llama-cpu, got %q", rcCPU.RuntimeDir)
+	}
+	if rcCPU.Args["n-gpu-layers"] != 0 || rcCPU.Args["flash-attn"] != "off" {
+		t.Fatalf("expected CPU fallback flags, got %+v", rcCPU.Args)
+	}
+}
