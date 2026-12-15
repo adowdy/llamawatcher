@@ -1,0 +1,194 @@
+package settings
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+)
+
+// Settings persists user-level workspace paths and startup preferences in AppBaseDir/settings.json.
+type Settings struct {
+	ConfigsDir       string `json:"configs_dir"`
+	RuntimesDir      string `json:"runtimes_dir"`
+	ModelsDir        string `json:"models_dir"`
+	SuitesDir        string `json:"suites_dir"`
+	DefaultConfigID  string `json:"default_config_id"`
+	AutoStartDefault bool   `json:"auto_start_default"`
+}
+
+// AppBaseDir returns the OS-standard per-user config/data root for LlamaWatcher.
+func AppBaseDir() string {
+	dirName := "LlamaWatcher"
+	if runtime.GOOS == "linux" {
+		dirName = "llamawatcher"
+	}
+	if cfgRoot, err := os.UserConfigDir(); err == nil && cfgRoot != "" {
+		return filepath.Join(cfgRoot, dirName)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".config", "llamawatcher")
+	}
+	if exe, err := os.Executable(); err == nil {
+		return filepath.Dir(exe)
+	}
+	return "."
+}
+
+// LocalDataDir returns the OS-standard location for large binaries/weights (avoiding Windows Roaming profiles).
+func LocalDataDir(baseDir string) string {
+	switch runtime.GOOS {
+	case "windows":
+		if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
+			return filepath.Join(local, "LlamaWatcher")
+		}
+	case "linux":
+		if xdgData := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdgData != "" {
+			return filepath.Join(xdgData, "llamawatcher")
+		}
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, ".local", "share", "llamawatcher")
+		}
+	}
+	return baseDir
+}
+
+// DefaultSettings builds OS-friendly default directory paths under baseDir and LocalDataDir.
+func DefaultSettings(baseDir string) Settings {
+	localDir := LocalDataDir(baseDir)
+	return Settings{
+		ConfigsDir:  filepath.Join(baseDir, "configs"),
+		SuitesDir:   filepath.Join(baseDir, "suites"),
+		RuntimesDir: filepath.Join(localDir, "runtimes"),
+		ModelsDir:   filepath.Join(localDir, "models"),
+	}
+}
+
+// Store manages persistent Settings on disk.
+type Store struct {
+	mu      sync.Mutex
+	baseDir string
+	path    string
+}
+
+func NewStore(baseDir string) *Store {
+	return &Store{
+		baseDir: baseDir,
+		path:    filepath.Join(baseDir, "settings.json"),
+	}
+}
+
+func (s *Store) BaseDir() string { return s.baseDir }
+func (s *Store) Path() string    { return s.path }
+
+// Load returns persisted settings merged with OS defaults for any empty fields.
+func (s *Store) Load() Settings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loadLocked()
+}
+
+func (s *Store) loadLocked() Settings {
+	def := DefaultSettings(s.baseDir)
+	data, err := os.ReadFile(s.path)
+	if err != nil {
+		return def
+	}
+	var loaded Settings
+	if err := json.Unmarshal(data, &loaded); err != nil {
+		return def
+	}
+	if strings.TrimSpace(loaded.ConfigsDir) == "" {
+		loaded.ConfigsDir = def.ConfigsDir
+	}
+	if strings.TrimSpace(loaded.SuitesDir) == "" {
+		loaded.SuitesDir = def.SuitesDir
+	}
+	if strings.TrimSpace(loaded.RuntimesDir) == "" {
+		loaded.RuntimesDir = def.RuntimesDir
+	}
+	if strings.TrimSpace(loaded.ModelsDir) == "" {
+		loaded.ModelsDir = def.ModelsDir
+	}
+	return loaded
+}
+
+// Save validates and writes Settings to settings.json (0600).
+func (s *Store) Save(st Settings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saveLocked(st)
+}
+
+func (s *Store) saveLocked(st Settings) error {
+	def := DefaultSettings(s.baseDir)
+	if strings.TrimSpace(st.ConfigsDir) == "" {
+		st.ConfigsDir = def.ConfigsDir
+	}
+	if strings.TrimSpace(st.SuitesDir) == "" {
+		st.SuitesDir = def.SuitesDir
+	}
+	if strings.TrimSpace(st.RuntimesDir) == "" {
+		st.RuntimesDir = def.RuntimesDir
+	}
+	if strings.TrimSpace(st.ModelsDir) == "" {
+		st.ModelsDir = def.ModelsDir
+	}
+	if err := os.MkdirAll(s.baseDir, 0o700); err != nil {
+		return fmt.Errorf("create settings dir %s: %w", s.baseDir, err)
+	}
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.path, b, 0o600)
+}
+
+// Update atomically reads, mutates, and persists Settings.
+func (s *Store) Update(fn func(*Settings)) (Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.loadLocked()
+	fn(&st)
+	if err := s.saveLocked(st); err != nil {
+		return Settings{}, err
+	}
+	return st, nil
+}
+
+// ResetDefaults restores default workspace paths while preserving DefaultConfigID/AutoStartDefault if present.
+func (s *Store) ResetDefaults() (Settings, error) {
+	return s.Update(func(st *Settings) {
+		def := DefaultSettings(s.baseDir)
+		st.ConfigsDir = def.ConfigsDir
+		st.SuitesDir = def.SuitesDir
+		st.RuntimesDir = def.RuntimesDir
+		st.ModelsDir = def.ModelsDir
+	})
+}
+
+// OpenFolder opens an existing directory in the OS file explorer.
+func OpenFolder(dir string) error {
+	clean := filepath.Clean(strings.TrimSpace(dir))
+	if clean == "" {
+		return errors.New("directory path is empty")
+	}
+	if err := os.MkdirAll(clean, 0o755); err != nil {
+		return fmt.Errorf("create directory %s: %w", clean, err)
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("explorer.exe", clean)
+	case "darwin":
+		cmd = exec.Command("open", clean)
+	default:
+		cmd = exec.Command("xdg-open", clean)
+	}
+	return cmd.Start()
+}

@@ -578,6 +578,7 @@
       <div class="nav-tabs">
         <button id="tabConfig" class="nav-tab active">Config &amp; Logs</button>
         <button id="tabBench" class="nav-tab">Tests &amp; Benchmarks <span id="benchRunningDot" class="pill warn" style="display:none;">running</span></button>
+        <button id="tabSettings" class="nav-tab">Settings</button>
       </div>
       <span id="statusBadge" class="badge"><span class="dot"></span><span id="statusText">stopped</span></span>
       <div id="statusMeta" class="status-meta">No active llama-server</div>
@@ -586,8 +587,6 @@
       <button id="btnStart" class="primary">Launch Selected</button>
       <button id="btnRestart">Restart</button>
       <button id="btnStop" class="danger">Stop</button>
-      <button id="btnAccount" class="small" style="display:none;" title="Change admin password">Password</button>
-      <button id="btnLogout" class="small" style="display:none;">Sign Out</button>
     </div>
   </header>
 
@@ -745,6 +744,86 @@
                 </thead>
                 <tbody id="benchHistoryBody"></tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="viewSettings" class="view-bench">
+        <div class="bench-card">
+          <div class="pane-top">
+            <div>
+              <div class="pane-title">Workspace Directories</div>
+              <div id="settingsPathMeta" class="status-meta">OS-friendly paths persisted across restarts</div>
+            </div>
+            <div class="pane-actions">
+              <button id="btnResetSettingsPaths" class="small">Reset OS Defaults</button>
+              <button id="btnSaveSettings" class="primary small">Save &amp; Apply</button>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label for="setConfigsDir">Active Run Configs Directory (one open at a time)</label>
+            <div style="display:flex;gap:8px;">
+              <input id="setConfigsDir" type="text" style="flex:1;font-family:var(--mono);" />
+              <button id="btnOpenConfigsDir" type="button" class="small">Open Folder</button>
+            </div>
+          </div>
+
+          <div class="suite-grid">
+            <div class="form-field">
+              <label for="setRuntimesDir">Runtimes Directory (llama.cpp builds)</label>
+              <div style="display:flex;gap:8px;">
+                <input id="setRuntimesDir" type="text" style="flex:1;font-family:var(--mono);" />
+                <button id="btnOpenRuntimesDir" type="button" class="small">Open</button>
+              </div>
+            </div>
+            <div class="form-field">
+              <label for="setModelsDir">Models Directory (GGUF weights)</label>
+              <div style="display:flex;gap:8px;">
+                <input id="setModelsDir" type="text" style="flex:1;font-family:var(--mono);" />
+                <button id="btnOpenModelsDir" type="button" class="small">Open</button>
+              </div>
+            </div>
+            <div class="form-field">
+              <label for="setSuitesDir">Custom Suites Directory (YAML benchmarks)</label>
+              <div style="display:flex;gap:8px;">
+                <input id="setSuitesDir" type="text" style="flex:1;font-family:var(--mono);" />
+                <button id="btnOpenSuitesDir" type="button" class="small">Open</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="settingsStartupCard" class="bench-card">
+          <div class="pane-top">
+            <div>
+              <div class="pane-title">Startup &amp; Default Model</div>
+              <div class="status-meta">Configure default launch behavior (independent of OS boot autostart)</div>
+            </div>
+          </div>
+          <div class="status-meta">Default model selection and launch-on-startup toggles are reserved here.</div>
+        </div>
+
+        <div class="bench-card">
+          <div class="pane-top">
+            <div>
+              <div class="pane-title">Runtimes &amp; Model Library</div>
+              <div class="status-meta">Direct llama.cpp release &amp; Hugging Face GGUF management (planned milestones)</div>
+            </div>
+          </div>
+          <div class="status-meta">Configured directories above will be used automatically by the Runtime Manager and Model Library.</div>
+        </div>
+
+        <div class="bench-card">
+          <div class="pane-top">
+            <div>
+              <div class="pane-title">Account &amp; Security</div>
+              <div class="status-meta">Manage your LlamaWatcher admin password and active browser session</div>
+            </div>
+            <div class="pane-actions">
+              <button id="btnAccount" type="button" class="small">Change Password</button>
+              <button id="btnLogout" type="button" class="danger small">Sign Out</button>
             </div>
           </div>
         </div>
@@ -1210,15 +1289,20 @@
       state.activeTab = tab;
       el('tabConfig').classList.toggle('active', tab === 'config');
       el('tabBench').classList.toggle('active', tab === 'bench');
+      el('tabSettings').classList.toggle('active', tab === 'settings');
       el('viewConfig').style.display = tab === 'config' ? 'grid' : 'none';
       el('viewBench').style.display = tab === 'bench' ? 'flex' : 'none';
+      el('viewSettings').style.display = tab === 'settings' ? 'flex' : 'none';
       if (tab === 'bench') {
         refreshBenchState();
+      } else if (tab === 'settings') {
+        loadSettings();
       }
     }
 
     el('tabConfig').onclick = () => switchTab('config');
     el('tabBench').onclick = () => switchTab('bench');
+    el('tabSettings').onclick = () => switchTab('settings');
 
     function isBenchRunning() {
       return state.benchActive && state.benchActive.status === 'running';
@@ -1592,8 +1676,6 @@
     function setAuthUI(authed, setupRequired = false, setupAllowed = false) {
       state.authenticated = authed;
       el('authOverlay').classList.toggle('open', !authed);
-      el('btnAccount').style.display = authed ? 'inline-block' : 'none';
-      el('btnLogout').style.display = authed ? 'inline-block' : 'none';
 
       el('setupForm').style.display = (!authed && setupRequired && setupAllowed) ? 'flex' : 'none';
       el('setupBlockedCard').style.display = (!authed && setupRequired && !setupAllowed) ? 'flex' : 'none';
@@ -1612,6 +1694,58 @@
         }
       }
     }
+
+    async function loadSettings() {
+      try {
+        const data = await api('/api/settings');
+        const s = data.settings || {};
+        el('setConfigsDir').value = s.configs_dir || '';
+        el('setRuntimesDir').value = s.runtimes_dir || '';
+        el('setModelsDir').value = s.models_dir || '';
+        el('setSuitesDir').value = s.suites_dir || '';
+        if (data.settings_path) {
+          el('settingsPathMeta').textContent = `Stored in ${data.settings_path}`;
+        }
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    async function saveWorkspaceSettings(resetPaths = false) {
+      try {
+        const payload = resetPaths ? { reset_paths: true } : {
+          configs_dir: el('setConfigsDir').value.trim(),
+          runtimes_dir: el('setRuntimesDir').value.trim(),
+          models_dir: el('setModelsDir').value.trim(),
+          suites_dir: el('setSuitesDir').value.trim(),
+        };
+        const data = await api('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        const s = data.settings || {};
+        el('setConfigsDir').value = s.configs_dir || '';
+        el('setRuntimesDir').value = s.runtimes_dir || '';
+        el('setModelsDir').value = s.models_dir || '';
+        el('setSuitesDir').value = s.suites_dir || '';
+        await loadConfigs(false);
+        showToast('Workspace settings saved');
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    async function openWorkspaceFolder(kind) {
+      try {
+        await api('/api/settings/open-folder', {
+          method: 'POST',
+          body: JSON.stringify({ kind }),
+        });
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    el('btnSaveSettings').onclick = () => saveWorkspaceSettings(false);
+    el('btnResetSettingsPaths').onclick = () => saveWorkspaceSettings(true);
+    el('btnOpenConfigsDir').onclick = () => openWorkspaceFolder('configs');
+    el('btnOpenRuntimesDir').onclick = () => openWorkspaceFolder('runtimes');
+    el('btnOpenModelsDir').onclick = () => openWorkspaceFolder('models');
+    el('btnOpenSuitesDir').onclick = () => openWorkspaceFolder('suites');
 
     async function bootDashboard() {
       if (state.dashboardBooted) return;

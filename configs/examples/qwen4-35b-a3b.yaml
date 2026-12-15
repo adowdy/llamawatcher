@@ -1,5 +1,5 @@
 name: Qwen4-35B-A3B (Baseline)
-description: Baseline single-GPU config matching models.ini on RTX 5090 (CUDA0)
+description: Baseline single-GPU config for MoE + MTP speculative decoding
 
 # Point to whichever llama.cpp runtime folder you want for this run config.
 # Swap this to test different llama.cpp builds or CUDA versions side-by-side.
@@ -40,7 +40,7 @@ args:
   spec-type: draft-mtp
   spec-draft-n-max: 3
   spec-draft-n-min: 1
-  api-key-file: C:\Users\Aaron\.config\llama.cpp\api-key
+  # api-key-file: C:\path\to\llama-api-key
   timeout: 300
   cors-origins: "*"
   override-tensor:
