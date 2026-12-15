@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -118,9 +119,45 @@ func main() {
 	_ = os.MkdirAll(suitesDir, 0o755)
 	benchMgr := bench.NewManager(benchHistoryPath, suitesDir)
 
+	if autostart.Supported() && autostart.IsEnabled() {
+		if err := autostart.SetEnabled(true, *configsFlag); err != nil {
+			log.Printf("refresh Start with Windows command: %v", err)
+		}
+	}
+
+	webSrv := web.NewServer(configsDir, appCfg, mgr, benchMgr, settingsStore)
+	webSrv.SetOnSettingsChanged(func() {
+		tray.NotifyRefresh()
+	})
+
 	srv := &http.Server{
-		Handler:           authMgr.Middleware(web.NewServer(configsDir, appCfg, mgr, benchMgr, settingsStore).Handler()),
+		Handler:           authMgr.Middleware(webSrv.Handler()),
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	launchConfigByID := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		dir := resolveConfigsDir(*configsFlag, settingsStore.Load().ConfigsDir)
+		if latestApp, appErr := config.LoadAppConfig(dir); appErr == nil {
+			mgr.UpdateAppConfig(latestApp)
+		}
+		configs, err := config.LoadAllRunConfigs(dir)
+		if err != nil {
+			log.Printf("tray start %q failed loading configs: %v", id, err)
+			return
+		}
+		for _, rc := range configs {
+			if rc.ID == id {
+				if err := mgr.Start(rc); err != nil {
+					log.Printf("tray start %q failed: %v", id, err)
+				}
+				return
+			}
+		}
+		log.Printf("tray start %q: config not found in %s", id, dir)
 	}
 
 	go func() {
@@ -178,7 +215,7 @@ func main() {
 		AutostartSupported: autostart.Supported(),
 		AutostartEnabled:   autostart.IsEnabled(),
 		ToggleAutostart: func(enabled bool) error {
-			err := autostart.SetEnabled(enabled, configsDir)
+			err := autostart.SetEnabled(enabled, *configsFlag)
 			if err != nil {
 				log.Printf("toggle Start with Windows (%v): %v", enabled, err)
 			} else {
@@ -187,6 +224,24 @@ func main() {
 			return err
 		},
 		GetStatus: mgr.GetStatus,
+		HasDefaultConfig: func() bool {
+			return strings.TrimSpace(settingsStore.Load().DefaultConfigID) != ""
+		},
+		LaunchDefault: func() {
+			defID := strings.TrimSpace(settingsStore.Load().DefaultConfigID)
+			if defID != "" {
+				launchConfigByID(defID)
+			}
+		},
+		RestartRunner: func() {
+			targetID := strings.TrimSpace(mgr.GetStatus().ActiveConfigID)
+			if targetID == "" {
+				targetID = strings.TrimSpace(settingsStore.Load().DefaultConfigID)
+			}
+			if targetID != "" {
+				launchConfigByID(targetID)
+			}
+		},
 		StopRunner: func() {
 			_ = mgr.Stop()
 		},

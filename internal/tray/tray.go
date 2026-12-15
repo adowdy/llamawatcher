@@ -16,8 +16,32 @@ type Callbacks struct {
 	AutostartEnabled   bool
 	ToggleAutostart    func(enabled bool) error
 	GetStatus          func() runner.Status
+	HasDefaultConfig   func() bool
+	LaunchDefault      func()
+	RestartRunner      func()
 	StopRunner         func()
 	QuitApp            func()
+}
+
+type menuState struct {
+	label               string
+	enableLaunchDefault bool
+	enableRestart       bool
+	enableStop          bool
+}
+
+func computeMenuState(st runner.Status, hasDefault bool) menuState {
+	label := fmt.Sprintf("Status: %s", st.State)
+	if st.ActiveConfigID != "" && st.State != runner.StateStopped {
+		label = fmt.Sprintf("%s: %s", st.State, st.ActiveConfigID)
+	}
+	active := st.State == runner.StateStarting || st.State == runner.StateHealthy || st.State == runner.StateStopping
+	return menuState{
+		label:               label,
+		enableLaunchDefault: !active && hasDefault,
+		enableRestart:       active || st.ActiveConfigID != "",
+		enableStop:          active,
+	}
 }
 
 // Run blocks on the OS system tray event loop until Quit is clicked or systray.Quit is called.
@@ -32,8 +56,16 @@ func Run(cb Callbacks, readyCh chan<- struct{}) {
 
 		systray.AddSeparator()
 		openItem := systray.AddMenuItem("Open Dashboard", "Open web dashboard in browser")
+		launchDefaultItem := systray.AddMenuItem("Launch Default Model", "Start the configured default model config")
+		restartItem := systray.AddMenuItem("Restart Server", "Restart the active model config")
 		stopItem := systray.AddMenuItem("Stop Server", "Stop active llama-server")
-		stopItem.Disable()
+
+		hasDefault := cb.HasDefaultConfig != nil && cb.HasDefaultConfig()
+		initialSt := runner.Status{State: runner.StateStopped}
+		if cb.GetStatus != nil {
+			initialSt = cb.GetStatus()
+		}
+		applyStatusToMenu(initialSt, hasDefault, statusItem, launchDefaultItem, restartItem, stopItem)
 
 		var autostartItem *systray.MenuItem
 		var autostartCh <-chan struct{}
@@ -58,15 +90,23 @@ func Run(cb Callbacks, readyCh chan<- struct{}) {
 			openBrowser(cb.DashboardURL)
 		}
 
-		// Update menu item text whenever requested via UpdateStatus.
+		// Update menu item text and enabled states whenever requested via NotifyStatus or NotifyRefresh.
 		go func() {
 			for {
 				select {
 				case <-openItem.ClickedCh:
 					openBrowser(cb.DashboardURL)
+				case <-launchDefaultItem.ClickedCh:
+					if cb.LaunchDefault != nil {
+						go cb.LaunchDefault()
+					}
+				case <-restartItem.ClickedCh:
+					if cb.RestartRunner != nil {
+						go cb.RestartRunner()
+					}
 				case <-stopItem.ClickedCh:
 					if cb.StopRunner != nil {
-						cb.StopRunner()
+						go cb.StopRunner()
 					}
 				case <-autostartCh:
 					if cb.ToggleAutostart != nil && autostartItem != nil {
@@ -87,14 +127,23 @@ func Run(cb Callbacks, readyCh chan<- struct{}) {
 					systray.Quit()
 					return
 				case st := <-statusUpdates:
-					applyStatusToMenu(st, statusItem, stopItem)
+					hasDef := cb.HasDefaultConfig != nil && cb.HasDefaultConfig()
+					applyStatusToMenu(st, hasDef, statusItem, launchDefaultItem, restartItem, stopItem)
+				case <-refreshRequests:
+					if cb.GetStatus != nil {
+						hasDef := cb.HasDefaultConfig != nil && cb.HasDefaultConfig()
+						applyStatusToMenu(cb.GetStatus(), hasDef, statusItem, launchDefaultItem, restartItem, stopItem)
+					}
 				}
 			}
 		}()
 	}, func() {})
 }
 
-var statusUpdates = make(chan runner.Status, 16)
+var (
+	statusUpdates   = make(chan runner.Status, 16)
+	refreshRequests = make(chan struct{}, 8)
+)
 
 // NotifyStatus pushes a status update to the tray menu (non-blocking).
 func NotifyStatus(st runner.Status) {
@@ -104,18 +153,32 @@ func NotifyStatus(st runner.Status) {
 	}
 }
 
-func applyStatusToMenu(st runner.Status, statusItem, stopItem *systray.MenuItem) {
-	label := fmt.Sprintf("Status: %s", st.State)
-	if st.ActiveConfigID != "" && st.State != runner.StateStopped {
-		label = fmt.Sprintf("%s: %s", st.State, st.ActiveConfigID)
+// NotifyRefresh asks the tray loop to re-evaluate default-config availability and runner state.
+func NotifyRefresh() {
+	select {
+	case refreshRequests <- struct{}{}:
+	default:
 	}
-	statusItem.SetTitle(label)
-	systray.SetTooltip("LlamaWatcher — " + label)
+}
 
-	if st.State == runner.StateStarting || st.State == runner.StateHealthy || st.State == runner.StateStopping {
-		stopItem.Enable()
+func applyStatusToMenu(st runner.Status, hasDefault bool, statusItem, launchDefaultItem, restartItem, stopItem *systray.MenuItem) {
+	ms := computeMenuState(st, hasDefault)
+	statusItem.SetTitle(ms.label)
+	systray.SetTooltip("LlamaWatcher — " + ms.label)
+
+	setItemEnabled(launchDefaultItem, ms.enableLaunchDefault)
+	setItemEnabled(restartItem, ms.enableRestart)
+	setItemEnabled(stopItem, ms.enableStop)
+}
+
+func setItemEnabled(item *systray.MenuItem, enabled bool) {
+	if item == nil {
+		return
+	}
+	if enabled {
+		item.Enable()
 	} else {
-		stopItem.Disable()
+		item.Disable()
 	}
 }
 

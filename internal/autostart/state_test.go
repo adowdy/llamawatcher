@@ -26,3 +26,12 @@ func TestStateStoreStartStopPersistence(t *testing.T) {
 		t.Fatalf("expected WasRunning=false with preserved LastRunningConfigID, got %+v", st)
 	}
 }
+
+func TestBuildStartupCommand(t *testing.T) {
+	if got := BuildStartupCommand(`C:\Apps\llamawatcher.exe`, ""); got != `"C:\Apps\llamawatcher.exe" --autostart` {
+		t.Fatalf("expected no --configs flag when empty, got %q", got)
+	}
+	if got := BuildStartupCommand(`C:\Apps\llamawatcher.exe`, `D:\MyConfigs`); got != `"C:\Apps\llamawatcher.exe" --configs "D:\MyConfigs" --autostart` {
+		t.Fatalf("expected --configs flag when set, got %q", got)
+	}
+}
