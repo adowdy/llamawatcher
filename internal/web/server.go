@@ -89,6 +89,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/configs", s.handleListConfigs)
 	mux.HandleFunc("GET /api/configs/templates", s.handleListTemplates)
 	mux.HandleFunc("POST /api/configs", s.handleCreateConfig)
+	mux.HandleFunc("POST /api/configs/import", s.handleImportConfig)
 	mux.HandleFunc("POST /api/configs/reload", s.handleReloadConfigs)
 	mux.HandleFunc("PUT /api/configs/{id}", s.handleSaveConfig)
 	mux.HandleFunc("POST /api/configs/{id}/duplicate", s.handleDuplicateConfig)
@@ -336,6 +337,86 @@ func (s *Server) handleCreateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, s.buildConfigView(s.currentAppCfg(), rc))
+}
+
+func (s *Server) handleImportConfig(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Command string `json:"command"`
+		Save    bool   `json:"save"`
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	appCfg := s.currentAppCfg()
+	res, err := config.ImportCommand(body.Command, appCfg.Defaults)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	configsDir := s.currentConfigsDir()
+	targetID := strings.TrimSpace(body.ID)
+	if targetID == "" {
+		base := res.SuggestedID
+		if strings.TrimSpace(body.Name) != "" {
+			base = body.Name
+		}
+		targetID = config.NextAvailableID(configsDir, base)
+	} else if err := config.ValidateID(targetID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	rawYAML := res.RawYAML
+	if customName := strings.TrimSpace(body.Name); customName != "" {
+		rawYAML = strings.Replace(rawYAML, "name: "+res.Config.Name, "name: "+customName, 1)
+	}
+
+	rc, err := config.ParseRunConfigYAML(rawYAML, targetID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if !body.Save {
+		view := s.buildConfigView(appCfg, rc)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"config":       view.Config,
+			"preview":      view.Preview,
+			"raw_yaml":     rawYAML,
+			"suggested_id": targetID,
+			"warnings":     res.Warnings,
+		})
+		return
+	}
+
+	if err := os.MkdirAll(configsDir, 0o755); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for _, ext := range []string{".yaml", ".yml"} {
+		if _, statErr := os.Stat(filepath.Join(configsDir, targetID+ext)); statErr == nil {
+			writeError(w, http.StatusConflict, fmt.Sprintf("config %q already exists", targetID))
+			return
+		}
+	}
+
+	saved, err := config.SaveRunConfigYAML(configsDir, targetID, rawYAML)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	view := s.buildConfigView(appCfg, saved)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"config":       view.Config,
+		"preview":      view.Preview,
+		"suggested_id": targetID,
+		"warnings":     res.Warnings,
+	})
 }
 
 func (s *Server) handleRenameConfig(w http.ResponseWriter, r *http.Request) {

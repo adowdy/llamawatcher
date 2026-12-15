@@ -649,6 +649,7 @@
         <span>Run Configs</span>
         <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
           <button id="btnNewConfig" class="primary small" title="Create a new config from a model-family template">+ New</button>
+          <button id="btnImportConfig" class="small" title="Import a llama-server shell or PowerShell command">Import</button>
           <button id="btnDup" class="small" title="Duplicate selected config">+ Clone</button>
           <button id="btnReload" class="small" title="Reload configs from disk">Reload</button>
         </div>
@@ -1039,6 +1040,40 @@
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button id="btnCancelFolder" type="button">Cancel</button>
         <button type="submit" class="primary">Apply Folder</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="importConfigModal" class="modal-backdrop">
+    <form id="importConfigForm" class="modal-card" style="max-width:660px;">
+      <div>
+        <h2>Import llama-server CLI Command</h2>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;">Paste a Bash (<code>\</code>) or PowerShell (<code>`</code>) command. Quotes, <code>$env:</code>/env vars, and repeated flags are converted into YAML automatically.</div>
+      </div>
+      <div id="importError" class="alert error" style="display:none;"></div>
+      <div id="importWarnings" class="alerts"></div>
+      <div class="form-field">
+        <label for="importCmdInput">Command Line</label>
+        <textarea id="importCmdInput" rows="5" style="width:100%;background:#0a0f1a;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-family:var(--mono);font-size:12px;resize:vertical;" placeholder='&amp; "C:\llamacpp\llama-server.exe" -m "D:\models\gemma.gguf" --host 0.0.0.0 --port 8080 -ngl 999 -c 32768 --flash-attn on' required></textarea>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="form-field">
+          <label for="importCfgName">Display Name (optional)</label>
+          <input id="importCfgName" type="text" placeholder="Auto-detected from --alias or model" />
+        </div>
+        <div class="form-field">
+          <label for="importCfgId">Filename ID (optional)</label>
+          <input id="importCfgId" type="text" placeholder="Auto-generated unique ID" />
+        </div>
+      </div>
+      <div id="importPreviewWrap" style="display:none;">
+        <div class="status-meta" style="margin-bottom:4px;">Generated YAML Preview</div>
+        <pre id="importYamlPreview" style="margin:0;max-height:170px;overflow:auto;background:#090d16;border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-family:var(--mono);font-size:11px;color:#bfdbfe;"></pre>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="btnCancelImport" type="button">Cancel</button>
+        <button id="btnImportPreview" type="button">Preview YAML</button>
+        <button type="submit" class="primary">Import &amp; Save</button>
       </div>
     </form>
   </div>
@@ -1552,6 +1587,84 @@
         state.dirty = false;
         await loadConfigs(false);
         showToast('Run Configs directory updated');
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = 'block';
+      }
+    });
+
+    function renderImportWarnings(warnings) {
+      const box = el('importWarnings');
+      box.innerHTML = '';
+      for (const w of (warnings || [])) {
+        const d = document.createElement('div');
+        d.className = 'alert warn';
+        d.textContent = 'Warning: ' + w;
+        box.appendChild(d);
+      }
+    }
+
+    el('btnImportConfig').onclick = () => {
+      el('importError').style.display = 'none';
+      el('importWarnings').innerHTML = '';
+      el('importPreviewWrap').style.display = 'none';
+      el('importYamlPreview').textContent = '';
+      el('importCmdInput').value = '';
+      el('importCfgName').value = '';
+      el('importCfgId').value = '';
+      el('importConfigModal').classList.add('open');
+      el('importCmdInput').focus();
+    };
+    el('btnCancelImport').onclick = () => el('importConfigModal').classList.remove('open');
+
+    el('btnImportPreview').onclick = async () => {
+      const errBox = el('importError');
+      errBox.style.display = 'none';
+      try {
+        const data = await api('/api/configs/import', {
+          method: 'POST',
+          body: JSON.stringify({
+            command: el('importCmdInput').value,
+            name: el('importCfgName').value.trim(),
+            id: el('importCfgId').value.trim(),
+            save: false,
+          }),
+        });
+        renderImportWarnings([...(data.warnings || []), ...(data.preview?.warnings || [])]);
+        el('importYamlPreview').textContent = data.raw_yaml || '';
+        el('importPreviewWrap').style.display = 'block';
+        if (!el('importCfgName').value.trim() && data.config?.name) {
+          el('importCfgName').placeholder = data.config.name;
+        }
+        if (!el('importCfgId').value.trim() && data.suggested_id) {
+          el('importCfgId').placeholder = data.suggested_id;
+        }
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = 'block';
+      }
+    };
+
+    el('importConfigForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = el('importError');
+      errBox.style.display = 'none';
+      try {
+        const data = await api('/api/configs/import', {
+          method: 'POST',
+          body: JSON.stringify({
+            command: el('importCmdInput').value,
+            name: el('importCfgName').value.trim(),
+            id: el('importCfgId').value.trim(),
+            save: true,
+          }),
+        });
+        el('importConfigModal').classList.remove('open');
+        state.dirty = false;
+        await loadConfigs(false);
+        selectConfig(data.config.id);
+        const warnCount = (data.warnings || []).length;
+        showToast(warnCount > 0 ? `Imported ${data.config.file_name} (${warnCount} warning${warnCount > 1 ? 's' : ''})` : `Imported ${data.config.file_name}`);
       } catch (err) {
         errBox.textContent = err.message;
         errBox.style.display = 'block';
