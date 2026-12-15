@@ -180,16 +180,55 @@
       letter-spacing: 0.05em;
       color: var(--muted);
     }
+    .aside-path-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px 4px 12px;
+      border-bottom: 1px solid var(--border);
+    }
     .aside-path {
-      padding: 6px 12px;
       font-family: var(--mono);
       font-size: 11px;
       color: var(--muted);
-      border-bottom: 1px solid var(--border);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      flex: 1;
+      min-width: 0;
     }
+    .icon-btn {
+      padding: 2px 6px;
+      font-size: 11px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 5px;
+      line-height: 1.2;
+      flex-shrink: 0;
+    }
+    .icon-btn:hover:not(:disabled) {
+      color: var(--text);
+      border-color: var(--border);
+      background: rgba(148, 163, 184, 0.14);
+    }
+    .template-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .template-card {
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: #0c121e;
+      cursor: pointer;
+    }
+    .template-card:hover { border-color: rgba(56, 189, 248, 0.55); background: var(--panel-2); }
+    .template-card.selected { border-color: var(--accent); background: var(--accent-dim); }
+    .template-card-title { font-size: 13px; font-weight: 600; color: var(--text); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .template-card-desc { margin-top: 4px; font-size: 11px; color: var(--muted); line-height: 1.35; }
     .config-list {
       flex: 1;
       overflow-y: auto;
@@ -608,12 +647,16 @@
     <aside>
       <div class="aside-header">
         <span>Run Configs</span>
-        <div style="display:flex;gap:5px;">
+        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+          <button id="btnNewConfig" class="primary small" title="Create a new config from a model-family template">+ New</button>
           <button id="btnDup" class="small" title="Duplicate selected config">+ Clone</button>
           <button id="btnReload" class="small" title="Reload configs from disk">Reload</button>
         </div>
       </div>
-      <div id="configsDirLabel" class="aside-path">configs/</div>
+      <div class="aside-path-row">
+        <div id="configsDirLabel" class="aside-path" title="Active Run Configs directory">configs/</div>
+        <button id="btnEditConfigsDir" type="button" class="icon-btn" title="Change Run Configs folder">✎</button>
+      </div>
       <div id="configList" class="config-list"></div>
     </aside>
 
@@ -935,6 +978,71 @@
     </form>
   </div>
 
+  <div id="newConfigModal" class="modal-backdrop">
+    <form id="newConfigForm" class="modal-card" style="max-width:560px;">
+      <div>
+        <h2>Create New Run Config</h2>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;">Pick a starter template prefilled with essential hardware flags and model-family defaults.</div>
+      </div>
+      <div id="newConfigError" class="alert error" style="display:none;"></div>
+      <div id="templateGrid" class="template-grid"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="form-field">
+          <label for="newCfgName">Display Name</label>
+          <input id="newCfgName" type="text" placeholder="Gemma 4 Starter" required />
+        </div>
+        <div class="form-field">
+          <label for="newCfgId">Filename ID (optional)</label>
+          <input id="newCfgId" type="text" placeholder="auto-generated-from-name" />
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="btnCancelNewConfig" type="button">Cancel</button>
+        <button type="submit" class="primary">Create Config</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="renameConfigModal" class="modal-backdrop">
+    <form id="renameConfigForm" class="modal-card">
+      <div>
+        <h2>Rename Run Config</h2>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;">Updates both the YAML display name and its <code>.yaml</code> filename on disk.</div>
+      </div>
+      <div id="renameError" class="alert error" style="display:none;"></div>
+      <div class="form-field">
+        <label for="renameCfgName">Display Name</label>
+        <input id="renameCfgName" type="text" required />
+      </div>
+      <div class="form-field">
+        <label for="renameCfgId">Config File ID (without .yaml)</label>
+        <input id="renameCfgId" type="text" pattern="[A-Za-z0-9][A-Za-z0-9_-]*" required />
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="btnCancelRename" type="button">Cancel</button>
+        <button type="submit" class="primary">Save Name</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="folderModal" class="modal-backdrop">
+    <form id="folderForm" class="modal-card">
+      <div>
+        <h2>Change Run Configs Folder</h2>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;">Switches the active configs directory across the sidebar and Settings.</div>
+      </div>
+      <div id="folderError" class="alert error" style="display:none;"></div>
+      <div class="form-field">
+        <label for="folderInput">Directory Path</label>
+        <input id="folderInput" type="text" required />
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="btnCancelFolder" type="button">Cancel</button>
+        <button type="submit" class="primary">Apply Folder</button>
+      </div>
+    </form>
+  </div>
+
   <div id="toast" class="toast"></div>
 
   <script>
@@ -1045,8 +1153,10 @@
       for (const item of state.configs) {
         const cfg = item.config;
         const preview = item.preview;
-        const btn = document.createElement('button');
-        btn.className = 'config-item' + (cfg.id === state.selectedId ? ' selected' : '');
+        const row = document.createElement('div');
+        row.className = 'config-item' + (cfg.id === state.selectedId ? ' selected' : '');
+        row.setAttribute('role', 'button');
+        row.tabIndex = 0;
         const isActive = state.status.active_config_id === cfg.id &&
           (state.status.state === 'starting' || state.status.state === 'healthy' || state.status.state === 'stopping');
         const hasErrors = (preview.launch_errors || []).length > 0;
@@ -1056,15 +1166,31 @@
         else if (hasErrors) pill = `<span class="pill warn">check</span>`;
         const defPill = cfg.id === state.defaultConfigId ? `<span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.45);">default</span>` : '';
 
-        btn.innerHTML = `
+        row.innerHTML = `
           <div class="config-item-title">
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cfg.name || cfg.id)}</span>
-            <span style="display:flex;align-items:center;gap:4px;flex-shrink:0;">${defPill}${pill}</span>
+            <span style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+              ${defPill}${pill}
+              <button type="button" class="icon-btn" data-rename="${escapeHtml(cfg.id)}" title="Rename config name and .yaml file">✎</button>
+            </span>
           </div>
           <div class="config-item-sub">${escapeHtml(cfg.file_name)} · ${escapeHtml(preview.working_dir || '')}</div>
         `;
-        btn.onclick = () => selectConfig(cfg.id);
-        list.appendChild(btn);
+        row.onclick = () => selectConfig(cfg.id);
+        row.onkeydown = (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            selectConfig(cfg.id);
+          }
+        };
+        const renBtn = row.querySelector('[data-rename]');
+        if (renBtn) {
+          renBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            openRenameModal(cfg);
+          };
+        }
+        list.appendChild(row);
       }
     }
 
@@ -1136,10 +1262,13 @@
     async function loadConfigs(keepSelected = true) {
       const data = await api('/api/configs');
       el('configsDirLabel').textContent = data.configs_dir || 'configs/';
+      el('configsDirLabel').title = data.configs_dir || 'configs/';
       state.configs = data.configs || [];
       if (state.configs.length === 0) {
         state.selectedId = null;
         renderConfigList();
+        syncDefaultConfigOptions();
+        updateDefaultButton();
         return;
       }
       if (!keepSelected || !state.configs.some((c) => c.config.id === state.selectedId)) {
@@ -1279,6 +1408,155 @@
         showToast('Reloaded configs from disk');
       } catch (e) { showToast(e.message, true); }
     };
+
+    let selectedTemplateId = 'generic';
+    let cachedTemplates = null;
+    function slugifyConfigId(s) {
+      return String(s || '').toLowerCase().trim()
+        .replace(/[^a-z0-9_-]+/g, '-').replace(/^[_-]+|[-]+$/g, '') || 'new-model';
+    }
+
+    function renderTemplateCards() {
+      const grid = el('templateGrid');
+      grid.innerHTML = '';
+      for (const tpl of (cachedTemplates || [])) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'template-card' + (tpl.id === selectedTemplateId ? ' selected' : '');
+        card.innerHTML = `
+          <div class="template-card-title">
+            <span>${escapeHtml(tpl.name)}</span>
+            <span class="pill">${escapeHtml(tpl.family)}</span>
+          </div>
+          <div class="template-card-desc">${escapeHtml(tpl.description)}</div>
+        `;
+        card.onclick = () => {
+          selectedTemplateId = tpl.id;
+          el('newCfgName').value = tpl.default_name || '';
+          el('newCfgId').value = '';
+          renderTemplateCards();
+        };
+        grid.appendChild(card);
+      }
+    }
+
+    el('btnNewConfig').onclick = async () => {
+      el('newConfigError').style.display = 'none';
+      try {
+        if (!cachedTemplates) {
+          const data = await api('/api/configs/templates');
+          cachedTemplates = data.templates || [];
+        }
+        selectedTemplateId = cachedTemplates[0]?.id || 'generic';
+        const firstTpl = cachedTemplates.find((t) => t.id === selectedTemplateId) || {};
+        el('newCfgName').value = firstTpl.default_name || 'New Model Config';
+        el('newCfgId').value = '';
+        renderTemplateCards();
+        el('newConfigModal').classList.add('open');
+        el('newCfgName').focus();
+      } catch (e) { showToast(e.message, true); }
+    };
+    el('btnCancelNewConfig').onclick = () => el('newConfigModal').classList.remove('open');
+
+    el('newConfigForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = el('newConfigError');
+      errBox.style.display = 'none';
+      try {
+        const created = await api('/api/configs', {
+          method: 'POST',
+          body: JSON.stringify({
+            template_id: selectedTemplateId,
+            name: el('newCfgName').value.trim(),
+            id: el('newCfgId').value.trim(),
+          }),
+        });
+        el('newConfigModal').classList.remove('open');
+        await loadConfigs(false);
+        selectConfig(created.config.id);
+        showToast(`Created ${created.config.file_name}`);
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = 'block';
+      }
+    });
+
+    let renameTargetId = null;
+    let renameAutoSyncId = true;
+    function openRenameModal(cfg) {
+      renameTargetId = cfg.id;
+      renameAutoSyncId = cfg.id === slugifyConfigId(cfg.name || cfg.id);
+      el('renameError').style.display = 'none';
+      el('renameCfgName').value = cfg.name || cfg.id;
+      el('renameCfgId').value = cfg.id;
+      el('renameConfigModal').classList.add('open');
+      el('renameCfgName').focus();
+    }
+    el('renameCfgName').addEventListener('input', () => {
+      if (renameAutoSyncId) {
+        el('renameCfgId').value = slugifyConfigId(el('renameCfgName').value);
+      }
+    });
+    el('renameCfgId').addEventListener('input', () => { renameAutoSyncId = false; });
+    el('btnCancelRename').onclick = () => el('renameConfigModal').classList.remove('open');
+
+    el('renameConfigForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!renameTargetId) return;
+      const errBox = el('renameError');
+      errBox.style.display = 'none';
+      try {
+        const updated = await api(`/api/configs/${encodeURIComponent(renameTargetId)}/rename`, {
+          method: 'POST',
+          body: JSON.stringify({
+            name: el('renameCfgName').value.trim(),
+            new_id: el('renameCfgId').value.trim(),
+          }),
+        });
+        const newId = updated.config.id;
+        if (state.defaultConfigId === renameTargetId) {
+          state.defaultConfigId = newId;
+        }
+        el('renameConfigModal').classList.remove('open');
+        state.dirty = false;
+        await loadConfigs(false);
+        selectConfig(newId);
+        showToast(`Renamed to ${updated.config.file_name}`);
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = 'block';
+      }
+    });
+
+    el('btnEditConfigsDir').onclick = () => {
+      el('folderError').style.display = 'none';
+      el('folderInput').value = el('configsDirLabel').title || el('configsDirLabel').textContent || '';
+      el('folderModal').classList.add('open');
+      el('folderInput').focus();
+    };
+    el('btnCancelFolder').onclick = () => el('folderModal').classList.remove('open');
+
+    el('folderForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = el('folderError');
+      errBox.style.display = 'none';
+      try {
+        const nextDir = el('folderInput').value.trim();
+        const data = await api('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({ configs_dir: nextDir }),
+        });
+        const s = data.settings || {};
+        el('setConfigsDir').value = s.configs_dir || nextDir;
+        el('folderModal').classList.remove('open');
+        state.dirty = false;
+        await loadConfigs(false);
+        showToast('Run Configs directory updated');
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = 'block';
+      }
+    });
 
     el('btnSave').onclick = async () => {
       try { await saveSelected(); } catch (e) { showToast(e.message, true); }
