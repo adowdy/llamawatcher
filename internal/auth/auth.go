@@ -26,12 +26,11 @@ const (
 )
 
 type credentialsFile struct {
-	Username           string    `json:"username"`
-	SaltHex            string    `json:"salt_hex"`
-	HashHex            string    `json:"hash_hex"`
-	Iterations         int       `json:"iterations"`
-	MustChangePassword bool      `json:"must_change_password"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	Username   string    `json:"username"`
+	SaltHex    string    `json:"salt_hex"`
+	HashHex    string    `json:"hash_hex"`
+	Iterations int       `json:"iterations"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 type sessionEntry struct {
@@ -45,20 +44,22 @@ type attemptBucket struct {
 	LockedUntil time.Time
 }
 
-// Manager handles password authentication, salted PBKDF2 hashing, rate limiting, and session cookies.
+// Manager handles loopback-only initial setup, salted PBKDF2 auth, rate limiting, and session cookies.
 type Manager struct {
-	mu           sync.Mutex
-	credPath     string
-	sessionsPath string
-	creds        credentialsFile
-	sessions     map[string]sessionEntry // sha256(token) -> sessionEntry
-	attempts     map[string]*attemptBucket
+	mu            sync.Mutex
+	credPath      string
+	sessionsPath  string
+	setupRequired bool
+	creds         credentialsFile
+	sessions      map[string]sessionEntry // sha256(token) -> sessionEntry
+	attempts      map[string]*attemptBucket
 }
 
-// NewManager loads or initializes auth credentials. If first run, bootstrapPassword is non-empty.
-func NewManager(dataDir string) (*Manager, string, error) {
+// NewManager loads existing credentials or enters loopback-only setup_required mode.
+// For headless automation, LLAMAWATCHER_ADMIN_PASSWORD (min 10 chars) can bootstrap credentials non-interactively.
+func NewManager(dataDir string) (*Manager, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return nil, "", fmt.Errorf("create auth dir %s: %w", dataDir, err)
+		return nil, fmt.Errorf("create auth dir %s: %w", dataDir, err)
 	}
 	m := &Manager{
 		credPath:     filepath.Join(dataDir, "auth.json"),
@@ -67,71 +68,78 @@ func NewManager(dataDir string) (*Manager, string, error) {
 		attempts:     make(map[string]*attemptBucket),
 	}
 
-	bootstrapPwd := ""
 	if err := m.loadCredentials(); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
-			return nil, "", err
+			return nil, err
 		}
-		pwd, err := m.initRandomCredentials()
-		if err != nil {
-			return nil, "", err
+		if envPwd := os.Getenv("LLAMAWATCHER_ADMIN_PASSWORD"); len(envPwd) >= minPasswordLen {
+			if err := m.setCredentialsLocked("admin", envPwd); err != nil {
+				return nil, err
+			}
+		} else {
+			m.setupRequired = true
 		}
-		bootstrapPwd = pwd
 	}
 	_ = m.loadSessions()
-	return m, bootstrapPwd, nil
+	return m, nil
 }
 
-// ResetPassword generates and saves a new temporary admin password (marked MustChangePassword=true).
-func (m *Manager) ResetPassword() (string, error) {
+// SetupRequired reports whether initial admin password setup has not been completed yet.
+func (m *Manager) SetupRequired() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	pwd, err := m.setCredentialsLocked("admin", "", true)
-	if err != nil {
-		return "", err
-	}
+	return m.setupRequired
+}
+
+// ResetPassword clears stored credentials and sessions, returning the app to loopback-only first-run setup.
+func (m *Manager) ResetPassword() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.setupRequired = true
+	m.creds = credentialsFile{}
 	m.sessions = make(map[string]sessionEntry)
-	_ = m.saveSessionsLocked()
-	return pwd, nil
+	m.attempts = make(map[string]*attemptBucket)
+	if err := os.Remove(m.credPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(m.sessionsPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
-func (m *Manager) initRandomCredentials() (string, error) {
-	return m.setCredentialsLocked("admin", "", true)
-}
-
-func (m *Manager) setCredentialsLocked(username, explicitPwd string, mustChange bool) (string, error) {
-	pwd := explicitPwd
-	if pwd == "" {
-		var err error
-		pwd, err = generateReadablePassword()
-		if err != nil {
-			return "", err
-		}
+func (m *Manager) setCredentialsLocked(username, password string) error {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		username = "admin"
+	}
+	if len(password) < minPasswordLen {
+		return fmt.Errorf("password must be at least %d characters", minPasswordLen)
 	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
-		return "", err
+		return err
 	}
-	dk, err := pbkdf2.Key(sha256.New, pwd, salt, pbkdf2Iterations, 32)
+	dk, err := pbkdf2.Key(sha256.New, password, salt, pbkdf2Iterations, 32)
 	if err != nil {
-		return "", err
+		return err
 	}
 	m.creds = credentialsFile{
-		Username:           username,
-		SaltHex:            hex.EncodeToString(salt),
-		HashHex:            hex.EncodeToString(dk),
-		Iterations:         pbkdf2Iterations,
-		MustChangePassword: mustChange,
-		UpdatedAt:          time.Now().UTC(),
+		Username:   username,
+		SaltHex:    hex.EncodeToString(salt),
+		HashHex:    hex.EncodeToString(dk),
+		Iterations: pbkdf2Iterations,
+		UpdatedAt:  time.Now().UTC(),
 	}
 	b, err := json.MarshalIndent(m.creds, "", "  ")
 	if err != nil {
-		return "", err
+		return err
 	}
 	if err := os.WriteFile(m.credPath, b, 0o600); err != nil {
-		return "", err
+		return err
 	}
-	return pwd, nil
+	m.setupRequired = false
+	return nil
 }
 
 func (m *Manager) loadCredentials() error {
@@ -147,6 +155,7 @@ func (m *Manager) loadCredentials() error {
 		return fmt.Errorf("corrupt credentials file: %s", m.credPath)
 	}
 	m.creds = c
+	m.setupRequired = false
 	return nil
 }
 
@@ -198,17 +207,46 @@ func (m *Manager) verifyPasswordLocked(password string) bool {
 	return subtle.ConstantTimeCompare(gotHash, wantHash) == 1
 }
 
+// CompleteSetup creates the initial admin account; only succeeds while setupRequired is true.
+func (m *Manager) CompleteSetup(username, password string) (string, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.setupRequired {
+		return "", "", errors.New("initial setup has already been completed")
+	}
+	if err := m.setCredentialsLocked(username, password); err != nil {
+		return "", "", err
+	}
+	m.sessions = make(map[string]sessionEntry)
+	tok, err := m.issueSessionLocked(m.creds.Username)
+	if err != nil {
+		return "", "", err
+	}
+	return tok, m.creds.Username, nil
+}
+
 // VerifyLogin checks rate limit and credentials, returning a new raw session token on success.
-func (m *Manager) VerifyLogin(remoteAddr, username, password string) (token string, mustChange bool, retryAfterSec int, err error) {
+func (m *Manager) VerifyLogin(remoteAddr, username, password string) (token string, retryAfterSec int, err error) {
 	ip := extractClientIP(remoteAddr)
 	now := time.Now()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if m.setupRequired {
+		return "", 0, errors.New("initial setup must be completed on this host first")
+	}
+
+	// Prune stale rate-limit buckets so map stays bounded.
+	for k, bucket := range m.attempts {
+		if now.Sub(bucket.WindowStart) > 15*time.Minute && !bucket.LockedUntil.After(now) {
+			delete(m.attempts, k)
+		}
+	}
+
 	b := m.attempts[ip]
 	if b != nil && b.LockedUntil.After(now) {
-		return "", false, int(b.LockedUntil.Sub(now).Seconds()) + 1, errors.New("too many failed attempts; wait before retrying")
+		return "", int(b.LockedUntil.Sub(now).Seconds()) + 1, errors.New("too many failed attempts; wait before retrying")
 	}
 
 	userOK := subtle.ConstantTimeCompare([]byte(strings.TrimSpace(username)), []byte(m.creds.Username)) == 1
@@ -222,15 +260,15 @@ func (m *Manager) VerifyLogin(remoteAddr, username, password string) (token stri
 		if b.Failures >= 5 {
 			b.LockedUntil = now.Add(60 * time.Second)
 		}
-		return "", false, 0, errors.New("invalid username or password")
+		return "", 0, errors.New("invalid username or password")
 	}
 
 	delete(m.attempts, ip)
 	tok, err := m.issueSessionLocked(m.creds.Username)
 	if err != nil {
-		return "", false, 0, err
+		return "", 0, err
 	}
-	return tok, m.creds.MustChangePassword, 0, nil
+	return tok, 0, nil
 }
 
 func (m *Manager) issueSessionLocked(username string) (string, error) {
@@ -255,10 +293,13 @@ func (m *Manager) ChangePassword(currentPwd, newPwd string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if m.setupRequired {
+		return "", errors.New("complete initial setup first")
+	}
 	if !m.verifyPasswordLocked(currentPwd) {
 		return "", errors.New("current password is incorrect")
 	}
-	if _, err := m.setCredentialsLocked(m.creds.Username, newPwd, false); err != nil {
+	if err := m.setCredentialsLocked(m.creds.Username, newPwd); err != nil {
 		return "", err
 	}
 	m.sessions = make(map[string]sessionEntry)
@@ -273,6 +314,9 @@ func (m *Manager) validateRequest(r *http.Request) (sessionEntry, bool) {
 	key := hashToken(c.Value)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.setupRequired {
+		return sessionEntry{}, false
+	}
 	ent, ok := m.sessions[key]
 	if !ok {
 		return sessionEntry{}, false
@@ -318,6 +362,13 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 		case "/api/auth/status":
 			m.handleAuthStatus(w, r)
 			return
+		case "/api/auth/setup":
+			if r.Method != http.MethodPost {
+				writeAuthError(w, http.StatusMethodNotAllowed, "method not allowed")
+				return
+			}
+			m.handleSetup(w, r)
+			return
 		case "/api/auth/login":
 			if r.Method != http.MethodPost {
 				writeAuthError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -357,20 +408,57 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 }
 
 func (m *Manager) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	if m.SetupRequired() {
+		writeAuthJSON(w, http.StatusOK, map[string]any{
+			"authenticated":  false,
+			"setup_required": true,
+			"setup_allowed":  isLoopbackRequest(r),
+		})
+		return
+	}
 	ent, ok := m.validateRequest(r)
-	m.mu.Lock()
-	mustChange := m.creds.MustChangePassword
-	m.mu.Unlock()
 	if !ok {
 		writeAuthJSON(w, http.StatusOK, map[string]any{
-			"authenticated": false,
+			"authenticated":  false,
+			"setup_required": false,
 		})
 		return
 	}
 	writeAuthJSON(w, http.StatusOK, map[string]any{
-		"authenticated":        true,
-		"username":             ent.Username,
-		"must_change_password": mustChange,
+		"authenticated":  true,
+		"setup_required": false,
+		"username":       ent.Username,
+	})
+}
+
+func (m *Manager) handleSetup(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackRequest(r) {
+		writeAuthError(w, http.StatusForbidden, "initial setup must be completed from this host at http://127.0.0.1")
+		return
+	}
+	if !m.SetupRequired() {
+		writeAuthError(w, http.StatusForbidden, "initial setup has already been completed")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeAuthError(w, http.StatusBadRequest, "invalid setup request")
+		return
+	}
+	token, user, err := m.CompleteSetup(body.Username, body.Password)
+	if err != nil {
+		writeAuthError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	setSessionCookie(w, r, token, sessionTTL)
+	writeAuthJSON(w, http.StatusOK, map[string]any{
+		"authenticated":  true,
+		"setup_required": false,
+		"username":       user,
 	})
 }
 
@@ -384,7 +472,7 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, http.StatusBadRequest, "invalid login request")
 		return
 	}
-	token, mustChange, retrySec, err := m.VerifyLogin(r.RemoteAddr, body.Username, body.Password)
+	token, retrySec, err := m.VerifyLogin(r.RemoteAddr, body.Username, body.Password)
 	if err != nil {
 		if retrySec > 0 {
 			w.Header().Set("Retry-After", fmt.Sprintf("%d", retrySec))
@@ -396,9 +484,9 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	setSessionCookie(w, r, token, sessionTTL)
 	writeAuthJSON(w, http.StatusOK, map[string]any{
-		"authenticated":        true,
-		"username":             strings.TrimSpace(body.Username),
-		"must_change_password": mustChange,
+		"authenticated":  true,
+		"setup_required": false,
+		"username":       strings.TrimSpace(body.Username),
 	})
 }
 
@@ -424,10 +512,14 @@ func (m *Manager) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, r, token, sessionTTL)
-	writeAuthJSON(w, http.StatusOK, map[string]any{
-		"ok":                   true,
-		"must_change_password": false,
-	})
+	writeAuthJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// isLoopbackRequest checks ONLY the TCP socket's RemoteAddr (never spoofable proxy headers).
+func isLoopbackRequest(r *http.Request) bool {
+	ipStr := extractClientIP(r.RemoteAddr)
+	ip := net.ParseIP(ipStr)
+	return ip != nil && ip.IsLoopback()
 }
 
 func setSessionCookie(w http.ResponseWriter, r *http.Request, val string, maxAge time.Duration) {
@@ -453,22 +545,6 @@ func extractClientIP(remoteAddr string) string {
 		return host
 	}
 	return remoteAddr
-}
-
-func generateReadablePassword() (string, error) {
-	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
-	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	out := make([]byte, 0, 19)
-	for i, b := range raw {
-		if i > 0 && i%4 == 0 {
-			out = append(out, '-')
-		}
-		out = append(out, alphabet[int(b)%len(alphabet)])
-	}
-	return string(out), nil
 }
 
 func writeAuthJSON(w http.ResponseWriter, code int, v any) {

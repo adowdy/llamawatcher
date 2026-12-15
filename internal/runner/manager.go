@@ -73,10 +73,21 @@ type Manager struct {
 	logs         []LogEntry
 	maxLogs      int
 	nextSeq      uint64
-	subscribers  map[chan StreamEvent]struct{}
-	onStatusHook func(Status)
-	crashTimes   []time.Time
-	httpClient   *http.Client
+	subscribers    map[chan StreamEvent]struct{}
+	onStatusHook   func(Status)
+	onStartHook    func(configID string)
+	onStopHook     func()
+	shuttingDown   bool
+	crashTimes     []time.Time
+	httpClient     *http.Client
+}
+
+// SetLifecycleHooks registers optional callbacks for explicit user Start/Stop (not app Shutdown).
+func (m *Manager) SetLifecycleHooks(onStart func(configID string), onExplicitStop func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onStartHook = onStart
+	m.onStopHook = onExplicitStop
 }
 
 func NewManager(appCfg config.AppConfig, onStatus func(Status)) *Manager {
@@ -157,9 +168,14 @@ func (m *Manager) Start(rc config.RunConfig) error {
 	appCfg := m.appCfg
 	m.crashTimes = nil
 	m.status.RestartCount = 0
+	onStart := m.onStartHook
 	m.mu.Unlock()
 
-	return m.startInternal(appCfg, rc, 0)
+	err := m.startInternal(appCfg, rc, 0)
+	if err == nil && onStart != nil {
+		onStart(rc.ID)
+	}
+	return err
 }
 
 func (m *Manager) IsRunning() bool {
@@ -274,8 +290,13 @@ func (m *Manager) startInternal(appCfg config.AppConfig, rc config.RunConfig, re
 func (m *Manager) Stop() error {
 	m.mu.Lock()
 	proc := m.proc
+	shuttingDown := m.shuttingDown
+	onStop := m.onStopHook
 	if proc == nil {
 		m.mu.Unlock()
+		if !shuttingDown && onStop != nil {
+			onStop()
+		}
 		return nil
 	}
 	proc.stopReq = true
@@ -283,6 +304,10 @@ func (m *Manager) Stop() error {
 	m.status.HealthDetail = "Stopping process"
 	st := m.status
 	m.mu.Unlock()
+
+	if !shuttingDown && onStop != nil {
+		onStop()
+	}
 
 	m.notifyStatus(st)
 	m.appendLog("watcher", fmt.Sprintf("Stopping [%s] (PID %d)...", proc.cfg.ID, proc.cmd.Process.Pid))
@@ -306,6 +331,9 @@ func (m *Manager) Stop() error {
 }
 
 func (m *Manager) Shutdown() {
+	m.mu.Lock()
+	m.shuttingDown = true
+	m.mu.Unlock()
 	_ = m.Stop()
 }
 

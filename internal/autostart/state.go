@@ -1,0 +1,80 @@
+package autostart
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// AppState remembers which model config was running before LlamaWatcher exited.
+type AppState struct {
+	LastRunningConfigID string    `json:"last_running_config_id"`
+	WasRunning          bool      `json:"was_running"`
+	UpdatedAt           time.Time `json:"updated_at"`
+}
+
+// StateStore persists AppState safely under data/state.json.
+type StateStore struct {
+	mu   sync.Mutex
+	path string
+}
+
+func NewStateStore(dataDir string) *StateStore {
+	return &StateStore{
+		path: filepath.Join(dataDir, "state.json"),
+	}
+}
+
+func (s *StateStore) Load() AppState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := os.ReadFile(s.path)
+	if err != nil {
+		return AppState{}
+	}
+	var st AppState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return AppState{}
+	}
+	return st
+}
+
+func (s *StateStore) MarkStarted(configID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := AppState{
+		LastRunningConfigID: configID,
+		WasRunning:          true,
+		UpdatedAt:           time.Now().UTC(),
+	}
+	return s.saveLocked(st)
+}
+
+func (s *StateStore) MarkStopped() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var st AppState
+	if data, err := os.ReadFile(s.path); err == nil {
+		_ = json.Unmarshal(data, &st)
+	}
+	st.WasRunning = false
+	st.UpdatedAt = time.Now().UTC()
+	return s.saveLocked(st)
+}
+
+func (s *StateStore) saveLocked(st AppState) error {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(s.path, b, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}

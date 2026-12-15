@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"wingfoot-mono/llamawatcher/internal/auth"
+	"wingfoot-mono/llamawatcher/internal/autostart"
 	"wingfoot-mono/llamawatcher/internal/bench"
 	"wingfoot-mono/llamawatcher/internal/config"
 	"wingfoot-mono/llamawatcher/internal/runner"
@@ -28,7 +30,8 @@ func main() {
 	hostFlag := flag.String("host", "", "Override dashboard HTTP host")
 	headlessFlag := flag.Bool("headless", false, "Run without system tray icon (for servers / Linux / CLI)")
 	startFlag := flag.String("start", "", "Optional config ID to launch automatically on startup")
-	resetPwdFlag := flag.Bool("reset-password", false, "Reset the admin login password to a new temporary password and exit")
+	autostartFlag := flag.Bool("autostart", false, "Launched automatically on OS login (stay quiet in background)")
+	resetPwdFlag := flag.Bool("reset-password", false, "Clear stored admin password so first-run setup can be completed on http://127.0.0.1")
 	flag.Parse()
 
 	configsDir := resolveConfigsDir(*configsFlag)
@@ -37,20 +40,27 @@ func main() {
 	}
 	appRoot := filepath.Dir(configsDir)
 	dataDir := filepath.Join(appRoot, "data")
-	authMgr, bootstrapPwd, err := auth.NewManager(dataDir)
+	_ = os.MkdirAll(dataDir, 0o700)
+
+	// Log to both stderr and data/llamawatcher.log so GUI builds (-H=windowsgui) keep startup diagnostics.
+	if lf, err := os.OpenFile(filepath.Join(dataDir, "llamawatcher.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+		defer lf.Close()
+		log.SetOutput(io.MultiWriter(os.Stderr, lf))
+	}
+
+	authMgr, err := auth.NewManager(dataDir)
 	if err != nil {
 		log.Fatalf("init auth: %v", err)
 	}
 	if *resetPwdFlag {
-		pwd, err := authMgr.ResetPassword()
-		if err != nil {
+		if err := authMgr.ResetPassword(); err != nil {
 			log.Fatalf("reset password: %v", err)
 		}
-		fmt.Printf("LlamaWatcher admin password reset.\nUsername: admin\nTemporary password: %s\n", pwd)
+		fmt.Println("LlamaWatcher password reset. Open http://127.0.0.1:7860 on this host to set a new admin password.")
 		return
 	}
-	if bootstrapPwd != "" {
-		log.Printf("[AUTH] Initial admin login created -> username: admin | temporary password: %s (change on first login)", bootstrapPwd)
+	if authMgr.SetupRequired() {
+		log.Printf("[AUTH] First-run setup required — open http://127.0.0.1:%d on this host to create your admin password.", 7860)
 	}
 
 	appCfg, err := config.LoadAppConfig(configsDir)
@@ -64,12 +74,25 @@ func main() {
 		appCfg.Server.Port = *portFlag
 	}
 
+	stateStore := autostart.NewStateStore(dataDir)
 	var mgr *runner.Manager
 	mgr = runner.NewManager(appCfg, func(st runner.Status) {
 		if !*headlessFlag {
 			tray.NotifyStatus(st)
 		}
 	})
+	mgr.SetLifecycleHooks(
+		func(configID string) {
+			if err := stateStore.MarkStarted(configID); err != nil {
+				log.Printf("save running state: %v", err)
+			}
+		},
+		func() {
+			if err := stateStore.MarkStopped(); err != nil {
+				log.Printf("save stopped state: %v", err)
+			}
+		},
+	)
 
 	addr := fmt.Sprintf("%s:%d", appCfg.Server.Host, appCfg.Server.Port)
 	ln, err := net.Listen("tcp", addr)
@@ -99,15 +122,22 @@ func main() {
 		}
 	}()
 
-	if *startFlag != "" {
+	targetStartID := *startFlag
+	if targetStartID == "" {
+		if prev := stateStore.Load(); prev.WasRunning && prev.LastRunningConfigID != "" {
+			targetStartID = prev.LastRunningConfigID
+			log.Printf("Restoring last running model config: %s", targetStartID)
+		}
+	}
+	if targetStartID != "" {
 		configs, err := config.LoadAllRunConfigs(configsDir)
 		if err != nil {
 			log.Printf("auto-start failed loading configs: %v", err)
 		} else {
 			for _, rc := range configs {
-				if rc.ID == *startFlag {
+				if rc.ID == targetStartID {
 					if err := mgr.Start(rc); err != nil {
-						log.Printf("auto-start %q failed: %v", *startFlag, err)
+						log.Printf("auto-start %q failed: %v", targetStartID, err)
 					}
 					break
 				}
@@ -140,8 +170,20 @@ func main() {
 
 	readyCh := make(chan struct{})
 	tray.Run(tray.Callbacks{
-		DashboardURL: dashboardURL,
-		GetStatus:    mgr.GetStatus,
+		DashboardURL:       dashboardURL,
+		OpenOnReady:        authMgr.SetupRequired() && !*autostartFlag,
+		AutostartSupported: autostart.Supported(),
+		AutostartEnabled:   autostart.IsEnabled(),
+		ToggleAutostart: func(enabled bool) error {
+			err := autostart.SetEnabled(enabled, configsDir)
+			if err != nil {
+				log.Printf("toggle Start with Windows (%v): %v", enabled, err)
+			} else {
+				log.Printf("Start with Windows set to %v", enabled)
+			}
+			return err
+		},
+		GetStatus: mgr.GetStatus,
 		StopRunner: func() {
 			_ = mgr.Stop()
 		},

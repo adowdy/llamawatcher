@@ -40,6 +40,7 @@ func Query(ctx context.Context) Snapshot {
 		"--query-gpu=index,name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw",
 		"--format=csv,noheader,nounits",
 	)
+	hideWindow(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

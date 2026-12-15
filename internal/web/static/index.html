@@ -753,10 +753,42 @@
   </div>
 
   <div id="authOverlay" class="modal-backdrop">
-    <form id="loginForm" class="modal-card" method="post" action="/api/auth/login">
+    <form id="setupForm" class="modal-card" method="post" action="/api/auth/setup" style="display:none;">
+      <div>
+        <h2>Welcome to LlamaWatcher</h2>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;">Create your admin password to finish first-time setup. Your password manager can save it right away.</div>
+      </div>
+      <div id="setupError" class="alert error" style="display:none;"></div>
+      <div class="form-field">
+        <label for="setupUser">Username</label>
+        <input id="setupUser" name="username" type="text" value="admin" autocomplete="username" required />
+      </div>
+      <div class="form-field">
+        <label for="setupPass">New Password (min 10 chars)</label>
+        <input id="setupPass" name="password" type="password" autocomplete="new-password" minlength="10" required />
+      </div>
+      <div class="form-field">
+        <label for="setupConfirm">Confirm Password</label>
+        <input id="setupConfirm" type="password" autocomplete="new-password" minlength="10" required />
+      </div>
+      <button type="submit" class="primary">Create Password &amp; Enter</button>
+    </form>
+
+    <div id="setupBlockedCard" class="modal-card" style="display:none;">
+      <div>
+        <h2>Host Setup Required</h2>
+        <div class="status-meta" style="margin-top:6px;white-space:normal;line-height:1.5;">
+          For security, initial admin password setup can only be completed locally from the host machine at
+          <code>http://127.0.0.1:7860</code>. Once setup is complete there, refresh this page to sign in.
+        </div>
+      </div>
+      <button id="btnRetrySetupStatus" type="button" class="primary">Check Again</button>
+    </div>
+
+    <form id="loginForm" class="modal-card" method="post" action="/api/auth/login" style="display:none;">
       <div>
         <h2>Sign in to LlamaWatcher</h2>
-        <div class="status-meta" style="margin-top:4px;white-space:normal;">Use your admin password (check startup logs for the first-run temporary password).</div>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;">Enter your admin credentials to manage models and benchmarks.</div>
       </div>
       <div id="loginError" class="alert error" style="display:none;"></div>
       <div class="form-field">
@@ -1557,23 +1589,27 @@
       } catch (e) { showToast(e.message, true); }
     };
 
-    function setAuthUI(authed, mustChange) {
+    function setAuthUI(authed, setupRequired = false, setupAllowed = false) {
       state.authenticated = authed;
-      state.mustChangePwd = !!mustChange;
       el('authOverlay').classList.toggle('open', !authed);
       el('btnAccount').style.display = authed ? 'inline-block' : 'none';
       el('btnLogout').style.display = authed ? 'inline-block' : 'none';
+
+      el('setupForm').style.display = (!authed && setupRequired && setupAllowed) ? 'flex' : 'none';
+      el('setupBlockedCard').style.display = (!authed && setupRequired && !setupAllowed) ? 'flex' : 'none';
+      el('loginForm').style.display = (!authed && !setupRequired) ? 'flex' : 'none';
+
       if (!authed) {
         if (state.sse) {
           state.sse.close();
           state.sse = null;
         }
         el('pwdModal').classList.remove('open');
-        setTimeout(() => el('loginPass').focus(), 50);
-      } else if (mustChange) {
-        el('pwdNotice').textContent = 'Temporary password active — set your own password now so your password manager can save it.';
-        el('btnCancelPwd').style.display = 'inline-block';
-        el('pwdModal').classList.add('open');
+        if (setupRequired && setupAllowed) {
+          setTimeout(() => el('setupPass').focus(), 50);
+        } else if (!setupRequired) {
+          setTimeout(() => el('loginPass').focus(), 50);
+        }
       }
     }
 
@@ -1597,25 +1633,65 @@
       }, 3000);
     }
 
+    async function checkAuthAndBoot() {
+      try {
+        const auth = await api('/api/auth/status');
+        setAuthUI(!!auth.authenticated, !!auth.setup_required, !!auth.setup_allowed);
+        if (auth.authenticated) {
+          await bootDashboard();
+          if (!state.sse) connectSSE();
+        }
+      } catch (_) {
+        setAuthUI(false, false, false);
+      }
+    }
+
+    el('btnRetrySetupStatus').onclick = () => checkAuthAndBoot();
+
+    el('setupForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = el('setupError');
+      errBox.style.display = 'none';
+      const pwd = el('setupPass').value;
+      if (pwd !== el('setupConfirm').value) {
+        errBox.textContent = 'Passwords do not match.';
+        errBox.style.display = 'block';
+        return;
+      }
+      try {
+        await api('/api/auth/setup', {
+          method: 'POST',
+          body: JSON.stringify({
+            username: el('setupUser').value.trim() || 'admin',
+            password: pwd,
+          }),
+        });
+        el('setupPass').value = '';
+        el('setupConfirm').value = '';
+        setAuthUI(true, false, false);
+        showToast('Admin password created');
+        await bootDashboard();
+        if (!state.sse) connectSSE();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = 'block';
+      }
+    });
+
     el('loginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const errBox = el('loginError');
       errBox.style.display = 'none';
       try {
-        const res = await api('/api/auth/login', {
+        await api('/api/auth/login', {
           method: 'POST',
           body: JSON.stringify({
             username: el('loginUser').value.trim(),
             password: el('loginPass').value,
           }),
         });
-        const enteredPwd = el('loginPass').value;
         el('loginPass').value = '';
-        setAuthUI(true, res.must_change_password);
-        if (res.must_change_password) {
-          el('curPwd').value = enteredPwd;
-          el('newPwd').focus();
-        }
+        setAuthUI(true, false, false);
         await bootDashboard();
         if (!state.sse) connectSSE();
       } catch (err) {
@@ -1656,7 +1732,6 @@
         el('curPwd').value = '';
         el('newPwd').value = '';
         el('confirmPwd').value = '';
-        state.mustChangePwd = false;
         el('pwdModal').classList.remove('open');
         showToast('Admin password updated');
       } catch (err) {
@@ -1667,19 +1742,11 @@
 
     el('btnLogout').onclick = async () => {
       try { await api('/api/auth/logout', { method: 'POST' }); } catch (_) {}
-      setAuthUI(false, false);
+      setAuthUI(false, false, false);
     };
 
     (async function init() {
-      try {
-        const auth = await api('/api/auth/status');
-        setAuthUI(!!auth.authenticated, !!auth.must_change_password);
-        if (auth.authenticated) {
-          await bootDashboard();
-        }
-      } catch (_) {
-        setAuthUI(false, false);
-      }
+      await checkAuthAndBoot();
     })();
   </script>
 </body>

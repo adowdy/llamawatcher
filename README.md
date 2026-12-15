@@ -20,8 +20,8 @@ Lightweight Windows system-tray launcher, web dashboard, and benchmark runner fo
 # Run with system tray + web dashboard
 go run .
 
-# Or build a standalone binary
-go build -o llamawatcher.exe .
+# Or build a standalone Windows tray binary (no console window)
+go build -ldflags "-H=windowsgui" -o llamawatcher.exe .
 .\llamawatcher.exe
 
 # Run headless (no tray icon — great for CLI testing or Linux servers)
@@ -30,15 +30,16 @@ go build -o llamawatcher.exe .
 # Auto-launch a specific config on startup
 .\llamawatcher.exe --start gemma-4-e2b
 
-# Reset admin password to a new temporary password
+# Reset stored password (re-enables loopback first-run setup)
 .\llamawatcher.exe --reset-password
 ```
 
-### First-Time Login & Network Access
+### First-Time Setup, Auto-Start & Network Access
 
-- On first startup, LlamaWatcher generates a **random temporary password** for user `admin`, stores only its salted PBKDF2-SHA256 hash in `data/auth.json`, and prints the temporary password once in the startup log.
-- Sign in on the web portal and set your own password (minimum 10 characters) when prompted.
-- To listen on LAN or MeshNet/Tailscale instead of localhost only, set `server.host: 0.0.0.0` in `configs/_app.yaml` and allow TCP port `7860` through your firewall.
+- **Loopback-Only First-Run Setup:** On first launch (when `data/auth.json` does not exist), LlamaWatcher automatically opens `http://127.0.0.1:7860` where you create your admin password directly (minimum 10 characters, saved as a salted PBKDF2-SHA256 hash). Remote LAN/MeshNet clients are strictly blocked from claiming the account during setup.
+- **Start with Windows & Restore Last Model:** Right-click the Windows tray icon and check **Start with Windows** to register LlamaWatcher under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (no Admin required). Whenever LlamaWatcher closes or Windows restarts while a model is running, it remembers that config in `data/state.json` and automatically starts it again on next launch using its current YAML config.
+- **Headless Servers:** Set `LLAMAWATCHER_ADMIN_PASSWORD` (min 10 chars) on first run, or SSH port-forward (`-L 7860:127.0.0.1:7860`) to complete the loopback setup wizard.
+- **LAN / MeshNet:** Set `server.host: 0.0.0.0` in `configs/_app.yaml` and allow TCP port `7860` through your firewall.
 
 > **Security Model:** Authenticated users can edit run configs and launch configured local binaries. Always keep a strong password, bind to `127.0.0.1` unless you need LAN/VPN access, and do not expose port `7860` directly to the public internet without a TLS reverse proxy.
 

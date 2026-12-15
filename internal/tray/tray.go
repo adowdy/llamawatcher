@@ -10,10 +10,14 @@ import (
 )
 
 type Callbacks struct {
-	DashboardURL string
-	GetStatus    func() runner.Status
-	StopRunner   func()
-	QuitApp      func()
+	DashboardURL       string
+	OpenOnReady        bool
+	AutostartSupported bool
+	AutostartEnabled   bool
+	ToggleAutostart    func(enabled bool) error
+	GetStatus          func() runner.Status
+	StopRunner         func()
+	QuitApp            func()
 }
 
 // Run blocks on the OS system tray event loop until Quit is clicked or systray.Quit is called.
@@ -30,11 +34,28 @@ func Run(cb Callbacks, readyCh chan<- struct{}) {
 		openItem := systray.AddMenuItem("Open Dashboard", "Open web dashboard in browser")
 		stopItem := systray.AddMenuItem("Stop Server", "Stop active llama-server")
 		stopItem.Disable()
+
+		var autostartItem *systray.MenuItem
+		var autostartCh <-chan struct{}
+		autostartOn := cb.AutostartEnabled
+		if cb.AutostartSupported {
+			systray.AddSeparator()
+			autostartItem = systray.AddMenuItemCheckbox(
+				"Start with Windows",
+				"Launch LlamaWatcher in the background on Windows sign-in and restore the last running model",
+				autostartOn,
+			)
+			autostartCh = autostartItem.ClickedCh
+		}
+
 		systray.AddSeparator()
 		quitItem := systray.AddMenuItem("Quit", "Stop server and exit LlamaWatcher")
 
 		if readyCh != nil {
 			close(readyCh)
+		}
+		if cb.OpenOnReady && cb.DashboardURL != "" {
+			openBrowser(cb.DashboardURL)
 		}
 
 		// Update menu item text whenever requested via UpdateStatus.
@@ -46,6 +67,18 @@ func Run(cb Callbacks, readyCh chan<- struct{}) {
 				case <-stopItem.ClickedCh:
 					if cb.StopRunner != nil {
 						cb.StopRunner()
+					}
+				case <-autostartCh:
+					if cb.ToggleAutostart != nil && autostartItem != nil {
+						next := !autostartOn
+						if err := cb.ToggleAutostart(next); err == nil {
+							autostartOn = next
+							if autostartOn {
+								autostartItem.Check()
+							} else {
+								autostartItem.Uncheck()
+							}
+						}
 					}
 				case <-quitItem.ClickedCh:
 					if cb.QuitApp != nil {

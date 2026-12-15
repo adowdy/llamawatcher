@@ -595,6 +595,7 @@ func runVirtualGoRepoTests(ctx context.Context, files map[string]string) (bool, 
 	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, goBin, "test", "-v", ".")
+	hideWindow(cmd)
 	cmd.Dir = tmp
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
@@ -948,6 +949,7 @@ Behavior requirements:
 	testCtx, testCancel := context.WithTimeout(ctx, 20*time.Second)
 	defer testCancel()
 	cmd := exec.CommandContext(testCtx, goBin, "test", "-v", ".")
+	hideWindow(cmd)
 	cmd.Dir = tmp
 	var outBuf bytes.Buffer
 	cmd.Stdout = &outBuf

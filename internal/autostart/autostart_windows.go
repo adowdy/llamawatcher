@@ -1,0 +1,63 @@
+//go:build windows
+
+package autostart
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"golang.org/x/sys/windows/registry"
+)
+
+const (
+	runKeyPath = `Software\Microsoft\Windows\CurrentVersion\Run`
+	valueName  = "LlamaWatcher"
+)
+
+// Supported reports whether OS login autostart is supported on this platform.
+func Supported() bool { return true }
+
+// IsEnabled checks whether LlamaWatcher is registered under HKCU Run.
+func IsEnabled() bool {
+	k, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	val, _, err := k.GetStringValue(valueName)
+	return err == nil && val != ""
+}
+
+// SetEnabled adds or removes the HKCU Run startup entry for the current executable and configs dir.
+func SetEnabled(enabled bool, configsDir string) error {
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
+	if err != nil {
+		return fmt.Errorf("open Windows Run key: %w", err)
+	}
+	defer k.Close()
+
+	if !enabled {
+		err := k.DeleteValue(valueName)
+		if err == registry.ErrNotExist {
+			return nil
+		}
+		return err
+	}
+
+	exePath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("resolve executable path: %w", err)
+	}
+	exePath, err = filepath.Abs(exePath)
+	if err != nil {
+		return err
+	}
+	absConfigs, err := filepath.Abs(configsDir)
+	if err != nil {
+		absConfigs = configsDir
+	}
+
+	cmdLine := fmt.Sprintf(`"%s" --configs "%s" --autostart`, exePath, absConfigs)
+	return k.SetStringValue(valueName, cmdLine)
+}
