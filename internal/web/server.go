@@ -17,6 +17,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/gpu"
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/settings"
+	"github.com/adowdy/llamawatcher/internal/sysinfo"
 )
 
 //go:embed static/*
@@ -62,6 +63,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/status", s.handleStatus)
+	mux.HandleFunc("GET /api/system", s.handleSystem)
 	mux.HandleFunc("GET /api/gpus", s.handleGPUs)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
@@ -101,8 +103,25 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.manager.GetStatus())
 }
 
+func (s *Server) handleSystem(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, sysinfo.Query())
+}
+
 func (s *Server) handleGPUs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, gpu.Query(r.Context()))
+}
+
+func (s *Server) buildConfigView(appCfg config.AppConfig, rc config.RunConfig) ConfigView {
+	preview := config.BuildCommand(appCfg, rc)
+	st := s.manager.GetStatus()
+	sameActive := s.manager.IsRunning() && st.ActiveConfigID == rc.ID && st.Port == rc.Port
+	if !sameActive && config.CheckPortInUse(rc.Host, rc.Port) {
+		preview.Warnings = append(preview.Warnings, fmt.Sprintf("Port %d is already in use by another process", rc.Port))
+	}
+	return ConfigView{
+		Config:  rc,
+		Preview: preview,
+	}
 }
 
 func (s *Server) handleAppConfig(w http.ResponseWriter, _ *http.Request) {
@@ -142,10 +161,7 @@ func (s *Server) handleListConfigs(w http.ResponseWriter, _ *http.Request) {
 
 	views := make([]ConfigView, 0, len(configs))
 	for _, rc := range configs {
-		views = append(views, ConfigView{
-			Config:  rc,
-			Preview: config.BuildCommand(appCfg, rc),
-		})
+		views = append(views, s.buildConfigView(appCfg, rc))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"configs_dir": configsDir,
@@ -175,10 +191,7 @@ func (s *Server) handlePreviewYAML(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "YAML parse error: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, ConfigView{
-		Config:  rc,
-		Preview: config.BuildCommand(s.currentAppCfg(), rc),
-	})
+	writeJSON(w, http.StatusOK, s.buildConfigView(s.currentAppCfg(), rc))
 }
 
 func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
@@ -196,10 +209,7 @@ func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, ConfigView{
-		Config:  rc,
-		Preview: config.BuildCommand(s.currentAppCfg(), rc),
-	})
+	writeJSON(w, http.StatusOK, s.buildConfigView(s.currentAppCfg(), rc))
 }
 
 func (s *Server) handleDuplicateConfig(w http.ResponseWriter, r *http.Request) {
@@ -232,10 +242,7 @@ func (s *Server) handleDuplicateConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, ConfigView{
-		Config:  rc,
-		Preview: config.BuildCommand(s.currentAppCfg(), rc),
-	})
+	writeJSON(w, http.StatusCreated, s.buildConfigView(s.currentAppCfg(), rc))
 }
 
 func (s *Server) handleDeleteConfig(w http.ResponseWriter, r *http.Request) {
