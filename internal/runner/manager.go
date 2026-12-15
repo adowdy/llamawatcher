@@ -40,6 +40,8 @@ type Status struct {
 	StartedAt        time.Time `json:"started_at,omitempty"`
 	UptimeSeconds    int64     `json:"uptime_seconds"`
 	CommandLine      string    `json:"command_line,omitempty"`
+	BindHost         string    `json:"bind_host,omitempty"`
+	Port             int       `json:"port,omitempty"`
 	EndpointURL      string    `json:"endpoint_url,omitempty"`
 	HealthURL        string    `json:"health_url,omitempty"`
 	HealthDetail     string    `json:"health_detail,omitempty"`
@@ -262,6 +264,8 @@ func (m *Manager) startInternal(appCfg config.AppConfig, rc config.RunConfig, re
 		PID:              cmd.Process.Pid,
 		StartedAt:        now,
 		CommandLine:      preview.CommandLine,
+		BindHost:         rc.Host,
+		Port:             rc.Port,
 		EndpointURL:      preview.EndpointURL,
 		HealthURL:        preview.HealthURL,
 		HealthDetail:     "Waiting for /health",

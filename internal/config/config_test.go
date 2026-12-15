@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -91,5 +92,21 @@ func TestValidateID(t *testing.T) {
 		if err := ValidateID(bad); err == nil {
 			t.Errorf("expected error for invalid ID %q", bad)
 		}
+	}
+}
+
+func TestCheckPortInUse(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	if !CheckPortInUse("0.0.0.0", port) {
+		_ = ln.Close()
+		t.Fatalf("expected CheckPortInUse true on active listener port %d", port)
+	}
+	_ = ln.Close()
+	if CheckPortInUse("127.0.0.1", port) {
+		t.Fatalf("expected CheckPortInUse false after listener closed on port %d", port)
 	}
 }

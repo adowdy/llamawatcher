@@ -252,6 +252,12 @@
       flex: 1;
       min-height: 0;
     }
+    .view-config.logs-collapsed {
+      grid-template-rows: 1fr 34px;
+    }
+    .view-config.logs-collapsed .logs-body {
+      display: none;
+    }
     .nav-tabs {
       display: flex;
       align-items: center;
@@ -590,6 +596,10 @@
     </div>
   </header>
 
+  <section id="sysStrip" class="gpu-strip" style="padding:6px 18px;background:#0b1220;">
+    <div class="gpu-stats">Checking System CPU / RAM...</div>
+  </section>
+
   <section id="gpuStrip" class="gpu-strip">
     <div class="gpu-stats">Checking GPUs...</div>
   </section>
@@ -637,7 +647,10 @@
 
       <section class="logs-pane">
         <div class="logs-header">
-          <span>Server Logs</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button id="btnToggleLogs" class="small" title="Collapse or expand server logs">▾ Logs</button>
+            <span>Server Logs</span>
+          </div>
           <div style="display:flex;align-items:center;gap:10px;">
             <label style="display:flex;align-items:center;gap:5px;cursor:pointer;">
               <input id="autoScroll" type="checkbox" checked /> Auto-scroll
@@ -981,7 +994,19 @@
       el('btnStart').disabled = !state.selectedId;
 
       if (st.active_config_id && running) {
-        const ep = st.endpoint_url ? ` · <a href="${st.endpoint_url}" target="_blank">${st.endpoint_url}</a>` : '';
+        let ep = '';
+        if (st.endpoint_url) {
+          const isWildcardBind = st.bind_host === '0.0.0.0' || st.bind_host === '::';
+          const remoteBrowser = window.location.hostname && window.location.hostname !== '127.0.0.1' && window.location.hostname !== 'localhost';
+          if (isWildcardBind && st.port) {
+            const resolvedUrl = `${window.location.protocol}//${window.location.hostname}:${st.port}`;
+            ep = ` · <a href="${resolvedUrl}" target="_blank">${resolvedUrl}</a>`;
+          } else if (remoteBrowser) {
+            ep = ` · <span title="Bound to ${escapeHtml(st.bind_host || '127.0.0.1')} only">${escapeHtml(st.endpoint_url)} (local only)</span>`;
+          } else {
+            ep = ` · <a href="${st.endpoint_url}" target="_blank">${st.endpoint_url}</a>`;
+          }
+        }
         el('statusMeta').innerHTML =
           `<b>${escapeHtml(st.active_config_name || st.active_config_id)}</b> · PID ${st.pid} · ${formatUptime(st.uptime_seconds)} · ${escapeHtml(st.health_detail || '')}${ep}`;
       } else if (st.last_error) {
@@ -1137,6 +1162,33 @@
       }
     }
 
+    async function refreshSystem() {
+      try {
+        const s = await api('/api/system');
+        const strip = el('sysStrip');
+        if (!s.available) {
+          strip.innerHTML = '<div class="gpu-stats">System telemetry unavailable</div>';
+          return;
+        }
+        const cpuPct = Math.min(100, Math.max(0, Math.round(s.cpu_percent || 0)));
+        const memPct = Math.min(100, Math.max(0, Math.round(s.mem_used_pct || 0)));
+        const usedGB = ((s.mem_used_mib || 0) / 1024).toFixed(1);
+        const totalGB = ((s.mem_total_mib || 0) / 1024).toFixed(1);
+        strip.innerHTML = `
+          <div class="gpu-card">
+            <div class="gpu-name">Host CPU (${s.cpu_count || 0} threads)</div>
+            <div class="vram-bar"><div class="vram-fill" style="width:${cpuPct}%;background:linear-gradient(90deg,var(--green),var(--accent));"></div></div>
+            <div class="gpu-stats">${(s.cpu_percent || 0).toFixed(1)}%</div>
+          </div>
+          <div class="gpu-card">
+            <div class="gpu-name">System RAM</div>
+            <div class="vram-bar"><div class="vram-fill" style="width:${memPct}%;background:linear-gradient(90deg,#a855f7,var(--accent));"></div></div>
+            <div class="gpu-stats">${usedGB}/${totalGB} GB (${memPct}%)</div>
+          </div>
+        `;
+      } catch (_) {}
+    }
+
     async function refreshGPUs() {
       try {
         const snap = await api('/api/gpus');
@@ -1256,6 +1308,17 @@
       await navigator.clipboard.writeText(text);
       showToast('Copied CLI command');
     };
+
+    function applyLogsCollapsed(collapsed) {
+      el('viewConfig').classList.toggle('logs-collapsed', collapsed);
+      el('btnToggleLogs').textContent = collapsed ? '▸ Logs' : '▾ Logs';
+    }
+    el('btnToggleLogs').onclick = () => {
+      const next = !el('viewConfig').classList.contains('logs-collapsed');
+      localStorage.setItem('lw_logs_collapsed', next ? '1' : '0');
+      applyLogsCollapsed(next);
+    };
+    applyLogsCollapsed(localStorage.getItem('lw_logs_collapsed') === '1');
 
     el('btnClearLogs').onclick = async () => {
       el('logsBody').innerHTML = '';
@@ -1759,8 +1822,9 @@
       state.benchSuites = suiteData.suites || [];
       await refreshBenchState();
       connectSSE();
+      refreshSystem();
       refreshGPUs();
-      setInterval(() => { if (state.authenticated) refreshGPUs(); }, 2500);
+      setInterval(() => { if (state.authenticated) { refreshSystem(); refreshGPUs(); } }, 2500);
       setInterval(async () => {
         if (!state.authenticated) return;
         try { renderStatus(await api('/api/status')); } catch (_) {}
