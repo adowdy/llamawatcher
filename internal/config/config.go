@@ -43,6 +43,7 @@ type RunConfig struct {
 	FileName    string            `yaml:"-" json:"file_name"`
 	FilePath    string            `yaml:"-" json:"file_path"`
 	RawYAML     string            `yaml:"-" json:"raw_yaml"`
+	Engine      string            `yaml:"engine,omitempty" json:"engine"`
 	Name        string            `yaml:"name" json:"name"`
 	Description string            `yaml:"description" json:"description"`
 	RuntimeDir  string            `yaml:"runtime_dir" json:"runtime_dir"`
@@ -61,6 +62,7 @@ type RunConfig struct {
 
 // CommandPreview describes the exact executable, argv, env, and validation status for a RunConfig.
 type CommandPreview struct {
+	Engine       string            `json:"engine"`
 	ExePath      string            `json:"exe_path"`
 	WorkingDir   string            `json:"working_dir"`
 	Args         []string          `json:"args"`
@@ -198,6 +200,7 @@ func ParseRunConfigYAML(rawYAML, id string) (RunConfig, error) {
 	}
 	rc.ID = id
 	rc.RawYAML = rawYAML
+	rc.Engine = NormalizeEngine(rc.Engine)
 	if rc.Name == "" {
 		rc.Name = id
 	}
@@ -248,135 +251,15 @@ func SaveRunConfigYAML(configsDir, id, rawYAML string) (RunConfig, error) {
 
 // BuildCommand resolves runtime paths, CLI flags, environment overrides, and validation warnings.
 func BuildCommand(app AppConfig, rc RunConfig) CommandPreview {
-	runtimeDir := strings.TrimSpace(rc.RuntimeDir)
-	if runtimeDir == "" {
-		runtimeDir = strings.TrimSpace(app.Defaults.RuntimeDir)
-	}
-	binary := strings.TrimSpace(rc.Binary)
-	if binary == "" {
-		binary = strings.TrimSpace(app.Defaults.Binary)
-	}
-	if binary == "" {
-		binary = DefaultBinaryName()
-	}
-
-	exePath := binary
-	if runtimeDir != "" && !filepath.IsAbs(binary) {
-		exePath = filepath.Join(runtimeDir, binary)
-	}
-
-	var args []string
-	if rc.Host != "" {
-		args = append(args, "--host", rc.Host)
-	}
-	if rc.Port > 0 {
-		args = append(args, "--port", fmt.Sprintf("%d", rc.Port))
-	}
-	if strings.TrimSpace(rc.Model) != "" {
-		args = append(args, "--model", rc.Model)
-	}
-	if strings.TrimSpace(rc.MMProj) != "" {
-		args = append(args, "--mmproj", rc.MMProj)
-	}
-
-	// Deterministic flag order for readable command previews.
-	keys := make([]string, 0, len(rc.Args))
-	for k := range rc.Args {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	for _, k := range keys {
-		flag := k
-		if !strings.HasPrefix(flag, "-") {
-			flag = "--" + flag
-		}
-		val := rc.Args[k]
-		switch typed := val.(type) {
-		case nil:
-			continue
-		case bool:
-			if typed {
-				args = append(args, flag)
-			}
-		case []any:
-			for _, item := range typed {
-				if item == nil {
-					continue
-				}
-				args = append(args, flag, fmt.Sprint(item))
-			}
-		case []string:
-			for _, item := range typed {
-				args = append(args, flag, item)
-			}
-		default:
-			args = append(args, flag, fmt.Sprint(typed))
+	adapter, err := ResolveEngine(rc.Engine)
+	if err != nil {
+		return CommandPreview{
+			Engine:       NormalizeEngine(rc.Engine),
+			Env:          copyEnvMap(rc.Env),
+			LaunchErrors: []string{err.Error()},
 		}
 	}
-
-	for _, extra := range rc.ExtraArgs {
-		if strings.TrimSpace(extra) != "" {
-			args = append(args, extra)
-		}
-	}
-
-	var warnings []string
-	var launchErrors []string
-
-	if runtimeDir == "" {
-		launchErrors = append(launchErrors, "runtime_dir is empty")
-	} else if info, err := os.Stat(runtimeDir); err != nil || !info.IsDir() {
-		launchErrors = append(launchErrors, fmt.Sprintf("runtime_dir not found: %s", runtimeDir))
-	}
-
-	if info, err := os.Stat(exePath); err != nil || info.IsDir() {
-		launchErrors = append(launchErrors, fmt.Sprintf("binary not found: %s", exePath))
-	}
-
-	if strings.TrimSpace(rc.Model) == "" {
-		launchErrors = append(launchErrors, "model path is empty")
-	} else if _, err := os.Stat(rc.Model); err != nil {
-		warnings = append(warnings, fmt.Sprintf("model file not found on disk: %s", rc.Model))
-	}
-
-	if strings.TrimSpace(rc.MMProj) != "" {
-		if _, err := os.Stat(rc.MMProj); err != nil {
-			warnings = append(warnings, fmt.Sprintf("mmproj file not found on disk: %s", rc.MMProj))
-		}
-	}
-
-	healthPath := strings.TrimSpace(rc.HealthPath)
-	if healthPath == "" {
-		healthPath = app.Defaults.HealthPath
-	}
-	if !strings.HasPrefix(healthPath, "/") {
-		healthPath = "/" + healthPath
-	}
-
-	connectHost := rc.Host
-	if connectHost == "" || connectHost == "0.0.0.0" || connectHost == "::" {
-		connectHost = "127.0.0.1"
-	}
-	endpointURL := fmt.Sprintf("http://%s:%d", connectHost, rc.Port)
-	healthURL := endpointURL + healthPath
-
-	env := make(map[string]string, len(rc.Env))
-	for k, v := range rc.Env {
-		env[k] = v
-	}
-
-	return CommandPreview{
-		ExePath:      exePath,
-		WorkingDir:   runtimeDir,
-		Args:         args,
-		CommandLine:  formatCommandLine(exePath, args),
-		Env:          env,
-		HealthURL:    healthURL,
-		EndpointURL:  endpointURL,
-		Warnings:     warnings,
-		LaunchErrors: launchErrors,
-	}
+	return adapter.BuildCommand(app, rc)
 }
 
 func formatCommandLine(exe string, args []string) string {

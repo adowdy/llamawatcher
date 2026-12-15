@@ -13,6 +13,7 @@ import (
 // ConfigTemplate describes a starter run-config blueprint for a model family.
 type ConfigTemplate struct {
 	ID          string `json:"id"`
+	Engine      string `json:"engine"`
 	Name        string `json:"name"`
 	Family      string `json:"family"`
 	Description string `json:"description"`
@@ -20,72 +21,68 @@ type ConfigTemplate struct {
 	SuggestedID string `json:"suggested_id"`
 }
 
-// ListTemplates returns curated starter templates covering major llama.cpp model families.
+// ListTemplates returns curated starter templates for the default engine (llama.cpp).
 func ListTemplates() []ConfigTemplate {
-	return []ConfigTemplate{
-		{
-			ID:          "gemma",
-			Name:        "Gemma (3 / 4)",
-			Family:      "Gemma",
-			Description: "Prefilled with CUDA/GPU offload, flash-attn, quantized KV cache, and recommended Gemma sampling defaults.",
-			DefaultName: "Gemma Starter",
-			SuggestedID: "gemma-starter",
-		},
-		{
-			ID:          "qwen-moe",
-			Name:        "Qwen / Qwen MoE",
-			Family:      "Qwen",
-			Description: "Large context starter for Qwen dense or MoE GGUFs with Jinja chat templates and MoE offload hints.",
-			DefaultName: "Qwen MoE Starter",
-			SuggestedID: "qwen-moe-starter",
-		},
-		{
-			ID:          "llama",
-			Name:        "Llama 3.x / 4",
-			Family:      "Llama",
-			Description: "Balanced Llama starter with Jinja tool templates, flash-attn, and standard GPU layer offload.",
-			DefaultName: "Llama Starter",
-			SuggestedID: "llama-starter",
-		},
-		{
-			ID:          "mistral",
-			Name:        "Mistral / Devstral",
-			Family:      "Mistral",
-			Description: "Coding and instruction starter for Mistral/Devstral models with low-temp deterministic defaults.",
-			DefaultName: "Mistral Starter",
-			SuggestedID: "mistral-starter",
-		},
-		{
-			ID:          "reasoning",
-			Name:        "Reasoning / Thinking",
-			Family:      "Reasoning",
-			Description: "High-context template with explicit reasoning budget flags for DeepSeek-R1, QwQ, and Qwen3 thinking.",
-			DefaultName: "Reasoning Starter",
-			SuggestedID: "reasoning-starter",
-		},
-		{
-			ID:          "generic",
-			Name:        "Generic CPU / GPU",
-			Family:      "General",
-			Description: "Minimal cross-platform starter with essential host, port, model, context, GPU, cache, and thread flags.",
-			DefaultName: "New Model Config",
-			SuggestedID: "new-model",
-		},
-	}
+	return ListTemplatesForEngine(EngineLlamaCpp)
 }
 
-// FindTemplate returns a template by ID, falling back cleanly or returning an error.
+// ListTemplatesForEngine returns curated starter templates for a specific engine, or all engines when engineID is "all" or "*".
+func ListTemplatesForEngine(engineID string) []ConfigTemplate {
+	trimmed := strings.ToLower(strings.TrimSpace(engineID))
+	if trimmed == "all" || trimmed == "*" {
+		var all []ConfigTemplate
+		for _, adapter := range AllEngineAdapters() {
+			all = append(all, adapter.ListTemplates()...)
+		}
+		return all
+	}
+	adapter, err := ResolveEngine(engineID)
+	if err != nil {
+		return nil
+	}
+	return adapter.ListTemplates()
+}
+
+// FindTemplate returns a template by ID across registered adapters.
 func FindTemplate(id string) (ConfigTemplate, bool) {
+	tpl, _, ok := FindTemplateForEngine("", id)
+	return tpl, ok
+}
+
+// FindTemplateForEngine returns a template and its owning EngineAdapter.
+// If engineID is empty, all registered adapters are searched (defaulting to llama.cpp's "generic" when id is empty).
+func FindTemplateForEngine(engineID, id string) (ConfigTemplate, EngineAdapter, bool) {
 	want := strings.ToLower(strings.TrimSpace(id))
+	if strings.TrimSpace(engineID) != "" {
+		adapter, err := ResolveEngine(engineID)
+		if err != nil {
+			return ConfigTemplate{}, nil, false
+		}
+		if want == "" {
+			want = adapter.Info().DefaultTemplateID
+			if want == "" {
+				want = "generic"
+			}
+		}
+		for _, tpl := range adapter.ListTemplates() {
+			if tpl.ID == want {
+				return tpl, adapter, true
+			}
+		}
+		return ConfigTemplate{}, nil, false
+	}
+
 	if want == "" {
 		want = "generic"
 	}
-	for _, tpl := range ListTemplates() {
-		if tpl.ID == want {
-			return tpl, true
+	for _, adapter := range AllEngineAdapters() {
+		for _, tpl := range adapter.ListTemplates() {
+			if tpl.ID == want {
+				return tpl, adapter, true
+			}
 		}
 	}
-	return ConfigTemplate{}, false
+	return ConfigTemplate{}, nil, false
 }
 
 // SlugifyID converts an arbitrary display name into a valid config filename ID.
@@ -145,102 +142,18 @@ func NextAvailableID(configsDir, base string) string {
 	return slug + "-copy"
 }
 
-// RenderTemplateYAML produces commented starter YAML prefilled with common llama-server flags.
+// RenderTemplateYAML produces commented starter YAML prefilled with common engine flags.
 func RenderTemplateYAML(templateID, displayName, modelsDir string) (string, error) {
-	tpl, ok := FindTemplate(templateID)
+	return RenderTemplateYAMLForEngine("", templateID, displayName, modelsDir)
+}
+
+// RenderTemplateYAMLForEngine produces starter YAML for a specific engine and template ID.
+func RenderTemplateYAMLForEngine(engineID, templateID, displayName, modelsDir string) (string, error) {
+	tpl, adapter, ok := FindTemplateForEngine(engineID, templateID)
 	if !ok {
 		return "", fmt.Errorf("unknown template %q", templateID)
 	}
-	name := strings.TrimSpace(displayName)
-	if name == "" {
-		name = tpl.DefaultName
-	}
-
-	modelPlaceholder := "models/your-model.gguf"
-	if strings.TrimSpace(modelsDir) != "" {
-		modelPlaceholder = filepath.Join(strings.TrimSpace(modelsDir), "your-model.gguf")
-	}
-
-	var extraComment string
-	var extraArgs strings.Builder
-	ctxSize := 32768
-	ngl := 999
-	flashAttn := "on"
-	cacheK := "q8_0"
-	cacheV := "q8_0"
-
-	switch tpl.ID {
-	case "gemma":
-		if strings.TrimSpace(modelsDir) != "" {
-			modelPlaceholder = filepath.Join(strings.TrimSpace(modelsDir), "gemma-model.gguf")
-		} else {
-			modelPlaceholder = "models/gemma-model.gguf"
-		}
-		extraArgs.WriteString("  temp: 1.0\n  top-k: 64\n  top-p: 0.95\n")
-	case "qwen-moe":
-		ctxSize = 65536
-		if strings.TrimSpace(modelsDir) != "" {
-			modelPlaceholder = filepath.Join(strings.TrimSpace(modelsDir), "qwen-moe.gguf")
-		} else {
-			modelPlaceholder = "models/qwen-moe.gguf"
-		}
-		extraArgs.WriteString("  temp: 0.6\n  top-p: 0.95\n  top-k: 20\n  min-p: 0.0\n")
-		extraComment = "  # Uncomment if MoE experts need CPU fallback:\n  # cpu-moe: true\n  # n-cpu-moe: 12\n"
-	case "llama":
-		if strings.TrimSpace(modelsDir) != "" {
-			modelPlaceholder = filepath.Join(strings.TrimSpace(modelsDir), "llama-model.gguf")
-		} else {
-			modelPlaceholder = "models/llama-model.gguf"
-		}
-		extraArgs.WriteString("  temp: 0.6\n  top-p: 0.9\n")
-	case "mistral":
-		if strings.TrimSpace(modelsDir) != "" {
-			modelPlaceholder = filepath.Join(strings.TrimSpace(modelsDir), "mistral-model.gguf")
-		} else {
-			modelPlaceholder = "models/mistral-model.gguf"
-		}
-		extraArgs.WriteString("  temp: 0.2\n  top-p: 0.95\n")
-	case "reasoning":
-		ctxSize = 65536
-		extraArgs.WriteString("  temp: 0.6\n  top-p: 0.95\n  reasoning-budget: -1\n")
-		extraComment = "  # Adjust reasoning-format if needed (e.g. deepseek, none):\n  # reasoning-format: deepseek\n"
-	default:
-		// generic keeps purely essential hardware & connection flags.
-	}
-
-	nameScalar, err := formatYAMLScalar(name)
-	if err != nil {
-		return "", err
-	}
-	modelScalar, err := formatYAMLScalar(modelPlaceholder)
-	if err != nil {
-		return "", err
-	}
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Starter template: %s (%s)\n", tpl.Name, tpl.Family)
-	fmt.Fprintf(&b, "name: %s\n", nameScalar)
-	b.WriteString("description: \"\"\n")
-	b.WriteString("host: 127.0.0.1\n")
-	b.WriteString("port: 8080\n")
-	fmt.Fprintf(&b, "model: %s\n", modelScalar)
-	b.WriteString("# mmproj: \"\" # Optional multimodal projector .gguf\n")
-	b.WriteString("priority: normal\n")
-	b.WriteString("\nargs:\n")
-	fmt.Fprintf(&b, "  ctx-size: %d\n", ctxSize)
-	fmt.Fprintf(&b, "  n-gpu-layers: %d\n", ngl)
-	fmt.Fprintf(&b, "  flash-attn: %s\n", flashAttn)
-	fmt.Fprintf(&b, "  cache-type-k: %s\n", cacheK)
-	fmt.Fprintf(&b, "  cache-type-v: %s\n", cacheV)
-	b.WriteString("  jinja: true\n")
-	b.WriteString("  threads: 8\n")
-	if extraArgs.Len() > 0 {
-		b.WriteString(extraArgs.String())
-	}
-	if extraComment != "" {
-		b.WriteString(extraComment)
-	}
-	return b.String(), nil
+	return adapter.RenderTemplateYAML(tpl.ID, displayName, modelsDir)
 }
 
 // RenameRunConfig renames a config's display name and/or its YAML file ID on disk.

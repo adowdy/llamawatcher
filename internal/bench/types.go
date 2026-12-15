@@ -18,10 +18,11 @@ type SuiteInfo struct {
 	Kind              string `json:"kind"` // builtin | external
 }
 
-// Target identifies the running llama-server endpoint and active config snapshot.
+// Target identifies the running inference server endpoint and active config snapshot.
 type Target struct {
 	EndpointURL string         `json:"endpoint_url"`
 	APIKey      string         `json:"-"`
+	Engine      string         `json:"engine,omitempty"`
 	ModelName   string         `json:"model_name"`
 	ConfigID    string         `json:"config_id"`
 	ConfigName  string         `json:"config_name"`
@@ -87,6 +88,7 @@ type RunRecord struct {
 	SuiteID       string        `json:"suite_id"`
 	SuiteName     string        `json:"suite_name"`
 	SuiteCategory string        `json:"suite_category,omitempty"`
+	Engine        string        `json:"engine,omitempty"`
 	ConfigID      string        `json:"config_id"`
 	ConfigName    string        `json:"config_name"`
 	ConfigHash    string        `json:"config_hash"`

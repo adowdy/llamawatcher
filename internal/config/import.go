@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -34,11 +33,16 @@ var shortFlagAliases = map[string]string{
 	"hf":  "hf-repo",
 }
 
-// ImportCommand converts a pasted Bash or PowerShell llama-server command into a RunConfig and YAML.
+// ImportCommand converts a pasted Bash or PowerShell CLI command into a RunConfig and YAML.
 func ImportCommand(raw string, defaults DefaultsConfig) (ImportResult, error) {
+	return ImportCommandWithEngine(raw, "", defaults)
+}
+
+// ImportCommandWithEngine converts a pasted CLI command using an optional engine hint, or auto-detects the engine.
+func ImportCommandWithEngine(raw, engineHint string, defaults DefaultsConfig) (ImportResult, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return ImportResult{}, fmt.Errorf("paste a llama-server shell or PowerShell command first")
+		return ImportResult{}, fmt.Errorf("paste an inference server shell or PowerShell command first")
 	}
 
 	tokens, tokWarnings, err := tokenizeCommand(trimmed)
@@ -49,14 +53,7 @@ func ImportCommand(raw string, defaults DefaultsConfig) (ImportResult, error) {
 		return ImportResult{}, fmt.Errorf("no command tokens found")
 	}
 
-	rc := RunConfig{
-		Host:     "127.0.0.1",
-		Port:     8080,
-		Priority: "normal",
-		Env:      map[string]string{},
-		Args:     map[string]any{},
-	}
-	warnings := append([]string{}, tokWarnings...)
+	env := map[string]string{}
 
 	// Consume leading PowerShell ($env:KEY=VAL), POSIX (KEY=VAL), semicolon separators, and '&' call operator.
 	idx := 0
@@ -67,140 +64,49 @@ func ImportCommand(raw string, defaults DefaultsConfig) (ImportResult, error) {
 			continue
 		}
 		if k, v, ok := parseEnvAssignment(tok); ok {
-			rc.Env[k] = v
+			env[k] = v
 			idx++
 			continue
 		}
 		break
 	}
 
-	if idx >= len(tokens) {
-		return ImportResult{}, fmt.Errorf("no llama-server executable or flags found after environment assignments")
+	remaining := tokens[idx:]
+	if len(remaining) == 0 {
+		return ImportResult{}, fmt.Errorf("no server executable or flags found after environment assignments")
 	}
 
-	// Consume optional executable token if first remaining token doesn't start with '-'.
-	if !strings.HasPrefix(tokens[idx], "-") {
-		exeTok := tokens[idx]
-		idx++
-		base := filepath.Base(strings.ReplaceAll(exeTok, `\`, string(filepath.Separator)))
-		dir := extractDirPreservingStyle(exeTok)
-		lowerBase := strings.ToLower(base)
-		if !strings.Contains(lowerBase, "llama") {
-			warnings = append(warnings, fmt.Sprintf("executable %q does not look like llama-server; verify binary and runtime_dir", exeTok))
-		}
-		if dir != "" && dir != "." {
-			rc.RuntimeDir = dir
-		}
-		if base != "" && base != "." {
-			rc.Binary = base
-		}
+	exeTok := ""
+	if !strings.HasPrefix(remaining[0], "-") {
+		exeTok = remaining[0]
 	}
 
-	if rc.RuntimeDir == "" && defaults.RuntimeDir != "" {
-		// Leave RuntimeDir empty so _app.yaml defaults apply unless overridden by the command,
-		// matching how RunConfig templates stay portable.
-	}
-
-	// Parse remaining flags and positional tokens.
-	for idx < len(tokens) {
-		tok := tokens[idx]
-		if tok == ";" {
-			idx++
-			continue
+	var adapter EngineAdapter
+	if strings.TrimSpace(engineHint) != "" {
+		adapter, err = ResolveEngine(engineHint)
+		if err != nil {
+			return ImportResult{}, err
 		}
-		if !strings.HasPrefix(tok, "-") || tok == "-" {
-			rc.ExtraArgs = append(rc.ExtraArgs, tok)
-			warnings = append(warnings, fmt.Sprintf("unexpected positional token %q placed in extra_args", tok))
-			idx++
-			continue
-		}
-
-		key, inlineVal, hasEq := splitFlagToken(tok)
-		canonical := normalizeFlagName(key)
-		var val string
-		hasVal := false
-		if hasEq {
-			val = inlineVal
-			hasVal = true
-		} else if idx+1 < len(tokens) && !looksLikeFlag(tokens[idx+1]) && tokens[idx+1] != ";" {
-			val = tokens[idx+1]
-			hasVal = true
-			idx++
-		}
-		idx++
-
-		switch canonical {
-		case "host":
-			if !hasVal || strings.TrimSpace(val) == "" {
-				warnings = append(warnings, "--host was passed without a value; keeping "+rc.Host)
+	} else {
+		// Check non-default adapters first so specialized commands (e.g. basalt serve) win before llama.cpp fallback.
+		for _, candidate := range AllEngineAdapters() {
+			if candidate.Info().IsDefault {
 				continue
 			}
-			rc.Host = val
-		case "port":
-			if !hasVal {
-				warnings = append(warnings, "--port was passed without a value; keeping 8080")
-				continue
+			if candidate.MatchesCommand(remaining, exeTok) {
+				adapter = candidate
+				break
 			}
-			p, perr := strconv.Atoi(val)
-			if perr != nil || p < 1 || p > 65535 {
-				warnings = append(warnings, fmt.Sprintf("invalid --port %q; keeping default %d", val, rc.Port))
-				continue
+		}
+		if adapter == nil {
+			adapter, err = ResolveEngine(EngineDefault)
+			if err != nil {
+				return ImportResult{}, err
 			}
-			rc.Port = p
-		case "model":
-			if !hasVal || strings.TrimSpace(val) == "" {
-				warnings = append(warnings, "--model was passed without a file path")
-				continue
-			}
-			if rc.Model != "" {
-				warnings = append(warnings, fmt.Sprintf("--model specified multiple times; using %q", val))
-			}
-			rc.Model = val
-		case "mmproj":
-			if !hasVal || strings.TrimSpace(val) == "" {
-				warnings = append(warnings, "--mmproj was passed without a file path")
-				continue
-			}
-			rc.MMProj = val
-		default:
-			if canonical == "" {
-				warnings = append(warnings, fmt.Sprintf("ignored malformed flag %q", tok))
-				continue
-			}
-			var typed any = true
-			if hasVal {
-				typed = parseFlagScalar(canonical, val)
-			}
-			appendRunConfigArg(rc.Args, canonical, typed)
 		}
 	}
 
-	if rc.Model == "" {
-		if _, hasHF := rc.Args["hf-repo"]; !hasHF {
-			warnings = append(warnings, "no --model (-m) path found in command; set model before starting")
-		}
-	}
-
-	rc.Name = deriveImportedName(rc)
-	suggestedID := SlugifyID(rc.Name)
-
-	rawYAML, err := marshalImportedYAML(rc)
-	if err != nil {
-		return ImportResult{}, err
-	}
-	rc.RawYAML = rawYAML
-	if len(rc.Env) == 0 {
-		rc.Env = nil
-	}
-	if len(rc.Args) == 0 {
-		rc.Args = nil
-	}
-	return ImportResult{
-		Config:      rc,
-		RawYAML:     rawYAML,
-		SuggestedID: suggestedID,
-		Warnings:    warnings,
-	}, nil
+	return adapter.ImportCommand(remaining, env, defaults, tokWarnings)
 }
 
 func tokenizeCommand(raw string) ([]string, []string, error) {
@@ -432,8 +338,9 @@ func deriveImportedName(rc RunConfig) string {
 	return "Imported Model"
 }
 
-func marshalImportedYAML(rc RunConfig) (string, error) {
+func marshalImportedYAML(rc RunConfig, commentHeader string) (string, error) {
 	type yamlDoc struct {
+		Engine     string            `yaml:"engine,omitempty"`
 		Name       string            `yaml:"name"`
 		Host       string            `yaml:"host"`
 		Port       int               `yaml:"port"`
@@ -446,7 +353,12 @@ func marshalImportedYAML(rc RunConfig) (string, error) {
 		Args       map[string]any    `yaml:"args,omitempty"`
 		ExtraArgs  []string          `yaml:"extra_args,omitempty"`
 	}
+	engineField := ""
+	if norm := NormalizeEngine(rc.Engine); norm != "" && norm != EngineDefault {
+		engineField = norm
+	}
 	doc := yamlDoc{
+		Engine:     engineField,
 		Name:       rc.Name,
 		Host:       rc.Host,
 		Port:       rc.Port,
@@ -463,5 +375,8 @@ func marshalImportedYAML(rc RunConfig) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("marshal imported YAML: %w", err)
 	}
-	return "# Imported from llama-server CLI command\n" + string(b), nil
+	if strings.TrimSpace(commentHeader) == "" {
+		commentHeader = "# Imported from CLI command"
+	}
+	return commentHeader + "\n" + string(b), nil
 }

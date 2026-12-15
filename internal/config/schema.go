@@ -23,8 +23,9 @@ type FlagDoc struct {
 	EnumValues  map[string]string `json:"enum_values,omitempty"`
 }
 
-// RuntimeSchema contains parsed flags and enum glossary entries for a llama-server binary.
+// RuntimeSchema contains parsed flags and enum glossary entries for an engine runtime binary.
 type RuntimeSchema struct {
+	Engine     string                       `json:"engine"`
 	Executable string                       `json:"executable"`
 	Version    string                       `json:"version"`
 	Available  bool                         `json:"available"`
@@ -46,12 +47,47 @@ var (
 	schemaCache   = map[string]cachedSchemaEntry{}
 )
 
+func schemaCacheKey(engineID, absPath string) string {
+	return NormalizeEngine(engineID) + "|" + absPath
+}
+
+func getCachedSchema(engineID, absPath string, size, mtime int64) (*RuntimeSchema, bool) {
+	key := schemaCacheKey(engineID, absPath)
+	schemaCacheMu.RLock()
+	cached, ok := schemaCache[key]
+	schemaCacheMu.RUnlock()
+	if ok && cached.size == size && cached.mtime == mtime && cached.schema != nil {
+		return cached.schema, true
+	}
+	return nil, false
+}
+
+func putCachedSchema(engineID, absPath string, size, mtime int64, schema *RuntimeSchema) {
+	key := schemaCacheKey(engineID, absPath)
+	schemaCacheMu.Lock()
+	schemaCache[key] = cachedSchemaEntry{
+		size:   size,
+		mtime:  mtime,
+		schema: schema,
+	}
+	schemaCacheMu.Unlock()
+}
+
 // ResolveExecutable resolves runtimeDir + binary into an executable path on disk when possible.
 func ResolveExecutable(runtimeDir, binary string) string {
+	return ResolveExecutableForEngine(EngineLlamaCpp, runtimeDir, binary)
+}
+
+// ResolveExecutableForEngine resolves runtimeDir + binary for a specific engine's default binary name.
+func ResolveExecutableForEngine(engineID, runtimeDir, binary string) string {
 	dir := strings.TrimSpace(runtimeDir)
 	bin := strings.TrimSpace(binary)
 	if bin == "" {
-		bin = DefaultBinaryName()
+		if adapter, err := ResolveEngine(engineID); err == nil {
+			bin = adapter.DefaultBinary()
+		} else {
+			bin = DefaultBinaryName()
+		}
 	}
 	exePath := bin
 	if dir != "" && !filepath.IsAbs(bin) {
@@ -70,19 +106,38 @@ func ResolveExecutable(runtimeDir, binary string) string {
 
 // LoadRuntimeSchema introspects <runtimeDir>/<binary> --version and --help with per-binary caching.
 func LoadRuntimeSchema(runtimeDir, binary string) *RuntimeSchema {
-	exePath := ResolveExecutable(runtimeDir, binary)
-	return LoadRuntimeSchemaForExecutable(exePath)
+	return LoadRuntimeSchemaForEngine(EngineLlamaCpp, runtimeDir, binary)
+}
+
+// LoadRuntimeSchemaForEngine introspects the executable for engineID under runtimeDir/binary.
+func LoadRuntimeSchemaForEngine(engineID, runtimeDir, binary string) *RuntimeSchema {
+	exePath := ResolveExecutableForEngine(engineID, runtimeDir, binary)
+	return LoadRuntimeSchemaForExecutableWithEngine(engineID, exePath)
 }
 
 // LoadRuntimeSchemaForExecutable runs and caches `--version` + `--help` for a resolved executable path.
 func LoadRuntimeSchemaForExecutable(exePath string) *RuntimeSchema {
+	return LoadRuntimeSchemaForExecutableWithEngine(EngineLlamaCpp, exePath)
+}
+
+// LoadRuntimeSchemaForExecutableWithEngine delegates schema loading to the registered adapter for engineID.
+func LoadRuntimeSchemaForExecutableWithEngine(engineID, exePath string) *RuntimeSchema {
+	adapter, err := ResolveEngine(engineID)
+	if err != nil {
+		return &RuntimeSchema{
+			Engine:     NormalizeEngine(engineID),
+			Executable: exePath,
+			Available:  false,
+			Error:      err.Error(),
+		}
+	}
+	return adapter.LoadSchema(exePath)
+}
+
+func resolveExecutableStat(exePath string) (string, os.FileInfo, error) {
 	resolved := strings.TrimSpace(exePath)
 	if resolved == "" {
-		return &RuntimeSchema{
-			Available: false,
-			Error:     "no runtime executable configured",
-			EnumDocs:  defaultEnumDocs(),
-		}
+		return "", nil, fmt.Errorf("no runtime executable configured")
 	}
 	if !filepath.IsAbs(resolved) && !strings.ContainsAny(resolved, `/\`) {
 		if lookedUp, err := exec.LookPath(resolved); err == nil {
@@ -91,7 +146,19 @@ func LoadRuntimeSchemaForExecutable(exePath string) *RuntimeSchema {
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
+		return resolved, nil, err
+	}
+	if absPath, absErr := filepath.Abs(resolved); absErr == nil {
+		resolved = absPath
+	}
+	return resolved, info, nil
+}
+
+func loadLlamaCppSchema(exePath string) *RuntimeSchema {
+	resolved, info, err := resolveExecutableStat(exePath)
+	if err != nil {
 		return &RuntimeSchema{
+			Engine:     EngineLlamaCpp,
 			Executable: resolved,
 			Available:  false,
 			Error:      err.Error(),
@@ -99,18 +166,10 @@ func LoadRuntimeSchemaForExecutable(exePath string) *RuntimeSchema {
 		}
 	}
 
-	absPath, absErr := filepath.Abs(resolved)
-	if absErr == nil {
-		resolved = absPath
-	}
 	mtime := info.ModTime().UnixNano()
 	size := info.Size()
-
-	schemaCacheMu.RLock()
-	cached, ok := schemaCache[resolved]
-	schemaCacheMu.RUnlock()
-	if ok && cached.size == size && cached.mtime == mtime && cached.schema != nil {
-		return cached.schema
+	if cached, ok := getCachedSchema(EngineLlamaCpp, resolved, size, mtime); ok {
+		return cached
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -120,6 +179,7 @@ func LoadRuntimeSchemaForExecutable(exePath string) *RuntimeSchema {
 	helpOut := runHiddenOutput(ctx, resolved, "--help")
 	if strings.TrimSpace(helpOut) == "" {
 		return &RuntimeSchema{
+			Engine:     EngineLlamaCpp,
 			Executable: resolved,
 			Version:    firstNonEmptyLine(verOut),
 			Available:  false,
@@ -129,21 +189,16 @@ func LoadRuntimeSchemaForExecutable(exePath string) *RuntimeSchema {
 	}
 
 	schema := ParseHelpOutput(helpOut, verOut)
+	schema.Engine = EngineLlamaCpp
 	schema.Executable = resolved
 	schema.Available = true
 
-	schemaCacheMu.Lock()
-	schemaCache[resolved] = cachedSchemaEntry{
-		size:   size,
-		mtime:  mtime,
-		schema: schema,
-	}
-	schemaCacheMu.Unlock()
+	putCachedSchema(EngineLlamaCpp, resolved, size, mtime, schema)
 	return schema
 }
 
-func runHiddenOutput(ctx context.Context, exePath, arg string) string {
-	cmd := exec.CommandContext(ctx, exePath, arg)
+func runHiddenOutput(ctx context.Context, exePath string, args ...string) string {
+	cmd := exec.CommandContext(ctx, exePath, args...)
 	hideWindow(cmd)
 	out, _ := cmd.CombinedOutput()
 	return string(out)
@@ -153,6 +208,7 @@ func runHiddenOutput(ctx context.Context, exePath, arg string) string {
 func ParseHelpOutput(helpText, versionText string) *RuntimeSchema {
 	enumDocs := defaultEnumDocs()
 	schema := &RuntimeSchema{
+		Engine:   EngineLlamaCpp,
 		Version:  firstNonEmptyLine(versionText),
 		Flags:    map[string]*FlagDoc{},
 		Aliases:  map[string]string{},
@@ -230,8 +286,21 @@ func ParseHelpOutput(helpText, versionText string) *RuntimeSchema {
 	return schema
 }
 
+// ValidateArgsForEngine validates rc.Args using the engine adapter matching rc.Engine.
+func ValidateArgsForEngine(rc RunConfig, schema *RuntimeSchema) []string {
+	adapter, err := ResolveEngine(rc.Engine)
+	if err != nil {
+		return nil
+	}
+	return adapter.ValidateArgs(rc, schema)
+}
+
 // ValidateArgsAgainstSchema checks RunConfig.Args against parsed runtime flags and returns warnings.
 func ValidateArgsAgainstSchema(rc RunConfig, schema *RuntimeSchema) []string {
+	return validateArgsAgainstSchemaWithMap(rc, schema, shortFlagAliases, "llama-server --help")
+}
+
+func validateArgsAgainstSchemaWithMap(rc RunConfig, schema *RuntimeSchema, aliasFallback map[string]string, helpLabel string) []string {
 	if schema == nil || !schema.Available || len(schema.Flags) == 0 || len(rc.Args) == 0 {
 		return nil
 	}
@@ -254,7 +323,7 @@ func ValidateArgsAgainstSchema(rc RunConfig, schema *RuntimeSchema) []string {
 			continue
 		}
 		// Allow short alias fallback (e.g., ngl -> n-gpu-layers) if canonical target is in schema.
-		if target, ok := shortFlagAliases[norm]; ok {
+		if target, ok := aliasFallback[norm]; ok {
 			if _, okTarget := schema.Flags[target]; okTarget {
 				continue
 			}
@@ -264,10 +333,15 @@ func ValidateArgsAgainstSchema(rc RunConfig, schema *RuntimeSchema) []string {
 		if verLabel == "" {
 			verLabel = filepath.Base(schema.Executable)
 		}
+		if verLabel == "" {
+			verLabel = helpLabel
+		} else if helpLabel != "" {
+			verLabel = verLabel + " " + helpLabel
+		}
 		if suggestion != "" {
-			warnings = append(warnings, fmt.Sprintf("Flag %q not found in %s --help (did you mean %q?)", rawKey, verLabel, suggestion))
+			warnings = append(warnings, fmt.Sprintf("Flag %q not found in %s (did you mean %q?)", rawKey, verLabel, suggestion))
 		} else {
-			warnings = append(warnings, fmt.Sprintf("Flag %q not found in %s --help", rawKey, verLabel))
+			warnings = append(warnings, fmt.Sprintf("Flag %q not found in %s", rawKey, verLabel))
 		}
 	}
 	return warnings
