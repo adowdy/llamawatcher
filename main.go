@@ -130,13 +130,7 @@ func main() {
 		}
 	}()
 
-	targetStartID := *startFlag
-	if targetStartID == "" {
-		if prev := stateStore.Load(); prev.WasRunning && prev.LastRunningConfigID != "" {
-			targetStartID = prev.LastRunningConfigID
-			log.Printf("Restoring last running model config: %s", targetStartID)
-		}
-	}
+	targetStartID := resolveStartupConfigID(*startFlag, userSettings, stateStore.Load())
 	if targetStartID != "" {
 		configs, err := config.LoadAllRunConfigs(configsDir)
 		if err != nil {
@@ -144,6 +138,7 @@ func main() {
 		} else {
 			for _, rc := range configs {
 				if rc.ID == targetStartID {
+					log.Printf("Auto-starting config on launch: %s", targetStartID)
 					if err := mgr.Start(rc); err != nil {
 						log.Printf("auto-start %q failed: %v", targetStartID, err)
 					}
@@ -197,6 +192,19 @@ func main() {
 		},
 		QuitApp: shutdown,
 	}, readyCh)
+}
+
+func resolveStartupConfigID(flagStart string, st settings.Settings, prev autostart.AppState) string {
+	if flagStart != "" {
+		return flagStart
+	}
+	if st.AutoStartDefault && st.DefaultConfigID != "" {
+		return st.DefaultConfigID
+	}
+	if prev.WasRunning && prev.LastRunningConfigID != "" {
+		return prev.LastRunningConfigID
+	}
+	return ""
 }
 
 func resolveConfigsDir(explicit, configured string) string {

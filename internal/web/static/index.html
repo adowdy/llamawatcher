@@ -627,6 +627,7 @@
           </div>
           <div class="pane-actions">
             <span id="dirtyFlag" class="pill" style="display:none;">unsaved</span>
+            <button id="btnSetDefault" class="small" title="Set this config as the Default Model">Set Default</button>
             <button id="btnSave" class="primary small">Save (Ctrl+S)</button>
             <button id="btnDelete" class="danger small">Delete</button>
           </div>
@@ -812,10 +813,22 @@
           <div class="pane-top">
             <div>
               <div class="pane-title">Startup &amp; Default Model</div>
-              <div class="status-meta">Configure default launch behavior (independent of OS boot autostart)</div>
+              <div class="status-meta">Choose your default model config and whether it auto-starts on app launch (independent of OS "Start with Windows")</div>
+            </div>
+            <button id="btnSaveStartup" type="button" class="primary small">Save Startup Settings</button>
+          </div>
+          <div class="suite-grid">
+            <div class="form-field">
+              <label for="setDefaultConfig">Default Model Config</label>
+              <select id="setDefaultConfig" class="ui-select" style="padding:8px 10px;font-size:13px;"></select>
+            </div>
+            <div class="form-field" style="justify-content:flex-end;">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--text);font-size:13px;">
+                <input id="setAutoStartDefault" type="checkbox" />
+                Auto-start default config when LlamaWatcher launches
+              </label>
             </div>
           </div>
-          <div class="status-meta">Default model selection and launch-on-startup toggles are reserved here.</div>
         </div>
 
         <div class="bench-card">
@@ -939,6 +952,8 @@
       benchPollTimer: null,
       expandedTasks: {},
       paretoFilter: 'workloads',
+      defaultConfigId: '',
+      autoStartDefault: false,
       authenticated: false,
       mustChangePwd: false,
       dashboardBooted: false,
@@ -1039,11 +1054,12 @@
         let pill = `<span class="pill">:${cfg.port}</span>`;
         if (isActive) pill = `<span class="pill running">active</span>`;
         else if (hasErrors) pill = `<span class="pill warn">check</span>`;
+        const defPill = cfg.id === state.defaultConfigId ? `<span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.45);">default</span>` : '';
 
         btn.innerHTML = `
           <div class="config-item-title">
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cfg.name || cfg.id)}</span>
-            ${pill}
+            <span style="display:flex;align-items:center;gap:4px;flex-shrink:0;">${defPill}${pill}</span>
           </div>
           <div class="config-item-sub">${escapeHtml(cfg.file_name)} · ${escapeHtml(preview.working_dir || '')}</div>
         `;
@@ -1065,8 +1081,30 @@
       el('editorTitle').textContent = found.config.name || found.config.id;
       el('editorSubtitle').textContent = found.config.file_path;
       el('btnStart').disabled = false;
+      updateDefaultButton();
       renderPreview(found.preview);
       renderConfigList();
+    }
+
+    function updateDefaultButton() {
+      const btn = el('btnSetDefault');
+      if (!btn) return;
+      const isDef = !!state.selectedId && state.selectedId === state.defaultConfigId;
+      btn.disabled = !state.selectedId || isDef;
+      btn.textContent = isDef ? 'Default ✓' : 'Set Default';
+    }
+
+    function syncDefaultConfigOptions() {
+      const sel = el('setDefaultConfig');
+      if (!sel) return;
+      const opts = ['<option value="">(None)</option>'];
+      for (const item of state.configs) {
+        const cfg = item.config;
+        opts.push(`<option value="${escapeHtml(cfg.id)}">${escapeHtml(cfg.name || cfg.id)} (${escapeHtml(cfg.id)})</option>`);
+      }
+      sel.innerHTML = opts.join('');
+      sel.value = state.configs.some((c) => c.config.id === state.defaultConfigId) ? state.defaultConfigId : '';
+      el('setAutoStartDefault').checked = !!state.autoStartDefault;
     }
 
     function renderPreview(preview) {
@@ -1115,6 +1153,8 @@
         }
         renderConfigList();
       }
+      syncDefaultConfigOptions();
+      updateDefaultButton();
     }
 
     async function saveSelected() {
@@ -1762,6 +1802,8 @@
       try {
         const data = await api('/api/settings');
         const s = data.settings || {};
+        state.defaultConfigId = s.default_config_id || '';
+        state.autoStartDefault = !!s.auto_start_default;
         el('setConfigsDir').value = s.configs_dir || '';
         el('setRuntimesDir').value = s.runtimes_dir || '';
         el('setModelsDir').value = s.models_dir || '';
@@ -1769,8 +1811,37 @@
         if (data.settings_path) {
           el('settingsPathMeta').textContent = `Stored in ${data.settings_path}`;
         }
+        syncDefaultConfigOptions();
+        updateDefaultButton();
+        renderConfigList();
       } catch (e) { showToast(e.message, true); }
     }
+
+    async function saveStartupSettings(overrideDefaultId = null, overrideAutoStart = null) {
+      try {
+        const payload = {
+          default_config_id: overrideDefaultId !== null ? overrideDefaultId : el('setDefaultConfig').value,
+          auto_start_default: overrideAutoStart !== null ? overrideAutoStart : !!el('setAutoStartDefault').checked,
+        };
+        const data = await api('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        const s = data.settings || {};
+        state.defaultConfigId = s.default_config_id || '';
+        state.autoStartDefault = !!s.auto_start_default;
+        syncDefaultConfigOptions();
+        updateDefaultButton();
+        renderConfigList();
+        showToast('Default model startup settings saved');
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    el('btnSaveStartup').onclick = () => saveStartupSettings();
+    el('btnSetDefault').onclick = () => {
+      if (!state.selectedId) return;
+      saveStartupSettings(state.selectedId, state.autoStartDefault);
+    };
 
     async function saveWorkspaceSettings(resetPaths = false) {
       try {
@@ -1813,6 +1884,7 @@
     async function bootDashboard() {
       if (state.dashboardBooted) return;
       state.dashboardBooted = true;
+      await loadSettings();
       await loadConfigs(false);
       const st = await api('/api/status');
       renderStatus(st);
