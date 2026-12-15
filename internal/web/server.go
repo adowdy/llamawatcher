@@ -87,9 +87,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/settings/open-folder", s.handleOpenFolder)
 	mux.HandleFunc("GET /api/app-config", s.handleAppConfig)
 	mux.HandleFunc("GET /api/configs", s.handleListConfigs)
+	mux.HandleFunc("GET /api/configs/templates", s.handleListTemplates)
+	mux.HandleFunc("POST /api/configs", s.handleCreateConfig)
 	mux.HandleFunc("POST /api/configs/reload", s.handleReloadConfigs)
 	mux.HandleFunc("PUT /api/configs/{id}", s.handleSaveConfig)
 	mux.HandleFunc("POST /api/configs/{id}/duplicate", s.handleDuplicateConfig)
+	mux.HandleFunc("POST /api/configs/{id}/rename", s.handleRenameConfig)
 	mux.HandleFunc("DELETE /api/configs/{id}", s.handleDeleteConfig)
 	mux.HandleFunc("POST /api/configs/preview", s.handlePreviewYAML)
 
@@ -260,6 +263,128 @@ func (s *Server) handleDuplicateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, s.buildConfigView(s.currentAppCfg(), rc))
+}
+
+func (s *Server) handleListTemplates(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"templates": config.ListTemplates(),
+	})
+}
+
+func (s *Server) handleCreateConfig(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		TemplateID string `json:"template_id"`
+		ID         string `json:"id"`
+		Name       string `json:"name"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	tplID := strings.TrimSpace(body.TemplateID)
+	if tplID == "" {
+		tplID = "generic"
+	}
+	tpl, ok := config.FindTemplate(tplID)
+	if !ok {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown template %q", tplID))
+		return
+	}
+
+	configsDir := s.currentConfigsDir()
+	if err := os.MkdirAll(configsDir, 0o755); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	newID := strings.TrimSpace(body.ID)
+	if newID == "" {
+		base := tpl.SuggestedID
+		if strings.TrimSpace(body.Name) != "" {
+			base = body.Name
+		}
+		newID = config.NextAvailableID(configsDir, base)
+	} else {
+		if err := config.ValidateID(newID); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		for _, ext := range []string{".yaml", ".yml"} {
+			if _, err := os.Stat(filepath.Join(configsDir, newID+ext)); err == nil {
+				writeError(w, http.StatusConflict, fmt.Sprintf("config %q already exists", newID))
+				return
+			}
+		}
+	}
+
+	var modelsDir string
+	if s.settingsStore != nil {
+		modelsDir = s.settingsStore.Load().ModelsDir
+	}
+	displayName := strings.TrimSpace(body.Name)
+	if displayName == "" {
+		displayName = tpl.DefaultName
+	}
+	rawYAML, err := config.RenderTemplateYAML(tpl.ID, displayName, modelsDir)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	rc, err := config.SaveRunConfigYAML(configsDir, newID, rawYAML)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, s.buildConfigView(s.currentAppCfg(), rc))
+}
+
+func (s *Server) handleRenameConfig(w http.ResponseWriter, r *http.Request) {
+	oldID := r.PathValue("id")
+	var body struct {
+		NewID string `json:"new_id"`
+		Name  string `json:"name"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	st := s.manager.GetStatus()
+	if st.ActiveConfigID == oldID && s.manager.IsRunning() {
+		writeError(w, http.StatusConflict, "stop the running server before renaming its config")
+		return
+	}
+
+	newID := strings.TrimSpace(body.NewID)
+	if newID == "" && strings.TrimSpace(body.Name) != "" {
+		newID = config.SlugifyID(body.Name)
+	}
+	if newID == "" {
+		newID = oldID
+	}
+
+	renamed, err := config.RenameRunConfig(s.currentConfigsDir(), oldID, newID, body.Name)
+	if err != nil {
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			writeError(w, http.StatusNotFound, err.Error())
+		case config.IsExistsErr(err):
+			writeError(w, http.StatusConflict, err.Error())
+		default:
+			writeError(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+
+	if s.settingsStore != nil && newID != oldID && s.settingsStore.Load().DefaultConfigID == oldID {
+		_, _ = s.settingsStore.Update(func(st *settings.Settings) {
+			if st.DefaultConfigID == oldID {
+				st.DefaultConfigID = newID
+			}
+		})
+		s.notifySettingsChanged()
+	}
+	writeJSON(w, http.StatusOK, s.buildConfigView(s.currentAppCfg(), renamed))
 }
 
 func (s *Server) handleDeleteConfig(w http.ResponseWriter, r *http.Request) {
