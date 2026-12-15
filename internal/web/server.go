@@ -29,12 +29,13 @@ type ConfigView struct {
 }
 
 type Server struct {
-	mu            sync.RWMutex
-	configsDir    string
-	appCfg        config.AppConfig
-	manager       *runner.Manager
-	bench         *bench.Manager
-	settingsStore *settings.Store
+	mu                sync.RWMutex
+	configsDir        string
+	appCfg            config.AppConfig
+	manager           *runner.Manager
+	bench             *bench.Manager
+	settingsStore     *settings.Store
+	onSettingsChanged func()
 }
 
 func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manager, benchMgr *bench.Manager, settingsStore *settings.Store) *Server {
@@ -44,6 +45,22 @@ func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manag
 		manager:       manager,
 		bench:         benchMgr,
 		settingsStore: settingsStore,
+	}
+}
+
+// SetOnSettingsChanged registers a callback notified after settings or default-config updates.
+func (s *Server) SetOnSettingsChanged(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onSettingsChanged = fn
+}
+
+func (s *Server) notifySettingsChanged() {
+	s.mu.RLock()
+	fn := s.onSettingsChanged
+	s.mu.RUnlock()
+	if fn != nil {
+		fn()
 	}
 }
 
@@ -271,6 +288,7 @@ func (s *Server) handleDeleteConfig(w http.ResponseWriter, r *http.Request) {
 				st.DefaultConfigID = ""
 			}
 		})
+		s.notifySettingsChanged()
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
@@ -473,6 +491,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		s.manager.UpdateAppConfig(appCfg)
 	}
 	s.mu.Unlock()
+	s.notifySettingsChanged()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"settings":      updated,

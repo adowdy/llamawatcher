@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -53,11 +54,15 @@ func SetEnabled(enabled bool, configsDir string) error {
 	if err != nil {
 		return err
 	}
-	absConfigs, err := filepath.Abs(configsDir)
-	if err != nil {
-		absConfigs = configsDir
+	var resolvedConfigs string
+	if trimmed := strings.TrimSpace(configsDir); trimmed != "" {
+		absConfigs, err := filepath.Abs(trimmed)
+		if err != nil {
+			absConfigs = trimmed
+		}
+		resolvedConfigs = absConfigs
 	}
 
-	cmdLine := fmt.Sprintf(`"%s" --configs "%s" --autostart`, exePath, absConfigs)
+	cmdLine := BuildStartupCommand(exePath, resolvedConfigs)
 	return k.SetStringValue(valueName, cmdLine)
 }
