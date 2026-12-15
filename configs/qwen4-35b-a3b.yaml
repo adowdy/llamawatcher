@@ -8,7 +8,7 @@ binary: llama-server.exe
 
 # Process behavior
 priority: below_normal   # normal | below_normal | high
-auto_restart: false
+auto_restart: true
 env:
   # CUDA_VISIBLE_DEVICES: "0"
 
