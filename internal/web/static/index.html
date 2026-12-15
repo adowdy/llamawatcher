@@ -507,6 +507,12 @@
       color: var(--amber);
     }
 
+    .yaml-editor-wrap {
+      position: relative;
+      flex: 1;
+      min-height: 140px;
+      display: flex;
+    }
     textarea.yaml-editor {
       flex: 1;
       width: 100%;
@@ -524,6 +530,50 @@
       tab-size: 2;
     }
     textarea.yaml-editor:focus { border-color: var(--accent); }
+    .yaml-tooltip {
+      position: absolute;
+      z-index: 40;
+      display: none;
+      max-width: 520px;
+      min-width: 260px;
+      pointer-events: none;
+      background: rgba(15, 23, 42, 0.97);
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      border-radius: 7px;
+      padding: 8px 11px;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--text);
+    }
+    .yaml-tooltip-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .yaml-tooltip-flag { color: #7dd3fc; font-weight: 700; }
+    .yaml-tooltip-enum {
+      margin-top: 6px;
+      padding: 5px 8px;
+      border-radius: 5px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #e0f2fe;
+      font-size: 11px;
+    }
+    .yaml-tooltip-warn {
+      margin-top: 6px;
+      padding: 5px 8px;
+      border-radius: 5px;
+      background: var(--amber-dim);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+      font-size: 11px;
+    }
 
     .logs-pane {
       border-top: 1px solid var(--border);
@@ -687,7 +737,10 @@
           <button id="btnCopyCmd" class="small">Copy CLI</button>
         </div>
 
-        <textarea id="yamlEditor" class="yaml-editor" spellcheck="false" placeholder="Select a YAML run config on the left..."></textarea>
+        <div class="yaml-editor-wrap">
+          <div id="yamlTooltip" class="yaml-tooltip"></div>
+          <textarea id="yamlEditor" class="yaml-editor" spellcheck="false" placeholder="Select a YAML run config on the left..."></textarea>
+        </div>
       </section>
 
       <section class="logs-pane">
@@ -1097,6 +1150,8 @@
       paretoFilter: 'workloads',
       defaultConfigId: '',
       autoStartDefault: false,
+      runtimeSchemas: {},
+      activeExePath: '',
       authenticated: false,
       mustChangePwd: false,
       dashboardBooted: false,
@@ -1269,6 +1324,9 @@
     }
 
     function renderPreview(preview) {
+      if (preview && preview.exe_path) {
+        ensureRuntimeSchema(preview.exe_path);
+      }
       el('previewCmd').textContent = preview.command_line || '';
       const envEntries = Object.entries(preview.env || {});
       if (envEntries.length > 0) {
@@ -1350,6 +1408,155 @@
         el('alerts').innerHTML = `<div class="alert error">${escapeHtml(e.message)}</div>`;
       }
     }
+
+    async function ensureRuntimeSchema(exePath) {
+      const key = (exePath || '').trim();
+      state.activeExePath = key;
+      if (!key || state.runtimeSchemas[key]) return;
+      state.runtimeSchemas[key] = { loading: true };
+      try {
+        const schema = await api(`/api/runtime/schema?exe=${encodeURIComponent(key)}`);
+        state.runtimeSchemas[key] = schema;
+      } catch (_) {
+        state.runtimeSchemas[key] = { available: false };
+      }
+    }
+
+    function getActiveSchema() {
+      if (state.activeExePath && state.runtimeSchemas[state.activeExePath]) {
+        return state.runtimeSchemas[state.activeExePath];
+      }
+      const firstReady = Object.values(state.runtimeSchemas).find((s) => s && !s.loading);
+      return firstReady || null;
+    }
+
+    function inspectArgsLineAtIndex(lines, lineIdx) {
+      if (lineIdx < 0 || lineIdx >= lines.length) return null;
+      let inArgs = false;
+      let argsIndent = 0;
+      for (let i = 0; i <= lineIdx; i++) {
+        const raw = lines[i];
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const indent = raw.search(/\S/);
+        if (indent === 0) {
+          inArgs = /^args\s*:/.test(trimmed);
+          argsIndent = 0;
+          continue;
+        }
+        if (inArgs && argsIndent === 0) argsIndent = indent;
+        if (inArgs && indent < argsIndent) inArgs = false;
+      }
+      if (!inArgs) return null;
+
+      const cur = lines[lineIdx];
+      const noComment = cur.replace(/#.*$/, '');
+      const m = noComment.match(/^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
+      if (!m) return null;
+      const key = m[1];
+      const val = m[2].trim().replace(/^["']|["']$/g, '');
+      const colStart = cur.indexOf(key);
+      return { key, val, colStart };
+    }
+
+    function hideYamlTooltip() {
+      const tip = el('yamlTooltip');
+      if (tip) tip.style.display = 'none';
+    }
+
+    function showYamlTooltipForLine(lineIdx, clientY, clientX) {
+      const tip = el('yamlTooltip');
+      const ta = el('yamlEditor');
+      if (!tip || !ta) return;
+      const lines = ta.value.split('\n');
+      const parsed = inspectArgsLineAtIndex(lines, lineIdx);
+      if (!parsed) {
+        hideYamlTooltip();
+        return;
+      }
+
+      const schema = getActiveSchema();
+      const flags = (schema && schema.flags) || {};
+      const aliases = (schema && schema.aliases) || {};
+      const enumDocs = (schema && schema.enum_docs) || {};
+      const canonical = aliases[parsed.key] || parsed.key;
+      const doc = flags[canonical] || null;
+      const enumsForFlag = (doc && doc.enum_values) || enumDocs[canonical] || enumDocs[parsed.key] || null;
+      const enumDesc = enumsForFlag && parsed.val ? enumsForFlag[parsed.val] : '';
+
+      if (!doc && !enumDesc && (!schema || !schema.available)) {
+        hideYamlTooltip();
+        return;
+      }
+
+      let html = '';
+      if (doc) {
+        const sig = `--${doc.flag}${doc.value_hint ? ' ' + doc.value_hint : ''}`;
+        const verShort = (schema.version || '').split('\n')[0].replace(/^version:\s*/i, '');
+        html += `<div class="yaml-tooltip-head"><span class="yaml-tooltip-flag">${escapeHtml(sig)}</span>${verShort ? `<span class="pill">${escapeHtml(verShort)}</span>` : ''}</div>`;
+        if (doc.description) {
+          html += `<div>${escapeHtml(doc.description)}</div>`;
+        }
+        if (doc.env_var) {
+          html += `<div class="status-meta" style="margin-top:3px;">Env: <code>${escapeHtml(doc.env_var)}</code></div>`;
+        }
+      } else {
+        html += `<div class="yaml-tooltip-head"><span class="yaml-tooltip-flag">--${escapeHtml(parsed.key)}</span><span class="pill warn">not in --help</span></div>`;
+        html += `<div class="yaml-tooltip-warn">Flag <code>--${escapeHtml(parsed.key)}</code> was not reported by the configured <code>llama-server --help</code>.</div>`;
+      }
+
+      if (enumDesc) {
+        html += `<div class="yaml-tooltip-enum"><strong>${escapeHtml(parsed.val)}</strong>: ${escapeHtml(enumDesc)}</div>`;
+      } else if (enumsForFlag && !parsed.val) {
+        const choices = Object.keys(enumsForFlag).join(', ');
+        html += `<div class="status-meta" style="margin-top:4px;">Choices: <code>${escapeHtml(choices)}</code></div>`;
+      }
+
+      tip.innerHTML = html;
+      tip.style.display = 'block';
+
+      const rect = ta.getBoundingClientRect();
+      const cs = getComputedStyle(ta);
+      const padTop = parseFloat(cs.paddingTop) || 12;
+      const padLeft = parseFloat(cs.paddingLeft) || 12;
+      const lineHeight = parseFloat(cs.lineHeight) || 19.5;
+      const lineTopInWrap = padTop + lineIdx * lineHeight - ta.scrollTop;
+
+      const tipW = tip.offsetWidth || 320;
+      const tipH = tip.offsetHeight || 72;
+      const relX = (clientX != null ? clientX - rect.left : padLeft + Math.max(0, parsed.colStart) * 7.8) - 12;
+      const leftPx = Math.max(8, Math.min(ta.clientWidth - tipW - 8, relX));
+      let topPx = lineTopInWrap - tipH - 8;
+      if (topPx < 6) {
+        topPx = Math.min(ta.clientHeight - tipH - 6, lineTopInWrap + lineHeight + 6);
+      }
+      tip.style.left = `${leftPx}px`;
+      tip.style.top = `${Math.max(4, topPx)}px`;
+    }
+
+    (() => {
+      const ta = el('yamlEditor');
+      if (!ta) return;
+      ta.addEventListener('mousemove', (ev) => {
+        const rect = ta.getBoundingClientRect();
+        const cs = getComputedStyle(ta);
+        const padTop = parseFloat(cs.paddingTop) || 12;
+        const lineHeight = parseFloat(cs.lineHeight) || 19.5;
+        const y = ev.clientY - rect.top + ta.scrollTop - padTop;
+        const lineIdx = Math.floor(y / lineHeight);
+        showYamlTooltipForLine(lineIdx, ev.clientY, ev.clientX);
+      });
+      const updateFromCaret = () => {
+        const upto = ta.value.slice(0, ta.selectionStart || 0);
+        const lineIdx = upto.split('\n').length - 1;
+        showYamlTooltipForLine(lineIdx, null, null);
+      };
+      ta.addEventListener('keyup', updateFromCaret);
+      ta.addEventListener('click', updateFromCaret);
+      ta.addEventListener('mouseleave', hideYamlTooltip);
+      ta.addEventListener('blur', hideYamlTooltip);
+      ta.addEventListener('scroll', hideYamlTooltip);
+    })();
 
     function appendLogEntry(entry) {
       const body = el('logsBody');

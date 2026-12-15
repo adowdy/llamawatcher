@@ -85,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/settings/open-folder", s.handleOpenFolder)
+	mux.HandleFunc("GET /api/runtime/schema", s.handleRuntimeSchema)
 	mux.HandleFunc("GET /api/app-config", s.handleAppConfig)
 	mux.HandleFunc("GET /api/configs", s.handleListConfigs)
 	mux.HandleFunc("GET /api/configs/templates", s.handleListTemplates)
@@ -139,10 +140,30 @@ func (s *Server) buildConfigView(appCfg config.AppConfig, rc config.RunConfig) C
 	if !sameActive && config.CheckPortInUse(rc.Host, rc.Port) {
 		preview.Warnings = append(preview.Warnings, fmt.Sprintf("Port %d is already in use by another process", rc.Port))
 	}
+	if schema := config.LoadRuntimeSchemaForExecutable(preview.ExePath); schema != nil && schema.Available {
+		preview.Warnings = append(preview.Warnings, config.ValidateArgsAgainstSchema(rc, schema)...)
+	}
 	return ConfigView{
 		Config:  rc,
 		Preview: preview,
 	}
+}
+
+func (s *Server) handleRuntimeSchema(w http.ResponseWriter, r *http.Request) {
+	if exe := strings.TrimSpace(r.URL.Query().Get("exe")); exe != "" {
+		writeJSON(w, http.StatusOK, config.LoadRuntimeSchemaForExecutable(exe))
+		return
+	}
+	defaults := s.currentAppCfg().Defaults
+	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
+	if dir == "" {
+		dir = defaults.RuntimeDir
+	}
+	bin := strings.TrimSpace(r.URL.Query().Get("binary"))
+	if bin == "" {
+		bin = defaults.Binary
+	}
+	writeJSON(w, http.StatusOK, config.LoadRuntimeSchema(dir, bin))
 }
 
 func (s *Server) handleAppConfig(w http.ResponseWriter, _ *http.Request) {
