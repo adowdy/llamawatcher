@@ -20,12 +20,13 @@ import (
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
 	"github.com/adowdy/llamawatcher/internal/runner"
+	"github.com/adowdy/llamawatcher/internal/settings"
 	"github.com/adowdy/llamawatcher/internal/tray"
 	"github.com/adowdy/llamawatcher/internal/web"
 )
 
 func main() {
-	configsFlag := flag.String("configs", "", "Path to configs directory (default: ./configs next to executable or working dir)")
+	configsFlag := flag.String("configs", "", "Override path to active run configs directory (defaults to persisted OS config folder)")
 	portFlag := flag.Int("port", 0, "Override dashboard HTTP port")
 	hostFlag := flag.String("host", "", "Override dashboard HTTP host")
 	headlessFlag := flag.Bool("headless", false, "Run without system tray icon (for servers / Linux / CLI)")
@@ -34,12 +35,18 @@ func main() {
 	resetPwdFlag := flag.Bool("reset-password", false, "Clear stored admin password so first-run setup can be completed on http://127.0.0.1")
 	flag.Parse()
 
-	configsDir := resolveConfigsDir(*configsFlag)
+	baseDir := settings.AppBaseDir()
+	if err := os.MkdirAll(baseDir, 0o700); err != nil {
+		log.Fatalf("create app data dir %s: %v", baseDir, err)
+	}
+	settingsStore := settings.NewStore(baseDir)
+	userSettings := settingsStore.Load()
+
+	configsDir := resolveConfigsDir(*configsFlag, userSettings.ConfigsDir)
 	if err := os.MkdirAll(configsDir, 0o755); err != nil {
 		log.Fatalf("create configs dir %s: %v", configsDir, err)
 	}
-	appRoot := filepath.Dir(configsDir)
-	dataDir := filepath.Join(appRoot, "data")
+	dataDir := filepath.Join(baseDir, "data")
 	_ = os.MkdirAll(dataDir, 0o700)
 
 	// Log to both stderr and data/llamawatcher.log so GUI builds (-H=windowsgui) keep startup diagnostics.
@@ -106,12 +113,13 @@ func main() {
 	}
 	dashboardURL := fmt.Sprintf("http://%s:%d", dashboardHost, appCfg.Server.Port)
 
-	benchHistoryPath := filepath.Join(appRoot, "benchmarks", "history.jsonl")
-	suitesDir := filepath.Join(appRoot, "suites")
+	benchHistoryPath := filepath.Join(baseDir, "benchmarks", "history.jsonl")
+	suitesDir := userSettings.SuitesDir
+	_ = os.MkdirAll(suitesDir, 0o755)
 	benchMgr := bench.NewManager(benchHistoryPath, suitesDir)
 
 	srv := &http.Server{
-		Handler:           authMgr.Middleware(web.NewServer(configsDir, appCfg, mgr, benchMgr).Handler()),
+		Handler:           authMgr.Middleware(web.NewServer(configsDir, appCfg, mgr, benchMgr, settingsStore).Handler()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -191,29 +199,15 @@ func main() {
 	}, readyCh)
 }
 
-func resolveConfigsDir(explicit string) string {
-	if explicit != "" {
-		abs, err := filepath.Abs(explicit)
-		if err == nil {
+func resolveConfigsDir(explicit, configured string) string {
+	for _, candidate := range []string{explicit, configured} {
+		if candidate == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(candidate); err == nil {
 			return abs
 		}
-		return explicit
+		return candidate
 	}
-	if info, err := os.Stat("configs"); err == nil && info.IsDir() {
-		abs, err := filepath.Abs("configs")
-		if err == nil {
-			return abs
-		}
-	}
-	if exe, err := os.Executable(); err == nil {
-		candidate := filepath.Join(filepath.Dir(exe), "configs")
-		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
-			return candidate
-		}
-	}
-	abs, err := filepath.Abs("configs")
-	if err == nil {
-		return abs
-	}
-	return "configs"
+	return filepath.Join(settings.AppBaseDir(), "configs")
 }

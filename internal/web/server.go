@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
 	"github.com/adowdy/llamawatcher/internal/gpu"
 	"github.com/adowdy/llamawatcher/internal/runner"
+	"github.com/adowdy/llamawatcher/internal/settings"
 )
 
 //go:embed static/*
@@ -26,19 +28,34 @@ type ConfigView struct {
 }
 
 type Server struct {
-	configsDir string
-	appCfg     config.AppConfig
-	manager    *runner.Manager
-	bench      *bench.Manager
+	mu            sync.RWMutex
+	configsDir    string
+	appCfg        config.AppConfig
+	manager       *runner.Manager
+	bench         *bench.Manager
+	settingsStore *settings.Store
 }
 
-func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manager, benchMgr *bench.Manager) *Server {
+func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manager, benchMgr *bench.Manager, settingsStore *settings.Store) *Server {
 	return &Server{
-		configsDir: configsDir,
-		appCfg:     appCfg,
-		manager:    manager,
-		bench:      benchMgr,
+		configsDir:    configsDir,
+		appCfg:        appCfg,
+		manager:       manager,
+		bench:         benchMgr,
+		settingsStore: settingsStore,
 	}
+}
+
+func (s *Server) currentConfigsDir() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.configsDir
+}
+
+func (s *Server) currentAppCfg() config.AppConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.appCfg
 }
 
 func (s *Server) Handler() http.Handler {
@@ -46,6 +63,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/status", s.handleStatus)
 	mux.HandleFunc("GET /api/gpus", s.handleGPUs)
+	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
+	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
+	mux.HandleFunc("POST /api/settings/open-folder", s.handleOpenFolder)
 	mux.HandleFunc("GET /api/app-config", s.handleAppConfig)
 	mux.HandleFunc("GET /api/configs", s.handleListConfigs)
 	mux.HandleFunc("POST /api/configs/reload", s.handleReloadConfigs)
@@ -86,27 +106,35 @@ func (s *Server) handleGPUs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAppConfig(w http.ResponseWriter, _ *http.Request) {
-	appCfg, err := config.LoadAppConfig(s.configsDir)
+	configsDir := s.currentConfigsDir()
+	appCfg, err := config.LoadAppConfig(configsDir)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.mu.Lock()
 	s.appCfg = appCfg
+	s.mu.Unlock()
 	s.manager.UpdateAppConfig(appCfg)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"configs_dir": s.configsDir,
+		"configs_dir": configsDir,
 		"app_config":  appCfg,
 	})
 }
 
 func (s *Server) handleListConfigs(w http.ResponseWriter, _ *http.Request) {
-	appCfg, err := config.LoadAppConfig(s.configsDir)
+	configsDir := s.currentConfigsDir()
+	appCfg, err := config.LoadAppConfig(configsDir)
 	if err == nil {
+		s.mu.Lock()
 		s.appCfg = appCfg
+		s.mu.Unlock()
 		s.manager.UpdateAppConfig(appCfg)
+	} else {
+		appCfg = s.currentAppCfg()
 	}
 
-	configs, err := config.LoadAllRunConfigs(s.configsDir)
+	configs, err := config.LoadAllRunConfigs(configsDir)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -116,11 +144,11 @@ func (s *Server) handleListConfigs(w http.ResponseWriter, _ *http.Request) {
 	for _, rc := range configs {
 		views = append(views, ConfigView{
 			Config:  rc,
-			Preview: config.BuildCommand(s.appCfg, rc),
+			Preview: config.BuildCommand(appCfg, rc),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"configs_dir": s.configsDir,
+		"configs_dir": configsDir,
 		"configs":     views,
 	})
 }
@@ -149,7 +177,7 @@ func (s *Server) handlePreviewYAML(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, ConfigView{
 		Config:  rc,
-		Preview: config.BuildCommand(s.appCfg, rc),
+		Preview: config.BuildCommand(s.currentAppCfg(), rc),
 	})
 }
 
@@ -162,14 +190,15 @@ func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	rc, err := config.SaveRunConfigYAML(s.configsDir, id, body.RawYAML)
+	configsDir := s.currentConfigsDir()
+	rc, err := config.SaveRunConfigYAML(configsDir, id, body.RawYAML)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, ConfigView{
 		Config:  rc,
-		Preview: config.BuildCommand(s.appCfg, rc),
+		Preview: config.BuildCommand(s.currentAppCfg(), rc),
 	})
 }
 
@@ -192,19 +221,20 @@ func (s *Server) handleDuplicateConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	targetPath := filepath.Join(s.configsDir, newID+".yaml")
+	configsDir := s.currentConfigsDir()
+	targetPath := filepath.Join(configsDir, newID+".yaml")
 	if _, err := os.Stat(targetPath); err == nil {
 		writeError(w, http.StatusConflict, fmt.Sprintf("config %q already exists", newID))
 		return
 	}
-	rc, err := config.SaveRunConfigYAML(s.configsDir, newID, srcCfg.RawYAML)
+	rc, err := config.SaveRunConfigYAML(configsDir, newID, srcCfg.RawYAML)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusCreated, ConfigView{
 		Config:  rc,
-		Preview: config.BuildCommand(s.appCfg, rc),
+		Preview: config.BuildCommand(s.currentAppCfg(), rc),
 	})
 }
 
@@ -334,7 +364,7 @@ func (s *Server) handleStreamLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) findConfig(id string) (config.RunConfig, error) {
-	configs, err := config.LoadAllRunConfigs(s.configsDir)
+	configs, err := config.LoadAllRunConfigs(s.currentConfigsDir())
 	if err != nil {
 		return config.RunConfig{}, err
 	}
@@ -344,6 +374,132 @@ func (s *Server) findConfig(id string) (config.RunConfig, error) {
 		}
 	}
 	return config.RunConfig{}, errors.New("config not found: " + id)
+}
+
+func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
+	if s.settingsStore == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"settings": settings.Settings{ConfigsDir: s.currentConfigsDir()},
+			"defaults": settings.DefaultSettings(settings.AppBaseDir()),
+		})
+		return
+	}
+	st := s.settingsStore.Load()
+	st.ConfigsDir = s.currentConfigsDir()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"settings":      st,
+		"defaults":      settings.DefaultSettings(s.settingsStore.BaseDir()),
+		"settings_path": s.settingsStore.Path(),
+	})
+}
+
+func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	if s.settingsStore == nil {
+		writeError(w, http.StatusServiceUnavailable, "settings store not initialized")
+		return
+	}
+	var body struct {
+		ResetPaths       bool    `json:"reset_paths"`
+		ConfigsDir       *string `json:"configs_dir"`
+		RuntimesDir      *string `json:"runtimes_dir"`
+		ModelsDir        *string `json:"models_dir"`
+		SuitesDir        *string `json:"suites_dir"`
+		DefaultConfigID  *string `json:"default_config_id"`
+		AutoStartDefault *bool   `json:"auto_start_default"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid settings payload")
+		return
+	}
+
+	var updated settings.Settings
+	var err error
+	if body.ResetPaths {
+		updated, err = s.settingsStore.ResetDefaults()
+	} else {
+		updated, err = s.settingsStore.Update(func(st *settings.Settings) {
+			if body.ConfigsDir != nil && strings.TrimSpace(*body.ConfigsDir) != "" {
+				if abs, absErr := filepath.Abs(strings.TrimSpace(*body.ConfigsDir)); absErr == nil {
+					st.ConfigsDir = abs
+				} else {
+					st.ConfigsDir = strings.TrimSpace(*body.ConfigsDir)
+				}
+			}
+			if body.RuntimesDir != nil && strings.TrimSpace(*body.RuntimesDir) != "" {
+				st.RuntimesDir = strings.TrimSpace(*body.RuntimesDir)
+			}
+			if body.ModelsDir != nil && strings.TrimSpace(*body.ModelsDir) != "" {
+				st.ModelsDir = strings.TrimSpace(*body.ModelsDir)
+			}
+			if body.SuitesDir != nil && strings.TrimSpace(*body.SuitesDir) != "" {
+				st.SuitesDir = strings.TrimSpace(*body.SuitesDir)
+			}
+			if body.DefaultConfigID != nil {
+				st.DefaultConfigID = strings.TrimSpace(*body.DefaultConfigID)
+			}
+			if body.AutoStartDefault != nil {
+				st.AutoStartDefault = *body.AutoStartDefault
+			}
+		})
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	if err := os.MkdirAll(updated.ConfigsDir, 0o755); err != nil {
+		writeError(w, http.StatusBadRequest, "cannot access configs directory: "+err.Error())
+		return
+	}
+
+	s.mu.Lock()
+	s.configsDir = updated.ConfigsDir
+	if appCfg, appErr := config.LoadAppConfig(updated.ConfigsDir); appErr == nil {
+		s.appCfg = appCfg
+		s.manager.UpdateAppConfig(appCfg)
+	}
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"settings":      updated,
+		"defaults":      settings.DefaultSettings(s.settingsStore.BaseDir()),
+		"settings_path": s.settingsStore.Path(),
+	})
+}
+
+func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Kind string `json:"kind"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	var st settings.Settings
+	if s.settingsStore != nil {
+		st = s.settingsStore.Load()
+	} else {
+		st.ConfigsDir = s.currentConfigsDir()
+	}
+	var target string
+	switch strings.TrimSpace(body.Kind) {
+	case "configs":
+		target = s.currentConfigsDir()
+	case "runtimes":
+		target = st.RuntimesDir
+	case "models":
+		target = st.ModelsDir
+	case "suites":
+		target = st.SuitesDir
+	default:
+		writeError(w, http.StatusBadRequest, "unsupported folder kind")
+		return
+	}
+	if err := settings.OpenFolder(target); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"opened": target})
 }
 
 func ptrStatus(st runner.Status) *runner.Status {
@@ -415,7 +571,7 @@ func (s *Server) handleBenchRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "no active healthy config found: "+err.Error())
 		return
 	}
-	run, err := s.bench.Start(strings.TrimSpace(body.SuiteID), st, rc, s.appCfg)
+	run, err := s.bench.Start(strings.TrimSpace(body.SuiteID), st, rc, s.currentAppCfg())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

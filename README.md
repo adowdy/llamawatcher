@@ -4,7 +4,7 @@ Lightweight Windows system-tray launcher, web dashboard, and benchmark runner fo
 
 ## Features
 
-- **Easy-to-edit YAML run configs** in `configs/` (one file per model or parameter experiment).
+- **Easy-to-edit YAML run configs** stored in an OS-friendly config folder (`%APPDATA%\LlamaWatcher\configs` on Windows, `~/.config/llamawatcher/configs` on Linux, `~/Library/Application Support/LlamaWatcher/configs` on macOS — see `configs/examples/` for starter templates).
 - **Per-config `runtime_dir`** so you can point different configs at different `llama.cpp` builds/folders side-by-side.
 - **Flexible `args` map**: any `llama-server` flag works out of the box (scalars, booleans, single-dash flags like `-ngl`, and repeated flags like `override-tensor`).
 - **Live CLI preview & YAML editor** in the browser dashboard (`http://127.0.0.1:7860`).

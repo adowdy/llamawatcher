@@ -1,8 +1,8 @@
-# Global application defaults for llamawatcher.
+# Global application defaults for LlamaWatcher.
 # Individual run configs in this folder can override runtime_dir or binary.
 
 server:
-  host: 0.0.0.0
+  host: 127.0.0.1   # Set to 0.0.0.0 to allow LAN / VPN / MeshNet access
   port: 7860
 
 defaults:
