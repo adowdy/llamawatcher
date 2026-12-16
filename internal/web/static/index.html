@@ -95,6 +95,68 @@
       gap: 8px;
       flex-shrink: 0;
     }
+    .more-menu-wrap { position: relative; display: flex; }
+    .more-btn { padding: 6px 10px; font-weight: 700; letter-spacing: 0.08em; line-height: 1; }
+    .dropdown-menu {
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      min-width: 230px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+      z-index: 80;
+    }
+    .dropdown-menu.open { display: flex; }
+    .dropdown-section-label {
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      padding: 4px 8px 2px;
+    }
+    .dropdown-item {
+      width: 100%;
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .dropdown-item:hover:not(:disabled) { background: var(--panel-2); border-color: var(--border); }
+    .dropdown-item.danger { color: #fca5a5; }
+    .dropdown-item.danger:hover:not(:disabled) { background: var(--red-dim); border-color: rgba(239, 68, 68, 0.45); }
+    .dropdown-sub { font-size: 11px; color: var(--muted); font-weight: 400; }
+    .power-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 8px 18px;
+      background: rgba(245, 158, 11, 0.16);
+      border-bottom: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+    .power-banner.failed {
+      background: var(--red-dim);
+      border-bottom-color: rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+    }
     button {
       font-family: inherit;
       font-size: 13px;
@@ -776,9 +838,16 @@
       .controls {
         width: 100%;
         display: grid;
-        grid-template-columns: 1.3fr 1fr 0.9fr;
+        grid-template-columns: 44px 1.3fr 1fr 0.9fr;
         gap: 6px;
       }
+      .more-menu-wrap .more-btn { width: 100%; padding: 7px 0; text-align: center; }
+      .dropdown-menu {
+        left: 0;
+        right: auto;
+        min-width: min(260px, calc(100vw - 24px));
+      }
+      .power-banner { padding: 8px 12px; }
       .controls button {
         min-height: 38px;
         padding: 7px 8px;
@@ -893,11 +962,30 @@
       <div id="statusMeta" class="status-meta">No active server</div>
     </div>
     <div class="controls">
+      <div class="more-menu-wrap">
+        <button id="btnMoreActions" type="button" class="more-btn" aria-haspopup="true" aria-expanded="false" title="More actions">⋯</button>
+        <div id="moreActionsMenu" class="dropdown-menu" role="menu">
+          <div class="dropdown-section-label">Host Machine</div>
+          <button id="btnHostRestart" type="button" class="dropdown-item" role="menuitem">
+            <span>↻ Restart Machine</span>
+            <span class="dropdown-sub">Graceful app close, forces after 60s</span>
+          </button>
+          <button id="btnHostShutdown" type="button" class="dropdown-item danger" role="menuitem">
+            <span>⏻ Shut Down Machine</span>
+            <span class="dropdown-sub">Graceful app close, forces after 60s</span>
+          </button>
+        </div>
+      </div>
       <button id="btnStart" class="primary">Launch Selected</button>
       <button id="btnRestart">Restart</button>
       <button id="btnStop" class="danger">Stop</button>
     </div>
   </header>
+
+  <div id="powerBanner" class="power-banner" style="display:none;">
+    <span id="powerBannerText"></span>
+    <button id="btnCancelPower" type="button" class="small danger">Cancel</button>
+  </div>
 
   <div id="telemetryShell" class="telemetry-shell collapsed">
     <button id="btnToggleTelemetry" type="button" class="telemetry-toggle mobile-only" aria-expanded="false">
@@ -1402,6 +1490,20 @@
     </form>
   </div>
 
+  <div id="powerConfirmModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div>
+        <h2 id="powerConfirmTitle">Restart Host Machine?</h2>
+        <div id="powerConfirmDesc" class="status-meta" style="margin-top:6px;white-space:normal;line-height:1.45;"></div>
+      </div>
+      <div id="powerConfirmError" class="alert error" style="display:none;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="btnCancelPowerConfirm" type="button">Cancel</button>
+        <button id="btnConfirmPower" type="button" class="danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
 
   <script>
@@ -1432,6 +1534,8 @@
       runtimeCatalog: null,
       runtimeJob: null,
       runtimePollTimer: null,
+      powerPollTimer: null,
+      pendingPowerAction: '',
       latestSysSummary: 'CPU -- · RAM --',
       latestGpuSummary: 'GPU --',
       authenticated: false,
@@ -3460,6 +3564,126 @@
       };
     }
 
+    function closeMoreActionsMenu() {
+      const menu = el('moreActionsMenu');
+      const btn = el('btnMoreActions');
+      if (menu) menu.classList.remove('open');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+
+    if (el('btnMoreActions')) {
+      el('btnMoreActions').onclick = (ev) => {
+        ev.stopPropagation();
+        const menu = el('moreActionsMenu');
+        if (!menu) return;
+        const willOpen = !menu.classList.contains('open');
+        menu.classList.toggle('open', willOpen);
+        el('btnMoreActions').setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      };
+    }
+    document.addEventListener('click', (ev) => {
+      const menu = el('moreActionsMenu');
+      const btn = el('btnMoreActions');
+      if (menu && menu.classList.contains('open') && !menu.contains(ev.target) && ev.target !== btn) {
+        closeMoreActionsMenu();
+      }
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeMoreActionsMenu();
+    });
+
+    function openPowerConfirmModal(action) {
+      closeMoreActionsMenu();
+      state.pendingPowerAction = action;
+      const isRestart = action === 'restart';
+      el('powerConfirmTitle').textContent = isRestart ? 'Restart Host Machine?' : 'Shut Down Host Machine?';
+      el('powerConfirmDesc').textContent = isRestart
+        ? 'LlamaWatcher will stop the active inference server, ask running desktop apps to close cleanly, and force a host restart after 60 seconds if any app hangs.'
+        : 'LlamaWatcher will stop the active inference server, ask running desktop apps to close cleanly, and force a host shutdown after 60 seconds if any app hangs.';
+      el('btnConfirmPower').textContent = isRestart ? 'Restart Machine' : 'Shut Down Machine';
+      el('powerConfirmError').style.display = 'none';
+      el('powerConfirmModal').classList.add('open');
+    }
+
+    if (el('btnHostRestart')) el('btnHostRestart').onclick = () => openPowerConfirmModal('restart');
+    if (el('btnHostShutdown')) el('btnHostShutdown').onclick = () => openPowerConfirmModal('shutdown');
+    if (el('btnCancelPowerConfirm')) el('btnCancelPowerConfirm').onclick = () => el('powerConfirmModal').classList.remove('open');
+
+    function renderPowerStatus(st) {
+      const banner = el('powerBanner');
+      const text = el('powerBannerText');
+      const cancelBtn = el('btnCancelPower');
+      if (!banner || !text) return;
+
+      if (!st || st.state === 'idle' || st.state === 'cancelled') {
+        banner.style.display = 'none';
+        banner.classList.remove('failed');
+        clearTimeout(state.powerPollTimer);
+        return;
+      }
+
+      banner.style.display = 'flex';
+      if (st.state === 'failed') {
+        banner.classList.add('failed');
+        text.textContent = `Host ${st.action || 'power'} failed: ${st.error || 'unknown error'}`;
+        if (cancelBtn) cancelBtn.style.display = 'none';
+        clearTimeout(state.powerPollTimer);
+        return;
+      }
+
+      banner.classList.remove('failed');
+      if (st.state === 'executing') {
+        text.textContent = st.phase || `Executing ${st.action}...`;
+        if (cancelBtn) cancelBtn.style.display = 'none';
+        clearTimeout(state.powerPollTimer);
+        return;
+      }
+
+      const verb = st.action === 'restart' ? 'Restart' : 'Shutdown';
+      text.textContent = `${verb} pending · ${st.phase || `forcing in ${st.remaining_sec || 0}s`}`;
+      if (cancelBtn) cancelBtn.style.display = 'inline-block';
+
+      clearTimeout(state.powerPollTimer);
+      state.powerPollTimer = setTimeout(pollPowerStatus, 1000);
+    }
+
+    async function pollPowerStatus() {
+      if (!state.authenticated) return;
+      try {
+        const st = await api('/api/system/power');
+        renderPowerStatus(st);
+      } catch (_) {}
+    }
+
+    if (el('btnConfirmPower')) {
+      el('btnConfirmPower').onclick = async () => {
+        const errBox = el('powerConfirmError');
+        errBox.style.display = 'none';
+        try {
+          const st = await api('/api/system/power', {
+            method: 'POST',
+            body: JSON.stringify({ action: state.pendingPowerAction, timeout_sec: 60 }),
+          });
+          el('powerConfirmModal').classList.remove('open');
+          renderPowerStatus(st);
+          showToast(`Scheduled host ${st.action}`);
+        } catch (e) {
+          errBox.textContent = e.message;
+          errBox.style.display = 'block';
+        }
+      };
+    }
+
+    if (el('btnCancelPower')) {
+      el('btnCancelPower').onclick = async () => {
+        try {
+          const st = await api('/api/system/power/cancel', { method: 'POST' });
+          renderPowerStatus(st);
+          showToast('Cancelled host power action');
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+
     async function bootDashboard() {
       if (state.dashboardBooted) return;
       state.dashboardBooted = true;
@@ -3467,6 +3691,7 @@
       await loadSettings();
       await loadRuntimesState(false);
       await loadConfigs(false);
+      pollPowerStatus();
       const st = await api('/api/status');
       renderStatus(st);
       const logData = await api('/api/logs');

@@ -15,6 +15,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
 	"github.com/adowdy/llamawatcher/internal/gpu"
+	"github.com/adowdy/llamawatcher/internal/power"
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/runtimes"
 	"github.com/adowdy/llamawatcher/internal/settings"
@@ -37,6 +38,7 @@ type Server struct {
 	bench             *bench.Manager
 	settingsStore     *settings.Store
 	runtimes          *runtimes.Manager
+	powerMgr          *power.Manager
 	onSettingsChanged func()
 	gpuNamesFn        func() []string
 }
@@ -56,7 +58,25 @@ func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manag
 		}
 		return s.currentAppCfg().Defaults.RuntimeDir
 	})
+	if manager != nil {
+		s.powerMgr = power.NewManager(manager.Shutdown)
+	} else {
+		s.powerMgr = power.NewManager(nil)
+	}
 	return s
+}
+
+// SetPowerManager overrides the host power manager (useful in tests).
+func (s *Server) SetPowerManager(pm *power.Manager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.powerMgr = pm
+}
+
+func (s *Server) powerManager() *power.Manager {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.powerMgr
 }
 
 // SetRuntimeManager overrides the runtime manager (useful in tests).
@@ -130,6 +150,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/status", s.handleStatus)
 	mux.HandleFunc("GET /api/system", s.handleSystem)
+	mux.HandleFunc("GET /api/system/power", s.handleGetPowerStatus)
+	mux.HandleFunc("POST /api/system/power", s.handleTriggerPower)
+	mux.HandleFunc("POST /api/system/power/cancel", s.handleCancelPower)
 	mux.HandleFunc("GET /api/gpus", s.handleGPUs)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
@@ -1124,4 +1147,53 @@ func (s *Server) handleBenchClearHistory(w http.ResponseWriter, _ *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleGetPowerStatus(w http.ResponseWriter, _ *http.Request) {
+	pm := s.powerManager()
+	if pm == nil {
+		writeJSON(w, http.StatusOK, power.PowerStatus{State: "idle"})
+		return
+	}
+	writeJSON(w, http.StatusOK, pm.GetStatus())
+}
+
+func (s *Server) handleTriggerPower(w http.ResponseWriter, r *http.Request) {
+	pm := s.powerManager()
+	if pm == nil {
+		writeError(w, http.StatusServiceUnavailable, "power manager not initialized")
+		return
+	}
+	var body struct {
+		Action     string `json:"action"`
+		TimeoutSec int    `json:"timeout_sec"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	st, err := pm.Trigger(body.Action, body.TimeoutSec)
+	if err != nil {
+		if strings.Contains(err.Error(), "already") {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, st)
+}
+
+func (s *Server) handleCancelPower(w http.ResponseWriter, _ *http.Request) {
+	pm := s.powerManager()
+	if pm == nil {
+		writeError(w, http.StatusServiceUnavailable, "power manager not initialized")
+		return
+	}
+	st, err := pm.Cancel()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
 }

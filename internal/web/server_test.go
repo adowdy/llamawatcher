@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,9 +11,11 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/power"
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/runtimes"
 	"github.com/adowdy/llamawatcher/internal/settings"
@@ -260,6 +263,12 @@ func TestUIAssetsAndMultiEngineWorkflow(t *testing.T) {
 		"btnToggleTelemetry",
 		"telemetrySummaryText",
 		"@media (max-width: 900px)",
+		"btnMoreActions",
+		"moreActionsMenu",
+		"btnHostRestart",
+		"btnHostShutdown",
+		"powerConfirmModal",
+		"powerBanner",
 	} {
 		if !strings.Contains(html, marker) {
 			t.Errorf("expected index.html to contain %q", marker)
@@ -389,5 +398,72 @@ func TestAPIRuntimesAndTemplateAutoFill(t *testing.T) {
 	}
 	if _, err := os.Stat(rtFolder); !os.IsNotExist(err) {
 		t.Fatalf("expected runtime folder deleted, stat err=%v", err)
+	}
+}
+
+type stubPowerExec struct{}
+
+func (stubPowerExec) RequestGracefulClose(_ context.Context) (int, error) { return 1, nil }
+func (stubPowerExec) CountOpenApps(_ context.Context) int                  { return 1 }
+func (stubPowerExec) ExecutePower(_ context.Context, _ string, _ bool) error {
+	return nil
+}
+func (stubPowerExec) AbortOS(_ context.Context) error { return nil }
+
+func TestAPIPowerEndpoints(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	pm := power.NewManager(nil)
+	pm.SetExecutor(stubPowerExec{})
+	pm.SetTimings(500*time.Millisecond, 50*time.Millisecond)
+	srv.SetPowerManager(pm)
+	h := srv.Handler()
+
+	// Initial idle state.
+	getRec := doJSONReq(t, h, http.MethodGet, "/api/system/power", nil)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/system/power status=%d", getRec.Code)
+	}
+	var st power.PowerStatus
+	if err := json.Unmarshal(getRec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.State != "idle" {
+		t.Fatalf("expected idle state, got %+v", st)
+	}
+
+	// Reject invalid action.
+	badRec := doJSONReq(t, h, http.MethodPost, "/api/system/power", map[string]any{"action": "hibernate"})
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid action, got %d", badRec.Code)
+	}
+
+	// Trigger restart (mocked executor).
+	trigRec := doJSONReq(t, h, http.MethodPost, "/api/system/power", map[string]any{"action": "restart", "timeout_sec": 60})
+	if trigRec.Code != http.StatusAccepted {
+		t.Fatalf("POST /api/system/power status=%d body=%s", trigRec.Code, trigRec.Body.String())
+	}
+	if err := json.Unmarshal(trigRec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.State != "pending" || st.Action != "restart" {
+		t.Fatalf("expected pending restart, got %+v", st)
+	}
+
+	// Duplicate trigger returns 409 Conflict.
+	dupRec := doJSONReq(t, h, http.MethodPost, "/api/system/power", map[string]any{"action": "shutdown"})
+	if dupRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 conflict while pending, got %d", dupRec.Code)
+	}
+
+	// Cancel returns 200 cancelled.
+	cancRec := doJSONReq(t, h, http.MethodPost, "/api/system/power/cancel", nil)
+	if cancRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/system/power/cancel status=%d body=%s", cancRec.Code, cancRec.Body.String())
+	}
+	if err := json.Unmarshal(cancRec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.State != "cancelled" {
+		t.Fatalf("expected cancelled state, got %+v", st)
 	}
 }
