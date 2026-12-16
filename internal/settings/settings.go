@@ -22,6 +22,16 @@ type Settings struct {
 	DefaultConfigID     string            `json:"default_config_id"`
 	AutoStartDefault    bool              `json:"auto_start_default"`
 	OnboardingCompleted bool              `json:"onboarding_completed"`
+	WebhookURL          string            `json:"webhook_url,omitempty"`
+	CrashToastEnabled   *bool             `json:"crash_toast_enabled,omitempty"`
+}
+
+// ToastEnabled reports whether desktop crash/recovery toast notifications are enabled (defaults to true).
+func (s Settings) ToastEnabled() bool {
+	if s.CrashToastEnabled == nil {
+		return true
+	}
+	return *s.CrashToastEnabled
 }
 
 // AppBaseDir returns the OS-standard per-user config/data root for LlamaWatcher.
@@ -70,9 +80,12 @@ func DefaultSettings(baseDir string) Settings {
 		EngineRuntimeDirs: map[string]string{
 			"basalt": filepath.Join(localDir, "runtimes", "basalt"),
 		},
-		ModelsDir: filepath.Join(localDir, "models"),
+		ModelsDir:         filepath.Join(localDir, "models"),
+		CrashToastEnabled: boolPtr(true),
 	}
 }
+
+func boolPtr(b bool) *bool { return &b }
 
 // Store manages persistent Settings on disk.
 type Store struct {
@@ -119,6 +132,9 @@ func (s *Store) loadLocked() Settings {
 	}
 	if strings.TrimSpace(loaded.ModelsDir) == "" {
 		loaded.ModelsDir = def.ModelsDir
+	}
+	if loaded.CrashToastEnabled == nil {
+		loaded.CrashToastEnabled = boolPtr(true)
 	}
 	loaded.EngineRuntimeDirs = mergeEngineDirDefaults(loaded.EngineRuntimeDirs, def.EngineRuntimeDirs)
 	return loaded

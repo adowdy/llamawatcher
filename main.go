@@ -20,6 +20,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/autostart"
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/forensics"
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/settings"
 	"github.com/adowdy/llamawatcher/internal/tray"
@@ -127,6 +128,48 @@ func main() {
 	}
 
 	webSrv := web.NewServer(configsDir, appCfg, mgr, benchMgr, settingsStore)
+	crashStore := forensics.NewStore(filepath.Join(dataDir, "crashes.jsonl"))
+	webSrv.SetForensicsStore(crashStore)
+	mgr.SetCrashHook(func(ev runner.CrashEventInfo) {
+		cat := "recovered"
+		summary := fmt.Sprintf("Auto-recovered %s after %d restart attempt(s)", ev.ConfigID, ev.RestartAttempt)
+		var matched, excerpt []string
+		if ev.EventType != "recovered" {
+			cat, summary, matched, excerpt = forensics.AnalyzeCrashLogs(ev.RecentLogLines)
+			if ev.EventType == "circuit_breaker" {
+				summary = "Circuit breaker tripped (>3 crashes in 2m): " + summary
+			}
+		}
+		rec, _ := crashStore.Record(forensics.CrashRecord{
+			EventType:       ev.EventType,
+			ConfigID:        ev.ConfigID,
+			ConfigName:      ev.ConfigName,
+			Engine:          ev.Engine,
+			ExitCode:        ev.ExitCode,
+			RestartAttempt:  ev.RestartAttempt,
+			Category:        cat,
+			Summary:         summary,
+			MatchedPatterns: matched,
+			Excerpt:         excerpt,
+		})
+		curSettings := settingsStore.Load()
+		if !*headlessFlag && curSettings.ToastEnabled() {
+			title := "LlamaWatcher Server Crash"
+			if ev.EventType == "recovered" {
+				title = "LlamaWatcher Server Recovered"
+			} else if ev.EventType == "circuit_breaker" {
+				title = "LlamaWatcher Circuit Breaker Tripped"
+			}
+			forensics.NotifyDesktop(title, fmt.Sprintf("%s: %s", ev.ConfigID, summary))
+		}
+		if curSettings.WebhookURL != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			if werr := forensics.SendWebhook(ctx, nil, curSettings.WebhookURL, rec); werr != nil {
+				log.Printf("crash webhook delivery failed: %v", werr)
+			}
+		}
+	})
 	webSrv.SetOnSettingsChanged(func() {
 		tray.NotifyRefresh()
 	})

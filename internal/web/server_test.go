@@ -16,6 +16,7 @@ import (
 
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/forensics"
 	"github.com/adowdy/llamawatcher/internal/models"
 	"github.com/adowdy/llamawatcher/internal/power"
 	"github.com/adowdy/llamawatcher/internal/runner"
@@ -684,5 +685,52 @@ func TestAPIOnboardingLifecycle(t *testing.T) {
 	}
 	if st.Completed {
 		t.Fatal("expected onboarding completed=false after reset")
+	}
+}
+
+func TestAPICrashForensicsAndWebhook(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	cs := forensics.NewStore(filepath.Join(base, "data", "crashes.jsonl"))
+	if _, err := cs.Record(forensics.CrashRecord{
+		EventType: "crash",
+		ConfigID:  "demo-cfg",
+		Category:  "cuda_oom",
+		Summary:   "Out of VRAM",
+		ExitCode:  139,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetForensicsStore(cs)
+	h := srv.Handler()
+
+	rec := doJSONReq(t, h, http.MethodGet, "/api/crashes", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/crashes status=%d", rec.Code)
+	}
+	var listResp struct {
+		Crashes []forensics.CrashRecord `json:"crashes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Crashes) != 1 || listResp.Crashes[0].Category != "cuda_oom" {
+		t.Fatalf("unexpected crash list: %+v", listResp.Crashes)
+	}
+
+	var gotWebhook bool
+	whSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotWebhook = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer whSrv.Close()
+
+	whRec := doJSONReq(t, h, http.MethodPost, "/api/settings/test-webhook", map[string]any{"webhook_url": whSrv.URL})
+	if whRec.Code != http.StatusOK || !gotWebhook {
+		t.Fatalf("POST /api/settings/test-webhook status=%d gotWebhook=%v body=%s", whRec.Code, gotWebhook, whRec.Body.String())
+	}
+
+	clrRec := doJSONReq(t, h, http.MethodPost, "/api/crashes/clear", nil)
+	if clrRec.Code != http.StatusOK || len(cs.List()) != 0 {
+		t.Fatalf("POST /api/crashes/clear failed status=%d len=%d", clrRec.Code, len(cs.List()))
 	}
 }
