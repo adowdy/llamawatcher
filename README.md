@@ -1,47 +1,53 @@
 # LlamaWatcher
 
-Lightweight Windows system-tray launcher, web dashboard, and benchmark runner for `llama.cpp` (`llama-server`), built in Go.
+Lightweight system-tray launcher, web dashboard, and benchmark runner for local AI inference engines (`llama.cpp`, `basalt`), built in Go.
+
+> **Platform Status:** Designed to be platform-agnostic across **Windows, Linux, and macOS** (cross-compiled in CI on every PR). Live end-to-end testing so far has been primarily on **Windows**; Linux and macOS runtime validation is upcoming.
 
 ## Features
 
 - **Easy-to-edit YAML run configs** that work out of the box across all major platforms (Windows, Linux, and macOS).
-- **Built-in runtime & model management**: easily pull inference runtimes and models from the dashboard and pair them with simple, side-by-side YAML run configs.
-- **Flexible `args` map**: any `llama-server` flag works out of the box (scalars, booleans, single-dash flags like `-ngl`, and repeated flags like `override-tensor`).
-- **Live CLI preview & YAML editor** in the browser dashboard (`http://127.0.0.1:7860`).
-- **Process supervision & clean teardown** (Windows Job Objects + `BelowNormal` priority support; Linux `Setpgid` support).
-- **Live server logs (SSE)** and **Multi-Vendor GPU telemetry**: NVIDIA (`nvidia-smi`), AMD (`amd-smi` / `rocm-smi`), Intel Arc (`xpu-smi`), and Apple Silicon (unified memory / Metal via `system_profiler` + `vm_stat`).
-- **Built-in & Custom Benchmark Suites**: Speed vs. Intelligence scoring, thinking-loop detection, Pareto plot, and config-hashed run history.
-- **Authentication Gate**: Salted PBKDF2-SHA256 admin login with `HttpOnly` session cookies and login rate-limiting.
-- **System tray** + `--headless` mode for CLI, macOS, or Linux servers (`go build -tags headless` for pure-Go CGO-free headless builds).
+- **Built-in runtime & model management**: easily pull inference engines (`llama.cpp`, `basalt`) and Hugging Face models from the **Models & Engines** tab and pair them with simple, side-by-side YAML run configs.
+- **Flexible `args` map**: any engine flag works out of the box (scalars, booleans, single-dash flags like `-ngl`, and repeated flags like `override-tensor`), with live `--help` schema validation and hover tooltips.
+- **Live CLI preview & YAML editor** in the browser dashboard (`http://127.0.0.1:7860`), plus **Copy AI Context** / **Paste & Test** agent optimization loop.
+- **Process supervision & clean teardown**: direct child spawning, `/health` polling, crash forensics + auto-restart circuit breaker, and OS-native process-group/job teardown.
+- **Live server logs (SSE)** and **Multi-Vendor GPU telemetry**: NVIDIA (`nvidia-smi`), AMD (`amd-smi` / `rocm-smi`), Intel Arc (`xpu-smi`), and Apple Silicon (unified memory / Metal).
+- **Built-in & Custom Benchmark Suites**: Speed vs. Intelligence scoring, thinking-loop detection, Pareto plot, external adapters (`llama-benchy`, `SACB`, `Toolery`), and config-hashed run history.
+- **Security & Scoped Remote Access**: Loopback-only admin setup, PBKDF2-SHA256 login, local `Secrets & API Keys` placeholders (`${secret:...}` / `${secret_file:...}`) so YAML files stay shareable, and scoped `observer` / `runner` Bearer tokens gated by per-config `allow_remote_run`.
+- **Single-Binary Desktop + CLI + Headless Modes**: System tray, `--headless` server mode (`-tags headless` for pure-Go builds), `LLAMAWATCHER_HOME` / `--home` override, single-instance guard, and `env`/`status`/`run`/`logs`/`bench` CLI subcommands.
 
 ## Quick Start
 
-```powershell
-# Run with system tray + web dashboard
+```sh
+# Run from source (opens tray icon + web dashboard in your default browser)
 go run .
 
-# Or build a standalone Windows tray binary (no console window)
-go build -ldflags "-H=windowsgui" -o llamawatcher.exe .
-.\llamawatcher.exe
+# Run headless (no tray icon — ideal for servers, containers, or SSH)
+./llamawatcher --headless
 
-# Run headless (no tray icon — great for CLI testing or Linux servers)
-.\llamawatcher.exe --headless
+# Override home directory (self-contained configs, models, runtimes, and data)
+./llamawatcher --home /path/to/llamawatcher-home
 
-# Auto-launch a specific config on startup
-.\llamawatcher.exe --start gemma-4-e2b
+# Auto-launch a specific config on startup, or reset stored admin password
+./llamawatcher --start gemma-4-e2b
+./llamawatcher --reset-password
 
-# Reset stored password (re-enables loopback first-run setup)
-.\llamawatcher.exe --reset-password
+# CLI client subcommands (auto-discovers local daemon, or pass --url / --token)
+./llamawatcher env
+./llamawatcher run gemma-4-e2b --wait-healthy
+./llamawatcher bench run smoke-fast --wait
 ```
+
+*(On Windows, use `.\llamawatcher.exe`; build a console-free Windows tray binary with `go build -ldflags "-H=windowsgui" -o llamawatcher.exe .`.)*
 
 ### First-Time Setup, Auto-Start & Network Access
 
-- **Loopback-Only First-Run Setup:** On first launch (when `data/auth.json` does not exist), LlamaWatcher automatically opens `http://127.0.0.1:7860` where you create your admin password directly (minimum 10 characters, saved as a salted PBKDF2-SHA256 hash). Remote LAN/MeshNet clients are strictly blocked from claiming the account during setup.
-- **Start with Windows & Restore Last Model:** Right-click the Windows tray icon and check **Start with Windows** to register LlamaWatcher under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (no Admin required). Whenever LlamaWatcher closes or Windows restarts while a model is running, it remembers that config in `data/state.json` and automatically starts it again on next launch using its current YAML config.
+- **Loopback-Only First-Run Setup:** On first launch (when `data/auth.json` does not exist), LlamaWatcher opens `http://127.0.0.1:7860` where you create your admin password directly (minimum 10 characters, saved as a salted PBKDF2-SHA256 hash). Remote LAN/VPN clients are blocked from claiming the account during setup.
+- **Restore Last Model & OS Login Autostart:** Whenever LlamaWatcher shuts down while a model is running, it remembers that config in `data/state.json` and relaunches it on next startup. On Windows, the tray menu's **Start with Windows** option registers login autostart under `HKCU` without requiring Admin elevation.
 - **Headless Servers:** Set `LLAMAWATCHER_ADMIN_PASSWORD` (min 10 chars) on first run, or SSH port-forward (`-L 7860:127.0.0.1:7860`) to complete the loopback setup wizard.
-- **LAN / MeshNet:** Set `server.host: 0.0.0.0` in `configs/_app.yaml` and allow TCP port `7860` through your firewall.
+- **LAN / MeshNet & Remote Agents:** Set `server.host: 0.0.0.0` in `configs/_app.yaml` and allow TCP port `7860` through your firewall. Issue scoped `observer` or `runner` tokens under **Settings → Remote Access Tokens** and approve specific configs with **Allow remote run**.
 
-> **Security Model:** Authenticated users can edit run configs and launch configured local binaries. Always keep a strong password, bind to `127.0.0.1` unless you need LAN/VPN access, and do not expose port `7860` directly to the public internet without a TLS reverse proxy.
+> **Security Model:** Admin sessions can edit run configs and launch local binaries. Keep a strong password, bind to `127.0.0.1` unless you need LAN/VPN access, use `${secret:...}` / `${secret_file:...}` placeholders instead of plaintext keys in YAML, and use a mesh VPN or TLS reverse proxy before exposing port `7860` across untrusted networks.
 
 ## Config Format
 
@@ -49,13 +55,12 @@ Each `configs/<id>.yaml` file defines one runnable configuration (files prefixed
 
 ```yaml
 name: Gemma 4 E2B (Fast Test)
-runtime_dir: C:\llamacpp
-binary: llama-server.exe
+runtime_dir: /path/to/llamacpp
+binary: llama-server        # llama-server.exe on Windows
 host: 127.0.0.1
 port: 8083
-model: C:\weights\gemma-4-E2B-it-Q4_K_M.gguf
+model: /path/to/weights/gemma-4-E2B-it-Q4_K_M.gguf
 args:
-  device: CUDA0
   ctx-size: 32768
   n-gpu-layers: 99
 ```
