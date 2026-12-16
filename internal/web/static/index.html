@@ -956,6 +956,7 @@
       <div class="nav-tabs">
         <button id="tabConfig" class="nav-tab active">Config &amp; Logs</button>
         <button id="tabBench" class="nav-tab">Tests &amp; Benchmarks <span id="benchRunningDot" class="pill warn" style="display:none;">running</span></button>
+        <button id="tabModels" class="nav-tab">Models <span id="modelDlDot" class="pill warn" style="display:none;">dl</span></button>
         <button id="tabSettings" class="nav-tab">Settings</button>
       </div>
       <span id="statusBadge" class="badge"><span class="dot"></span><span id="statusText">stopped</span></span>
@@ -1307,6 +1308,54 @@
           </div>
         </div>
       </div>
+
+      <div id="viewModels" class="view-settings" style="display:none;">
+        <div class="bench-card">
+          <div class="pane-top">
+            <div>
+              <div class="pane-title">Hugging Face Model Downloader</div>
+              <div class="status-meta">Browse &amp; download <code>.gguf</code> (incl. split shards + mmproj) or <code>.basalt</code> packs with resume support</div>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;">
+            <div class="form-field" style="flex:1 1 320px;">
+              <label for="hfRepoInput">Hugging Face Repo or File URL</label>
+              <input id="hfRepoInput" type="text" placeholder="e.g. Qwen/Qwen2.5-0.5B-Instruct-GGUF or https://huggingface.co/..." />
+            </div>
+            <button id="btnBrowseHF" type="button" class="primary">Browse Repo</button>
+          </div>
+          <div id="hfMMProjRow" class="form-field" style="display:none;max-width:460px;">
+            <label for="hfMMProjSelect">Optional Vision Projector (mmproj)</label>
+            <select id="hfMMProjSelect" class="ui-select"></select>
+          </div>
+          <div id="hfProgressWrap" style="display:none;">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:5px;gap:8px;">
+              <span id="hfProgressPhase" style="color:var(--accent);">Downloading...</span>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span id="hfProgressPct" class="mono" style="color:var(--muted);">0%</span>
+                <button id="btnCancelModelDl" type="button" class="small danger">Cancel</button>
+              </div>
+            </div>
+            <div class="prog-track"><div id="hfProgressFill" class="prog-fill" style="width:0%"></div></div>
+          </div>
+          <div id="hfErrorBox" class="alert error" style="display:none;"></div>
+          <div id="hfRepoResults" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+
+        <div class="bench-card">
+          <div class="pane-top">
+            <div>
+              <div class="pane-title">Local Models Library</div>
+              <div id="modelsRootMeta" class="mono" style="font-size:11px;color:var(--muted);"></div>
+            </div>
+            <div class="pane-actions">
+              <button id="btnOpenModelsDirFromTab" type="button" class="small">Open Folder</button>
+              <button id="btnRefreshModels" type="button" class="small">Refresh</button>
+            </div>
+          </div>
+          <div id="localModelsList" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+      </div>
     </main>
   </div>
 
@@ -1536,6 +1585,10 @@
       runtimeCatalog: null,
       runtimeJob: null,
       runtimePollTimer: null,
+      hfListing: null,
+      localModels: [],
+      modelDlJob: null,
+      modelPollTimer: null,
       powerPollTimer: null,
       pendingPowerAction: '',
       latestSysSummary: 'CPU -- · RAM --',
@@ -2802,12 +2855,16 @@
       state.activeTab = tab;
       el('tabConfig').classList.toggle('active', tab === 'config');
       el('tabBench').classList.toggle('active', tab === 'bench');
+      if (el('tabModels')) el('tabModels').classList.toggle('active', tab === 'models');
       el('tabSettings').classList.toggle('active', tab === 'settings');
       el('viewConfig').style.display = tab === 'config' ? 'grid' : 'none';
       el('viewBench').style.display = tab === 'bench' ? 'flex' : 'none';
+      if (el('viewModels')) el('viewModels').style.display = tab === 'models' ? 'flex' : 'none';
       el('viewSettings').style.display = tab === 'settings' ? 'flex' : 'none';
       if (tab === 'bench') {
         refreshBenchState();
+      } else if (tab === 'models') {
+        loadModelsState();
       } else if (tab === 'settings') {
         loadSettings();
         loadRuntimesState(false);
@@ -2819,6 +2876,7 @@
 
     el('tabConfig').onclick = () => switchTab('config');
     el('tabBench').onclick = () => switchTab('bench');
+    if (el('tabModels')) el('tabModels').onclick = () => switchTab('models');
     el('tabSettings').onclick = () => switchTab('settings');
 
     function isBenchRunning() {
@@ -3386,7 +3444,7 @@
       }
       editor.value = lines.join('\n');
       state.dirty = true;
-      el('dirtyPill').style.display = 'inline-block';
+      el('dirtyFlag').style.display = 'inline-block';
       schedulePreview();
       switchTab('config');
       showToast('Applied runtime_dir to editor — click Save to persist');
@@ -3636,6 +3694,221 @@
         } catch (e) { showToast(e.message, true); }
       };
     }
+
+    function renderModelDownloadJob() {
+      const job = state.modelDlJob;
+      const running = !!(job && job.status === 'running');
+      if (el('modelDlDot')) el('modelDlDot').style.display = running ? 'inline-block' : 'none';
+      const wrap = el('hfProgressWrap');
+      const errBox = el('hfErrorBox');
+      if (wrap) {
+        if (running) {
+          wrap.style.display = 'block';
+          el('hfProgressPhase').textContent = `${job.phase || 'Downloading...'}${job.resumed ? ' (resumed)' : ''}`;
+          const pct = Math.max(0, Math.min(100, job.percent || 0));
+          const dlText = job.bytes_total > 0 ? `${pct}% (${formatBytes(job.bytes_downloaded)} / ${formatBytes(job.bytes_total)})` : `${pct}%`;
+          el('hfProgressPct').textContent = dlText;
+          el('hfProgressFill').style.width = `${pct}%`;
+        } else {
+          wrap.style.display = 'none';
+        }
+      }
+      if (errBox) {
+        if (job && job.status === 'failed' && job.error) {
+          errBox.textContent = 'Download failed: ' + job.error;
+          errBox.style.display = 'block';
+        } else {
+          errBox.style.display = 'none';
+        }
+      }
+    }
+
+    function renderHFListing() {
+      const box = el('hfRepoResults');
+      const mmRow = el('hfMMProjRow');
+      const mmSel = el('hfMMProjSelect');
+      if (!box) return;
+      const listing = state.hfListing;
+      if (!listing) {
+        box.innerHTML = '';
+        if (mmRow) mmRow.style.display = 'none';
+        return;
+      }
+      if (mmRow && mmSel) {
+        const mms = listing.mmproj_files || [];
+        if (mms.length > 0) {
+          mmRow.style.display = 'flex';
+          mmSel.innerHTML = '<option value="">None (text only)</option>';
+          for (const m of mms) {
+            const opt = document.createElement('option');
+            opt.value = m.path;
+            opt.textContent = `${m.path} (${formatBytes(m.size)})`;
+            mmSel.appendChild(opt);
+          }
+        } else {
+          mmRow.style.display = 'none';
+          mmSel.innerHTML = '';
+        }
+      }
+      const items = listing.models || [];
+      if (items.length === 0) {
+        box.innerHTML = `<div class="status-meta">No .gguf or .basalt files found in ${escapeHtml(listing.repo)}.</div>`;
+        return;
+      }
+      box.innerHTML = '';
+      for (const entry of items) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:#0b1220;border:1px solid var(--border);border-radius:7px;flex-wrap:wrap;';
+        const engPill = `<span class="pill engine-badge">${escapeHtml(entry.engine === 'basalt' ? 'Basalt' : 'llama.cpp')}</span>`;
+        const quantPill = entry.quant ? `<span class="pill">${escapeHtml(entry.quant)}</span>` : '';
+        const shardPill = entry.shard_count > 1 ? `<span class="pill">${entry.shard_count} shards</span>` : '';
+        row.innerHTML = `
+          <div style="min-width:0;flex:1;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;">
+              <span>${escapeHtml(entry.name)}</span>
+              ${engPill}
+              ${quantPill}
+              ${shardPill}
+              <span class="status-meta">${formatBytes(entry.size_bytes)}</span>
+            </div>
+            <div class="mono" style="font-size:11px;color:var(--muted);margin-top:2px;word-break:break-all;">${escapeHtml(entry.id)}</div>
+          </div>
+          <button type="button" class="small primary">Download</button>
+        `;
+        row.querySelector('button').onclick = async () => {
+          try {
+            const mmPath = mmSel && mmSel.value && entry.engine !== 'basalt' ? mmSel.value : '';
+            const job = await api('/api/models/download', {
+              method: 'POST',
+              body: JSON.stringify({
+                repo: listing.repo,
+                revision: listing.revision,
+                files: (entry.files || []).map((f) => f.path),
+                mmproj_file: mmPath,
+              }),
+            });
+            state.modelDlJob = job;
+            renderModelDownloadJob();
+            clearTimeout(state.modelPollTimer);
+            state.modelPollTimer = setTimeout(() => loadModelsState(), 600);
+          } catch (e) { showToast(e.message, true); }
+        };
+        box.appendChild(row);
+      }
+    }
+
+    function renderLocalModels() {
+      const list = el('localModelsList');
+      if (!list) return;
+      const items = state.localModels || [];
+      if (items.length === 0) {
+        list.innerHTML = '<div class="status-meta">No local .gguf or .basalt files found in your Models directory yet.</div>';
+        return;
+      }
+      list.innerHTML = '';
+      for (const m of items) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:#0b1220;border:1px solid var(--border);border-radius:7px;flex-wrap:wrap;';
+        const engLabel = m.engine === 'basalt' ? 'Basalt' : 'llama.cpp';
+        const quantPill = m.quant ? `<span class="pill">${escapeHtml(m.quant)}</span>` : '';
+        const shardPill = m.shard_count > 1 ? `<span class="pill">${m.shard_count} shards</span>` : '';
+        const mmPill = m.paired_mmproj ? `<span class="pill">+mmproj</span>` : '';
+        row.innerHTML = `
+          <div style="min-width:0;flex:1;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;">
+              <span>${escapeHtml(m.name)}</span>
+              <span class="pill engine-badge">${escapeHtml(engLabel)}</span>
+              ${quantPill}${shardPill}${mmPill}
+              <span class="status-meta">${formatBytes(m.size_bytes)}</span>
+            </div>
+            <div class="mono" style="font-size:11px;color:var(--muted);margin-top:2px;word-break:break-all;">${escapeHtml(m.path)}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0;">
+            <button type="button" class="small primary" data-mkcfg>Create Config</button>
+            <button type="button" class="small" data-copypath>Copy Path</button>
+            <button type="button" class="small danger" data-delmdl>Delete</button>
+          </div>
+        `;
+        row.querySelector('[data-mkcfg]').onclick = async () => {
+          try {
+            const view = await api('/api/models/create-config', {
+              method: 'POST',
+              body: JSON.stringify({
+                model_path: m.path,
+                mmproj_path: m.paired_mmproj || '',
+                engine: m.engine,
+              }),
+            });
+            await loadConfigs(false);
+            selectConfig(view.config.id);
+            switchTab('config');
+            showToast(`Created config ${view.config.file_name}`);
+          } catch (e) { showToast(e.message, true); }
+        };
+        row.querySelector('[data-copypath]').onclick = async () => {
+          const ok = await copyTextToClipboard(m.path);
+          showToast(ok ? 'Copied model path' : m.path);
+        };
+        row.querySelector('[data-delmdl]').onclick = async () => {
+          if (!confirm(`Delete model "${m.name}" from disk?`)) return;
+          try {
+            await api('/api/models', { method: 'DELETE', body: JSON.stringify({ rel_path: m.rel_path }) });
+            showToast(`Deleted ${m.name}`);
+            await loadModelsState();
+          } catch (e) { showToast(e.message, true); }
+        };
+        list.appendChild(row);
+      }
+    }
+
+    async function loadModelsState() {
+      try {
+        const prevStatus = state.modelDlJob ? state.modelDlJob.status : '';
+        const data = await api('/api/models');
+        state.localModels = data.local || [];
+        state.modelDlJob = data.job || null;
+        if (el('modelsRootMeta')) el('modelsRootMeta').textContent = data.models_dir || '';
+        renderLocalModels();
+        renderModelDownloadJob();
+        if (state.modelDlJob && state.modelDlJob.status === 'running') {
+          clearTimeout(state.modelPollTimer);
+          state.modelPollTimer = setTimeout(() => loadModelsState(), 600);
+        } else if (prevStatus === 'running' && state.modelDlJob && state.modelDlJob.status === 'completed') {
+          showToast('Model download complete');
+        }
+      } catch (_) {}
+    }
+
+    if (el('btnBrowseHF')) {
+      el('btnBrowseHF').onclick = async () => {
+        const repo = el('hfRepoInput') ? el('hfRepoInput').value.trim() : '';
+        const errBox = el('hfErrorBox');
+        if (errBox) errBox.style.display = 'none';
+        try {
+          el('btnBrowseHF').disabled = true;
+          state.hfListing = await api(`/api/models/hf?repo=${encodeURIComponent(repo)}`);
+          renderHFListing();
+        } catch (e) {
+          if (errBox) {
+            errBox.textContent = e.message;
+            errBox.style.display = 'block';
+          }
+        } finally {
+          el('btnBrowseHF').disabled = false;
+        }
+      };
+    }
+    if (el('btnCancelModelDl')) {
+      el('btnCancelModelDl').onclick = async () => {
+        try {
+          const res = await api('/api/models/download/cancel', { method: 'POST' });
+          state.modelDlJob = res.job || null;
+          renderModelDownloadJob();
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+    if (el('btnRefreshModels')) el('btnRefreshModels').onclick = loadModelsState;
+    if (el('btnOpenModelsDirFromTab')) el('btnOpenModelsDirFromTab').onclick = () => openWorkspaceFolder('models');
 
     function closeMoreActionsMenu() {
       const menu = el('moreActionsMenu');

@@ -15,6 +15,7 @@ import (
 
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/models"
 	"github.com/adowdy/llamawatcher/internal/power"
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/runtimes"
@@ -502,5 +503,56 @@ func TestAPIPowerEndpoints(t *testing.T) {
 	}
 	if st.State != "cancelled" {
 		t.Fatalf("expected cancelled state, got %+v", st)
+	}
+}
+
+func TestAPIModelsAndCreateConfig(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	modelsDir := filepath.Join(base, "models")
+	if err := os.MkdirAll(filepath.Join(modelsDir, "org__demo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	modelPath := filepath.Join(modelsDir, "org__demo", "qwen4-35b-Q4_K_M.gguf")
+	mmprojPath := filepath.Join(modelsDir, "org__demo", "mmproj-BF16.gguf")
+	if err := os.WriteFile(modelPath, []byte("gguf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mmprojPath, []byte("mmproj"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mm := models.NewManager(func() string { return modelsDir })
+	srv.SetModelManager(mm)
+	h := srv.Handler()
+
+	rec := doJSONReq(t, h, http.MethodGet, "/api/models", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/models status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var listResp struct {
+		Local []models.LocalModel `json:"local"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Local) != 1 || listResp.Local[0].PairedMMProj != mmprojPath {
+		t.Fatalf("unexpected local models: %+v", listResp.Local)
+	}
+
+	cfgRec := doJSONReq(t, h, http.MethodPost, "/api/models/create-config", map[string]any{
+		"model_path":  modelPath,
+		"mmproj_path": mmprojPath,
+		"engine":      "llama.cpp",
+		"id":          "hf-qwen4",
+	})
+	if cfgRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/models/create-config status=%d body=%s", cfgRec.Code, cfgRec.Body.String())
+	}
+	var view ConfigView
+	if err := json.Unmarshal(cfgRec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Config.Model != modelPath || view.Config.MMProj != mmprojPath {
+		t.Fatalf("expected model and mmproj populated, got %+v", view.Config)
 	}
 }

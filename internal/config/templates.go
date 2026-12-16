@@ -190,6 +190,34 @@ func ApplyTemplateDefaults(rawYAML, runtimeDir string, gpuAvailable bool) string
 	return strings.Join(lines, "\n")
 }
 
+// ApplyModelPaths updates or inserts top-level model and optional mmproj fields in starter YAML.
+func ApplyModelPaths(rawYAML, modelPath, mmprojPath string) string {
+	lines := strings.Split(strings.ReplaceAll(rawYAML, "\r\n", "\n"), "\n")
+	setTopLevel := func(key, val string) {
+		scalar, err := formatYAMLScalar(val)
+		if err != nil {
+			return
+		}
+		targetLine := key + ": " + scalar
+		for i, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(line, key+":") || strings.HasPrefix(line, key+" :") ||
+				strings.HasPrefix(trimmed, "# "+key+":") {
+				lines[i] = targetLine
+				return
+			}
+		}
+		lines = append(lines, targetLine)
+	}
+	if strings.TrimSpace(modelPath) != "" {
+		setTopLevel("model", strings.TrimSpace(modelPath))
+	}
+	if strings.TrimSpace(mmprojPath) != "" {
+		setTopLevel("mmproj", strings.TrimSpace(mmprojPath))
+	}
+	return strings.Join(lines, "\n")
+}
+
 // RenderTemplateYAML produces commented starter YAML prefilled with common engine flags.
 func RenderTemplateYAML(templateID, displayName, modelsDir string) (string, error) {
 	return RenderTemplateYAMLForEngine("", templateID, displayName, modelsDir)
