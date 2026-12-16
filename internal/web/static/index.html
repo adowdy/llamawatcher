@@ -1187,7 +1187,7 @@
           <div class="pane-top">
             <div>
               <div class="pane-title">Workspace Directories</div>
-              <div id="settingsPathMeta" class="status-meta">OS-friendly paths persisted across restarts</div>
+              <div id="settingsPathMeta" class="status-meta" style="white-space:normal;">OS-friendly paths persisted across restarts</div>
             </div>
             <div class="pane-actions">
               <button id="btnResetSettingsPaths" class="small">Reset OS Defaults</button>
@@ -3656,8 +3656,14 @@ tasks:
         el('setSuitesDir').value = s.suites_dir || '';
         if (el('setWebhookUrl')) el('setWebhookUrl').value = s.webhook_url || '';
         if (el('setCrashToast')) el('setCrashToast').checked = s.crash_toast_enabled !== false;
-        if (data.settings_path) {
-          el('settingsPathMeta').textContent = `Stored in ${data.settings_path}`;
+        const metaParts = [];
+        if (data.settings_path) metaParts.push(`Settings: ${data.settings_path}`);
+        if (data.base_dir) metaParts.push(`Home: ${data.base_dir}`);
+        if (data.local_data_dir) metaParts.push(`Local Data: ${data.local_data_dir}`);
+        if (data.data_dir) metaParts.push(`State/Auth: ${data.data_dir}`);
+        if (data.exe_path) metaParts.push(`Binary: ${data.exe_path}`);
+        if (metaParts.length > 0) {
+          el('settingsPathMeta').textContent = metaParts.join(' · ');
         }
         syncDefaultConfigOptions();
         updateDefaultButton();

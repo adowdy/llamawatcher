@@ -148,6 +148,11 @@ func setItemEnabled(item *systray.MenuItem, enabled bool) {
 	}
 }
 
+// OpenBrowser opens url in the user's default web browser.
+func OpenBrowser(url string) {
+	openBrowser(url)
+}
+
 func openBrowser(url string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {

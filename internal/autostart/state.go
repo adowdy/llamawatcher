@@ -84,10 +84,22 @@ func (s *StateStore) saveLocked(st AppState) error {
 // BuildStartupCommand builds the OS login-autostart command line. When configsDir
 // is empty, --configs is omitted so LlamaWatcher uses its persisted settings.json path.
 func BuildStartupCommand(exePath, configsDir string) string {
+	return BuildStartupCommandWithHome(exePath, configsDir, "")
+}
+
+// BuildStartupCommandWithHome builds the OS login-autostart command line preserving optional --home and --configs overrides.
+func BuildStartupCommandWithHome(exePath, configsDir, homeDir string) string {
 	exePath = strings.TrimSpace(exePath)
 	configsDir = strings.TrimSpace(configsDir)
-	if configsDir == "" {
-		return fmt.Sprintf(`"%s" --autostart`, exePath)
+	homeDir = strings.TrimSpace(homeDir)
+	var parts []string
+	parts = append(parts, fmt.Sprintf(`"%s"`, exePath))
+	if homeDir != "" {
+		parts = append(parts, fmt.Sprintf(`--home "%s"`, homeDir))
 	}
-	return fmt.Sprintf(`"%s" --configs "%s" --autostart`, exePath, configsDir)
+	if configsDir != "" {
+		parts = append(parts, fmt.Sprintf(`--configs "%s"`, configsDir))
+	}
+	parts = append(parts, "--autostart")
+	return strings.Join(parts, " ")
 }

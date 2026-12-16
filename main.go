@@ -21,6 +21,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
 	"github.com/adowdy/llamawatcher/internal/forensics"
+	"github.com/adowdy/llamawatcher/internal/instance"
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/settings"
 	"github.com/adowdy/llamawatcher/internal/tray"
@@ -28,6 +29,7 @@ import (
 )
 
 func main() {
+	homeFlag := flag.String("home", "", "Override LlamaWatcher home directory (defaults to LLAMAWATCHER_HOME or OS app data folder)")
 	configsFlag := flag.String("configs", "", "Override path to active run configs directory (defaults to persisted OS config folder)")
 	portFlag := flag.Int("port", 0, "Override dashboard HTTP port")
 	hostFlag := flag.String("host", "", "Override dashboard HTTP host")
@@ -37,14 +39,14 @@ func main() {
 	resetPwdFlag := flag.Bool("reset-password", false, "Clear stored admin password so first-run setup can be completed on http://127.0.0.1")
 	flag.Parse()
 
-	baseDir := settings.AppBaseDir()
+	baseDir := settings.ResolveBaseDir(*homeFlag)
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
 		log.Fatalf("create app data dir %s: %v", baseDir, err)
 	}
 	settingsStore := settings.NewStore(baseDir)
 	userSettings := settingsStore.Load()
 
-	configsDir := resolveConfigsDir(*configsFlag, userSettings.ConfigsDir)
+	configsDir := resolveConfigsDir(*configsFlag, userSettings.ConfigsDir, baseDir)
 	if err := os.MkdirAll(configsDir, 0o755); err != nil {
 		log.Fatalf("create configs dir %s: %v", configsDir, err)
 	}
@@ -66,6 +68,14 @@ func main() {
 			log.Fatalf("reset password: %v", err)
 		}
 		fmt.Println("LlamaWatcher password reset. Open http://127.0.0.1:7860 on this host to set a new admin password.")
+		return
+	}
+
+	if existing, live := instance.CheckExisting(context.Background(), dataDir); live {
+		log.Printf("LlamaWatcher is already running at %s (pid %d)", existing.URL, existing.PID)
+		if !*headlessFlag && !*autostartFlag {
+			tray.OpenBrowser(existing.URL)
+		}
 		return
 	}
 	if authMgr.SetupRequired() {
@@ -115,6 +125,16 @@ func main() {
 		dashboardHost = "127.0.0.1"
 	}
 	dashboardURL := fmt.Sprintf("http://%s:%d", dashboardHost, appCfg.Server.Port)
+	if err := instance.Write(dataDir, instance.Info{
+		PID:       os.Getpid(),
+		URL:       dashboardURL,
+		Host:      appCfg.Server.Host,
+		Port:      appCfg.Server.Port,
+		BaseDir:   baseDir,
+		StartedAt: time.Now().UTC(),
+	}); err != nil {
+		log.Printf("write instance file: %v", err)
+	}
 
 	benchHistoryPath := filepath.Join(baseDir, "benchmarks", "history.jsonl")
 	suitesDir := userSettings.SuitesDir
@@ -122,7 +142,7 @@ func main() {
 	benchMgr := bench.NewManager(benchHistoryPath, suitesDir)
 
 	if autostart.Supported() && autostart.IsEnabled() {
-		if err := autostart.SetEnabled(true, *configsFlag); err != nil {
+		if err := autostart.SetEnabledWithHome(true, *configsFlag, *homeFlag); err != nil {
 			log.Printf("refresh Start with Windows command: %v", err)
 		}
 	}
@@ -189,7 +209,7 @@ func main() {
 			return
 		}
 		latestSettings := settingsStore.Load()
-		dir := resolveConfigsDir(*configsFlag, latestSettings.ConfigsDir)
+		dir := resolveConfigsDir(*configsFlag, latestSettings.ConfigsDir, baseDir)
 		if latestApp, appErr := config.LoadAppConfig(dir); appErr == nil {
 			latestApp = config.MergeEngineRuntimeDirs(latestApp, latestSettings.EngineRuntimeDirs)
 			mgr.UpdateAppConfig(latestApp)
@@ -240,6 +260,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
+		_ = instance.Remove(dataDir)
 	}
 
 	sigCh := make(chan os.Signal, 1)
@@ -265,7 +286,7 @@ func main() {
 		AutostartSupported: autostart.Supported(),
 		AutostartEnabled:   autostart.IsEnabled(),
 		ToggleAutostart: func(enabled bool) error {
-			err := autostart.SetEnabled(enabled, *configsFlag)
+			err := autostart.SetEnabledWithHome(enabled, *configsFlag, *homeFlag)
 			if err != nil {
 				log.Printf("toggle Start with Windows (%v): %v", enabled, err)
 			} else {
@@ -312,7 +333,7 @@ func resolveStartupConfigID(flagStart string, st settings.Settings, prev autosta
 	return ""
 }
 
-func resolveConfigsDir(explicit, configured string) string {
+func resolveConfigsDir(explicit, configured, baseDir string) string {
 	for _, candidate := range []string{explicit, configured} {
 		if candidate == "" {
 			continue
@@ -322,5 +343,8 @@ func resolveConfigsDir(explicit, configured string) string {
 		}
 		return candidate
 	}
-	return filepath.Join(settings.AppBaseDir(), "configs")
+	if strings.TrimSpace(baseDir) == "" {
+		baseDir = settings.AppBaseDir()
+	}
+	return filepath.Join(baseDir, "configs")
 }

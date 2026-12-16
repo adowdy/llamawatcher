@@ -34,4 +34,7 @@ func TestBuildStartupCommand(t *testing.T) {
 	if got := BuildStartupCommand(`C:\Apps\llamawatcher.exe`, `D:\MyConfigs`); got != `"C:\Apps\llamawatcher.exe" --configs "D:\MyConfigs" --autostart` {
 		t.Fatalf("expected --configs flag when set, got %q", got)
 	}
+	if got := BuildStartupCommandWithHome(`C:\Apps\llamawatcher.exe`, `D:\MyConfigs`, `D:\LWHome`); got != `"C:\Apps\llamawatcher.exe" --home "D:\LWHome" --configs "D:\MyConfigs" --autostart` {
+		t.Fatalf("expected --home and --configs flags, got %q", got)
+	}
 }

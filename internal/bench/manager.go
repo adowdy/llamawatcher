@@ -51,6 +51,7 @@ func NewManager(historyPath, suitesDir string) *Manager {
 		historyPath: historyPath,
 		suitesDir:   suitesDir,
 	}
+	_ = SeedSampleSuiteIfEmpty(suitesDir)
 	_ = m.ReloadSuites()
 	_ = m.loadHistory()
 	return m
