@@ -1,0 +1,164 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/adowdy/llamawatcher/internal/bench"
+	"github.com/adowdy/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/runner"
+	"github.com/adowdy/llamawatcher/internal/settings"
+)
+
+func newTestServer(t *testing.T) (*Server, string, string) {
+	t.Helper()
+	base := t.TempDir()
+	configsDir := filepath.Join(base, "configs")
+	if err := os.MkdirAll(configsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store := settings.NewStore(base)
+	_, err := store.Update(func(st *settings.Settings) {
+		st.ConfigsDir = configsDir
+		st.ModelsDir = filepath.Join(base, "models")
+		st.RuntimesDir = filepath.Join(base, "runtimes")
+		st.SuitesDir = filepath.Join(base, "suites")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	appCfg := config.DefaultAppConfig()
+	mgr := runner.NewManager(appCfg, nil)
+	benchMgr := bench.NewManager(filepath.Join(base, "history.jsonl"), filepath.Join(base, "suites"))
+	srv := NewServer(configsDir, appCfg, mgr, benchMgr, store)
+	return srv, base, configsDir
+}
+
+func doJSONReq(t *testing.T, handler http.Handler, method, target string, payload any) *httptest.ResponseRecorder {
+	t.Helper()
+	var body *bytes.Reader
+	if payload != nil {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = bytes.NewReader(b)
+	} else {
+		body = bytes.NewReader(nil)
+	}
+	req := httptest.NewRequest(method, target, body)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestAPIListEnginesAndTemplates(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	h := srv.Handler()
+
+	rec := doJSONReq(t, h, http.MethodGet, "/api/engines", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/engines status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var engResp struct {
+		DefaultEngine string              `json:"default_engine"`
+		Engines       []config.EngineInfo `json:"engines"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &engResp); err != nil {
+		t.Fatal(err)
+	}
+	if engResp.DefaultEngine != config.EngineLlamaCpp || len(engResp.Engines) == 0 || engResp.Engines[0].ID != config.EngineLlamaCpp {
+		t.Fatalf("unexpected /api/engines response: %+v", engResp)
+	}
+
+	tplRec := doJSONReq(t, h, http.MethodGet, "/api/configs/templates?engine=llama.cpp", nil)
+	if tplRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/configs/templates status=%d body=%s", tplRec.Code, tplRec.Body.String())
+	}
+	var tplResp struct {
+		Engine    string                  `json:"engine"`
+		Templates []config.ConfigTemplate `json:"templates"`
+	}
+	if err := json.Unmarshal(tplRec.Body.Bytes(), &tplResp); err != nil {
+		t.Fatal(err)
+	}
+	if tplResp.Engine != config.EngineLlamaCpp || len(tplResp.Templates) < 6 {
+		t.Fatalf("unexpected templates response: %+v", tplResp)
+	}
+
+	badRec := doJSONReq(t, h, http.MethodGet, "/api/configs/templates?engine=unknown-xyz", nil)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unknown engine, got %d", badRec.Code)
+	}
+}
+
+func TestAPICreatePreviewAndRuntimeSchema(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	h := srv.Handler()
+
+	createRec := doJSONReq(t, h, http.MethodPost, "/api/configs", map[string]any{
+		"engine":      "llama.cpp",
+		"template_id": "gemma",
+		"name":        "Gemma Test",
+		"id":          "gemma-test",
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/configs status=%d body=%s", createRec.Code, createRec.Body.String())
+	}
+	var view ConfigView
+	if err := json.Unmarshal(createRec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Config.Engine != config.EngineLlamaCpp || view.Preview.Engine != config.EngineLlamaCpp {
+		t.Fatalf("expected llama.cpp engine in ConfigView, got cfg=%q preview=%q", view.Config.Engine, view.Preview.Engine)
+	}
+
+	binDir := filepath.Join(base, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binName := "llama-server"
+	if runtime.GOOS == "windows" {
+		binName = "llama-server.exe"
+	}
+	if err := os.WriteFile(filepath.Join(binDir, binName), []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	prevRec := doJSONReq(t, h, http.MethodPost, "/api/configs/preview", map[string]any{
+		"id":       "gemma-test",
+		"raw_yaml": "name: Gemma Test\nruntime_dir: " + binDir + "\nmodel: test.gguf\n",
+	})
+	if prevRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/configs/preview status=%d body=%s", prevRec.Code, prevRec.Body.String())
+	}
+	var prevView ConfigView
+	if err := json.Unmarshal(prevRec.Body.Bytes(), &prevView); err != nil {
+		t.Fatal(err)
+	}
+	if prevView.Preview.Engine != config.EngineLlamaCpp || len(prevView.Preview.LaunchErrors) != 0 {
+		t.Fatalf("unexpected preview response: %+v", prevView.Preview)
+	}
+
+	schemaRec := doJSONReq(t, h, http.MethodGet, "/api/runtime/schema?engine=llama.cpp&exe="+filepath.Join(binDir, "missing-exe"), nil)
+	if schemaRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/runtime/schema status=%d body=%s", schemaRec.Code, schemaRec.Body.String())
+	}
+	var schema config.RuntimeSchema
+	if err := json.Unmarshal(schemaRec.Body.Bytes(), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if schema.Engine != config.EngineLlamaCpp || schema.Available {
+		t.Fatalf("expected unavailable llama.cpp schema for missing exe, got %+v", schema)
+	}
+}

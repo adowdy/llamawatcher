@@ -85,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/settings/open-folder", s.handleOpenFolder)
+	mux.HandleFunc("GET /api/engines", s.handleListEngines)
 	mux.HandleFunc("GET /api/runtime/schema", s.handleRuntimeSchema)
 	mux.HandleFunc("GET /api/app-config", s.handleAppConfig)
 	mux.HandleFunc("GET /api/configs", s.handleListConfigs)
@@ -140,8 +141,11 @@ func (s *Server) buildConfigView(appCfg config.AppConfig, rc config.RunConfig) C
 	if !sameActive && config.CheckPortInUse(rc.Host, rc.Port) {
 		preview.Warnings = append(preview.Warnings, fmt.Sprintf("Port %d is already in use by another process", rc.Port))
 	}
-	if schema := config.LoadRuntimeSchemaForExecutable(preview.ExePath); schema != nil && schema.Available {
-		preview.Warnings = append(preview.Warnings, config.ValidateArgsAgainstSchema(rc, schema)...)
+	if schema := config.LoadRuntimeSchemaForExecutableWithEngine(preview.Engine, preview.ExePath); schema != nil && schema.Available {
+		preview.Warnings = append(preview.Warnings, config.ValidateArgsForEngine(rc, schema)...)
+	}
+	if adapter, err := config.ResolveEngine(preview.Engine); err == nil {
+		preview.Warnings = append(preview.Warnings, adapter.PreflightWarnings(rc, nil)...)
 	}
 	return ConfigView{
 		Config:  rc,
@@ -149,21 +153,49 @@ func (s *Server) buildConfigView(appCfg config.AppConfig, rc config.RunConfig) C
 	}
 }
 
+func (s *Server) handleListEngines(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"engines":        config.ListEngines(),
+		"default_engine": config.EngineDefault,
+	})
+}
+
 func (s *Server) handleRuntimeSchema(w http.ResponseWriter, r *http.Request) {
+	rawEngine := strings.TrimSpace(r.URL.Query().Get("engine"))
+	eng := config.NormalizeEngine(rawEngine)
+	if rawEngine != "" {
+		if _, err := config.ResolveEngine(eng); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if exe := strings.TrimSpace(r.URL.Query().Get("exe")); exe != "" {
-		writeJSON(w, http.StatusOK, config.LoadRuntimeSchemaForExecutable(exe))
+		writeJSON(w, http.StatusOK, config.LoadRuntimeSchemaForExecutableWithEngine(eng, exe))
 		return
 	}
-	defaults := s.currentAppCfg().Defaults
+	appCfg := s.currentAppCfg()
 	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
-	if dir == "" {
-		dir = defaults.RuntimeDir
-	}
 	bin := strings.TrimSpace(r.URL.Query().Get("binary"))
-	if bin == "" {
-		bin = defaults.Binary
+	if adapter, err := config.ResolveEngine(eng); err == nil {
+		if dir == "" {
+			dir = adapter.ResolveRuntimeDir(appCfg, config.RunConfig{Engine: eng})
+		}
+		if bin == "" {
+			if eng == config.EngineLlamaCpp && strings.TrimSpace(appCfg.Defaults.Binary) != "" {
+				bin = appCfg.Defaults.Binary
+			} else {
+				bin = adapter.DefaultBinary()
+			}
+		}
+	} else {
+		if dir == "" {
+			dir = appCfg.Defaults.RuntimeDir
+		}
+		if bin == "" {
+			bin = appCfg.Defaults.Binary
+		}
 	}
-	writeJSON(w, http.StatusOK, config.LoadRuntimeSchema(dir, bin))
+	writeJSON(w, http.StatusOK, config.LoadRuntimeSchemaForEngine(eng, dir, bin))
 }
 
 func (s *Server) handleAppConfig(w http.ResponseWriter, _ *http.Request) {
@@ -287,14 +319,31 @@ func (s *Server) handleDuplicateConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, s.buildConfigView(s.currentAppCfg(), rc))
 }
 
-func (s *Server) handleListTemplates(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request) {
+	rawEng := strings.TrimSpace(r.URL.Query().Get("engine"))
+	if rawEng == "all" || rawEng == "*" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"engine":    "all",
+			"templates": config.ListTemplatesForEngine("all"),
+		})
+		return
+	}
+	eng := config.NormalizeEngine(rawEng)
+	if rawEng != "" {
+		if _, err := config.ResolveEngine(eng); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"templates": config.ListTemplates(),
+		"engine":    eng,
+		"templates": config.ListTemplatesForEngine(eng),
 	})
 }
 
 func (s *Server) handleCreateConfig(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		Engine     string `json:"engine"`
 		TemplateID string `json:"template_id"`
 		ID         string `json:"id"`
 		Name       string `json:"name"`
@@ -303,14 +352,24 @@ func (s *Server) handleCreateConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	tplID := strings.TrimSpace(body.TemplateID)
-	if tplID == "" {
-		tplID = "generic"
+	rawEng := strings.TrimSpace(body.Engine)
+	eng := ""
+	if rawEng != "" {
+		eng = config.NormalizeEngine(rawEng)
+		if _, err := config.ResolveEngine(eng); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
-	tpl, ok := config.FindTemplate(tplID)
+
+	tplID := strings.TrimSpace(body.TemplateID)
+	tpl, adapter, ok := config.FindTemplateForEngine(eng, tplID)
 	if !ok {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown template %q", tplID))
 		return
+	}
+	if eng == "" {
+		eng = adapter.Info().ID
 	}
 
 	configsDir := s.currentConfigsDir()
@@ -347,7 +406,7 @@ func (s *Server) handleCreateConfig(w http.ResponseWriter, r *http.Request) {
 	if displayName == "" {
 		displayName = tpl.DefaultName
 	}
-	rawYAML, err := config.RenderTemplateYAML(tpl.ID, displayName, modelsDir)
+	rawYAML, err := config.RenderTemplateYAMLForEngine(eng, tpl.ID, displayName, modelsDir)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -363,6 +422,7 @@ func (s *Server) handleCreateConfig(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleImportConfig(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Command string `json:"command"`
+		Engine  string `json:"engine"`
 		Save    bool   `json:"save"`
 		ID      string `json:"id"`
 		Name    string `json:"name"`
@@ -373,7 +433,7 @@ func (s *Server) handleImportConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	appCfg := s.currentAppCfg()
-	res, err := config.ImportCommand(body.Command, appCfg.Defaults)
+	res, err := config.ImportCommandWithEngine(body.Command, body.Engine, appCfg.Defaults)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

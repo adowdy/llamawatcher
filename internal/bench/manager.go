@@ -132,7 +132,7 @@ func (m *Manager) ClearHistory() error {
 // Start launches either a named suite ID or "all" (sequentially running every registered suite).
 func (m *Manager) Start(suiteID string, st runner.Status, rc config.RunConfig, appCfg config.AppConfig) (*RunRecord, error) {
 	if st.State != runner.StateHealthy || st.EndpointURL == "" {
-		return nil, errors.New("llama-server must be healthy before running benchmarks")
+		return nil, errors.New("inference server must be healthy before running benchmarks")
 	}
 
 	m.mu.Lock()
@@ -176,6 +176,7 @@ func (m *Manager) Start(suiteID string, st runner.Status, rc config.RunConfig, a
 		SuiteID:       suiteID,
 		SuiteName:     suiteName,
 		SuiteCategory: suiteCategory,
+		Engine:        target.Engine,
 		ConfigID:      target.ConfigID,
 		ConfigName:    target.ConfigName,
 		ConfigHash:    target.ConfigHash,
@@ -297,6 +298,9 @@ func (m *Manager) loadHistory() error {
 		}
 		var rec RunRecord
 		if json.Unmarshal([]byte(line), &rec) == nil {
+			if rec.Engine == "" {
+				rec.Engine = config.EngineLlamaCpp
+			}
 			loaded = append(loaded, rec)
 		}
 	}
@@ -330,19 +334,28 @@ func (m *Manager) appendHistory(rec RunRecord) error {
 }
 
 func buildTarget(st runner.Status, rc config.RunConfig, appCfg config.AppConfig) Target {
+	eng := config.NormalizeEngine(rc.Engine)
+	adapter, err := config.ResolveEngine(eng)
+
 	runtimeDir := strings.TrimSpace(rc.RuntimeDir)
-	if runtimeDir == "" {
+	if err == nil {
+		runtimeDir = adapter.ResolveRuntimeDir(appCfg, rc)
+	} else if runtimeDir == "" {
 		runtimeDir = strings.TrimSpace(appCfg.Defaults.RuntimeDir)
 	}
 	sum := sha256.Sum256([]byte(rc.RawYAML))
 	hash := hex.EncodeToString(sum[:])[:10]
 
 	ctxSize := 32768
-	for _, key := range []string{"ctx-size", "--ctx-size", "c", "-c"} {
-		if v, ok := rc.Args[key]; ok {
-			if n, err := strconv.Atoi(fmt.Sprint(v)); err == nil && n > 0 {
-				ctxSize = n
-				break
+	if err == nil {
+		ctxSize = adapter.ExtractContextSize(rc)
+	} else {
+		for _, key := range []string{"ctx-size", "--ctx-size", "c", "-c"} {
+			if v, ok := rc.Args[key]; ok {
+				if n, convErr := strconv.Atoi(fmt.Sprint(v)); convErr == nil && n > 0 {
+					ctxSize = n
+					break
+				}
 			}
 		}
 	}
@@ -358,7 +371,7 @@ func buildTarget(st runner.Status, rc config.RunConfig, appCfg config.AppConfig)
 			if v, ok := rc.Args[key]; ok {
 				p := strings.TrimSpace(fmt.Sprint(v))
 				if p != "" {
-					if data, err := os.ReadFile(p); err == nil {
+					if data, readErr := os.ReadFile(p); readErr == nil {
 						lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 						if len(lines) > 0 {
 							apiKey = strings.TrimSpace(lines[0])
@@ -372,6 +385,7 @@ func buildTarget(st runner.Status, rc config.RunConfig, appCfg config.AppConfig)
 	return Target{
 		EndpointURL: st.EndpointURL,
 		APIKey:      apiKey,
+		Engine:      eng,
 		ConfigID:    st.ActiveConfigID,
 		ConfigName:  st.ActiveConfigName,
 		ConfigHash:  hash,

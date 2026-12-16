@@ -34,6 +34,7 @@ type LogEntry struct {
 
 type Status struct {
 	State            State     `json:"state"`
+	Engine           string    `json:"engine,omitempty"`
 	ActiveConfigID   string    `json:"active_config_id,omitempty"`
 	ActiveConfigName string    `json:"active_config_name,omitempty"`
 	PID              int       `json:"pid,omitempty"`
@@ -230,7 +231,7 @@ func (m *Manager) startInternal(appCfg config.AppConfig, rc config.RunConfig, re
 		return fmt.Errorf("stderr pipe: %w", err)
 	}
 
-	m.appendLog("watcher", fmt.Sprintf("Starting [%s]: %s", rc.ID, preview.CommandLine))
+	m.appendLog("watcher", fmt.Sprintf("Starting [%s] (%s): %s", rc.ID, preview.Engine, preview.CommandLine))
 	if err := cmd.Start(); err != nil {
 		cancel()
 		m.mu.Lock()
@@ -259,6 +260,7 @@ func (m *Manager) startInternal(appCfg config.AppConfig, rc config.RunConfig, re
 	m.proc = proc
 	m.status = Status{
 		State:            StateStarting,
+		Engine:           preview.Engine,
 		ActiveConfigID:   rc.ID,
 		ActiveConfigName: rc.Name,
 		PID:              cmd.Process.Pid,
