@@ -1252,16 +1252,20 @@
           <div class="pane-top">
             <div>
               <div class="pane-title">Runtime Manager</div>
-              <div id="rtHardwareMeta" class="status-meta">Detecting host GPUs and latest llama.cpp builds...</div>
+              <div id="rtHardwareMeta" class="status-meta">Detecting host GPUs and latest release builds...</div>
             </div>
             <div class="pane-actions">
+              <div id="rtEnginePills" style="display:flex;gap:6px;">
+                <button type="button" class="small active" data-rt-engine="llama.cpp">llama.cpp</button>
+                <button type="button" class="small" data-rt-engine="basalt">Basalt (RTX 50-series)</button>
+              </div>
               <button id="btnRefreshRuntimeCatalog" type="button" class="small">Refresh Releases</button>
             </div>
           </div>
 
           <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
             <div class="form-field" style="flex:1 1 320px;">
-              <label for="rtVariantSelect">Latest <code>ggml-org/llama.cpp</code> Build <span id="rtCatalogTag" class="pill" style="display:none;"></span></label>
+              <label for="rtVariantSelect">Latest <code id="rtCatalogRepo">ggml-org/llama.cpp</code> Build <span id="rtCatalogTag" class="pill" style="display:none;"></span></label>
               <select id="rtVariantSelect" class="ui-select" style="padding:8px 10px;font-size:13px;"></select>
             </div>
             <div style="display:flex;gap:8px;align-items:center;">
@@ -1282,15 +1286,11 @@
           <div id="rtErrorBox" class="alert error" style="display:none;"></div>
 
           <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
               <span style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);">Installed Runtimes</span>
               <span id="rtInstalledRoot" class="mono" style="font-size:11px;color:var(--muted);"></span>
             </div>
             <div id="rtInstalledList" style="display:flex;flex-direction:column;gap:6px;"></div>
-          </div>
-
-          <div class="status-meta" style="white-space:normal;">
-            Basalt (<code>jesdga95/basalt</code>) release pulling will be added next once <code>llama.cpp</code> runtime switching is verified.
           </div>
         </div>
 
@@ -1531,6 +1531,8 @@
       templatesByEngine: {},
       installedRuntimes: [],
       runtimeHardware: null,
+      runtimeCatalogEngine: 'llama.cpp',
+      runtimeCatalogs: {},
       runtimeCatalog: null,
       runtimeJob: null,
       runtimePollTimer: null,
@@ -2442,9 +2444,12 @@
         const match = (state.installedRuntimes || []).find((r) => normalizeEngineId(r.engine) === selectedEngineId);
         if (match && match.path) {
           rtHint.textContent = `Auto-fills runtime_dir: ${match.path}`;
+          rtHint.style.color = '#7dd3fc';
           rtHint.style.display = 'block';
         } else {
-          rtHint.style.display = 'none';
+          rtHint.textContent = `No managed ${selectedEngineId} runtime installed yet — pull one in Settings → Runtime Manager to auto-fill runtime_dir.`;
+          rtHint.style.color = 'var(--muted)';
+          rtHint.style.display = 'block';
         }
       }
     }
@@ -3345,16 +3350,69 @@
       meta.textContent = parts.filter(Boolean).join(' · ');
     }
 
+    function formatYAMLStringScalar(val) {
+      const s = String(val || '');
+      if (!s) return '""';
+      if (/[:"'\\#\n\r\t{}[\],&*!|>%@`]/.test(s) || /^\s|\s$/.test(s)) {
+        return `'${s.replace(/'/g, "''")}'`;
+      }
+      return s;
+    }
+
+    function applyRuntimeDirToCurrentConfig(rtPath) {
+      if (!state.selectedId) {
+        showToast('Select or create a config first to apply runtime_dir', true);
+        return false;
+      }
+      const editor = el('yamlEditor');
+      const raw = editor.value || '';
+      const lines = raw.replace(/\r\n/g, '\n').split('\n');
+      const newLine = `runtime_dir: ${formatYAMLStringScalar(rtPath)}`;
+      let replaced = false;
+      for (let i = 0; i < lines.length; i++) {
+        if (/^runtime_dir\s*:/.test(lines[i])) {
+          lines[i] = newLine;
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced) {
+        const idx = lines.findIndex((l) => /^name\s*:/.test(l));
+        if (idx >= 0) {
+          lines.splice(idx + 1, 0, newLine);
+        } else {
+          lines.unshift(newLine);
+        }
+      }
+      editor.value = lines.join('\n');
+      state.dirty = true;
+      el('dirtyPill').style.display = 'inline-block';
+      schedulePreview();
+      switchTab('config');
+      showToast('Applied runtime_dir to editor — click Save to persist');
+      return true;
+    }
+
     function renderRuntimeCatalog() {
       const sel = el('rtVariantSelect');
       const note = el('rtRecommendNote');
       const tagEl = el('rtCatalogTag');
+      const repoEl = el('rtCatalogRepo');
+      const eng = state.runtimeCatalogEngine || 'llama.cpp';
+      if (repoEl) {
+        repoEl.textContent = eng === 'basalt' ? 'jesdga95/basalt' : 'ggml-org/llama.cpp';
+      }
+      document.querySelectorAll('[data-rt-engine]').forEach((btn) => {
+        const active = btn.dataset.rtEngine === eng;
+        btn.classList.toggle('active', active);
+        btn.classList.toggle('primary', active);
+      });
       if (!sel) return;
-      const cat = state.runtimeCatalog;
+      const cat = state.runtimeCatalogs[eng] || state.runtimeCatalog;
       if (!cat || !(cat.variants || []).length) {
         sel.innerHTML = '<option value="">No matching binaries loaded</option>';
         if (tagEl) tagEl.style.display = 'none';
-        if (note) note.textContent = cat && cat.error ? cat.error : 'Click Refresh Releases to query ggml-org/llama.cpp.';
+        if (note) note.textContent = cat && cat.error ? cat.error : `Click Refresh Releases to query ${eng === 'basalt' ? 'jesdga95/basalt' : 'ggml-org/llama.cpp'}.`;
         return;
       }
       if (tagEl) {
@@ -3382,8 +3440,9 @@
     function updateSelectedVariantNote() {
       const sel = el('rtVariantSelect');
       const note = el('rtRecommendNote');
-      if (!sel || !note || !state.runtimeCatalog) return;
-      const v = (state.runtimeCatalog.variants || []).find((item) => item.id === sel.value);
+      const cat = state.runtimeCatalogs[state.runtimeCatalogEngine || 'llama.cpp'] || state.runtimeCatalog;
+      if (!sel || !note || !cat) return;
+      const v = (cat.variants || []).find((item) => item.id === sel.value);
       if (!v) {
         note.textContent = '';
         return;
@@ -3399,20 +3458,23 @@
       if (!list) return;
       const items = state.installedRuntimes || [];
       if (items.length === 0) {
-        list.innerHTML = '<div class="status-meta">No runtimes found in your Runtimes Directory yet. Click Pull &amp; Install Latest above to download one.</div>';
+        list.innerHTML = '<div class="status-meta">No runtimes found in your Runtimes Directories yet. Pick llama.cpp or Basalt above and click Pull &amp; Install Latest.</div>';
         return;
       }
       list.innerHTML = '';
       for (const rt of items) {
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:#0b1220;border:1px solid var(--border);border-radius:7px;flex-wrap:wrap;';
+        const engLabel = rt.engine === 'basalt' ? 'Basalt' : (rt.engine || 'llama.cpp');
         const backendText = rt.backend ? `${rt.backend}${rt.cuda_version ? ' ' + rt.cuda_version : ''}` : (rt.managed ? 'managed' : 'unmanaged');
         const compPill = (rt.companions || []).length > 0 ? `<span class="pill">+cudart</span>` : '';
         const tagPill = rt.tag ? `<span class="pill">${escapeHtml(rt.tag)}</span>` : '';
+        const isRoot = String(rt.id || '').startsWith('_root');
         row.innerHTML = `
           <div style="min-width:0;flex:1;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;">
-              <span>${escapeHtml(rt.id === '_root' ? rt.binary_name : rt.id)}</span>
+              <span>${escapeHtml(isRoot ? rt.binary_name : rt.id)}</span>
+              <span class="pill engine-badge">${escapeHtml(engLabel)}</span>
               ${tagPill}
               <span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.4);">${escapeHtml(backendText)}</span>
               ${compPill}
@@ -3420,12 +3482,14 @@
             </div>
             <div class="mono" style="font-size:11px;color:var(--muted);margin-top:3px;word-break:break-all;">${escapeHtml(rt.path)}</div>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-            <button type="button" class="small primary" data-copy-rt="${escapeHtml(rt.path)}" title="Copy runtime_dir path to clipboard">Copy Path</button>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;">
+            <button type="button" class="small primary" data-apply-rt="${escapeHtml(rt.path)}">Use in Config</button>
+            <button type="button" class="small" data-copy-rt="${escapeHtml(rt.path)}" title="Copy runtime_dir path to clipboard">Copy Path</button>
             <button type="button" class="small" data-open-rt="${escapeHtml(rt.id)}">Open</button>
-            ${rt.id !== '_root' ? `<button type="button" class="small danger" data-del-rt="${escapeHtml(rt.id)}">Delete</button>` : ''}
+            ${!isRoot ? `<button type="button" class="small danger" data-del-rt="${escapeHtml(rt.id)}">Delete</button>` : ''}
           </div>
         `;
+        row.querySelector('[data-apply-rt]').onclick = () => applyRuntimeDirToCurrentConfig(rt.path);
         row.querySelector('[data-copy-rt]').onclick = async () => {
           const ok = await copyTextToClipboard(rt.path);
           showToast(ok ? 'Copied runtime path — paste into runtime_dir in any config' : rt.path);
@@ -3446,7 +3510,7 @@
               await api(`/api/runtimes/${encodeURIComponent(rt.id)}`, { method: 'DELETE' });
               showToast(`Deleted runtime ${rt.id}`);
               await loadRuntimesState(false);
-              if (state.runtimeCatalog) renderRuntimeCatalog();
+              renderRuntimeCatalog();
             } catch (e) { showToast(e.message, true); }
           };
         }
@@ -3510,11 +3574,16 @@
       } catch (_) {}
     }
 
-    async function loadRuntimeCatalog(refresh = false) {
+    async function loadRuntimeCatalog(refresh = false, engineOverride = '') {
+      const eng = engineOverride || state.runtimeCatalogEngine || 'llama.cpp';
+      state.runtimeCatalogEngine = eng;
       const note = el('rtRecommendNote');
-      if (note && refresh) note.textContent = 'Fetching latest ggml-org/llama.cpp release...';
+      if (note && refresh) {
+        note.textContent = eng === 'basalt' ? 'Fetching latest jesdga95/basalt release...' : 'Fetching latest ggml-org/llama.cpp release...';
+      }
       try {
-        const cat = await api(`/api/runtimes/catalog?engine=llama.cpp${refresh ? '&refresh=1' : ''}`);
+        const cat = await api(`/api/runtimes/catalog?engine=${encodeURIComponent(eng)}${refresh ? '&refresh=1' : ''}`);
+        state.runtimeCatalogs[eng] = cat;
         state.runtimeCatalog = cat;
         if (cat.hardware) {
           state.runtimeHardware = cat.hardware;
@@ -3526,6 +3595,9 @@
       }
     }
 
+    document.querySelectorAll('[data-rt-engine]').forEach((btn) => {
+      btn.onclick = () => loadRuntimeCatalog(false, btn.dataset.rtEngine);
+    });
     if (el('rtVariantSelect')) {
       el('rtVariantSelect').onchange = updateSelectedVariantNote;
     }
@@ -3538,13 +3610,14 @@
     if (el('btnPullRuntime')) {
       el('btnPullRuntime').onclick = async () => {
         try {
-          if (!state.runtimeCatalog) {
-            await loadRuntimeCatalog(false);
+          const eng = state.runtimeCatalogEngine || 'llama.cpp';
+          if (!state.runtimeCatalogs[eng]) {
+            await loadRuntimeCatalog(false, eng);
           }
           const variantId = el('rtVariantSelect') ? el('rtVariantSelect').value : '';
           const job = await api('/api/runtimes/install', {
             method: 'POST',
-            body: JSON.stringify({ engine: 'llama.cpp', variant_id: variantId }),
+            body: JSON.stringify({ engine: eng, variant_id: variantId }),
           });
           state.runtimeJob = job;
           renderRuntimeJob();

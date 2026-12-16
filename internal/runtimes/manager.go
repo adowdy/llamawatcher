@@ -21,17 +21,18 @@ const manifestFileName = ".llamawatcher-runtime.json"
 
 // Manager handles hardware detection, release catalog caching, runtime downloads/installs, and installed folder management.
 type Manager struct {
-	mu            sync.RWMutex
-	runtimesDirFn func() string
-	providers     map[string]RuntimeProvider
-	metaClient    *http.Client
-	dlClient      *http.Client
+	mu                  sync.RWMutex
+	runtimesDirFn       func() string
+	engineRuntimesDirFn func(engineID string) string
+	providers           map[string]RuntimeProvider
+	metaClient          *http.Client
+	dlClient            *http.Client
 
-	hwCached      HardwareProfile
-	hwCachedAt    time.Time
-	catalogCache  map[string]*ReleaseCatalog
-	activeJob     *InstallJob
-	activeCancel  context.CancelFunc
+	hwCached     HardwareProfile
+	hwCachedAt   time.Time
+	catalogCache map[string]*ReleaseCatalog
+	activeJob    *InstallJob
+	activeCancel context.CancelFunc
 }
 
 func NewManager(runtimesDirFn func() string) *Manager {
@@ -47,7 +48,15 @@ func NewManager(runtimesDirFn func() string) *Manager {
 		catalogCache: map[string]*ReleaseCatalog{},
 	}
 	m.RegisterProvider(NewLlamaCppProvider())
+	m.RegisterProvider(NewBasaltProvider())
 	return m
+}
+
+// SetEngineRuntimesDirFunc registers an optional per-engine runtime root resolver.
+func (m *Manager) SetEngineRuntimesDirFunc(fn func(engineID string) string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.engineRuntimesDirFn = fn
 }
 
 // RegisterProvider registers or replaces a RuntimeProvider for an engine ID.
@@ -65,6 +74,48 @@ func (m *Manager) runtimesDir() string {
 		return ""
 	}
 	return strings.TrimSpace(m.runtimesDirFn())
+}
+
+func (m *Manager) baseDirForEngine(engineID string) string {
+	eng := config.NormalizeEngine(engineID)
+	m.mu.RLock()
+	fn := m.engineRuntimesDirFn
+	m.mu.RUnlock()
+	if fn != nil {
+		if dir := strings.TrimSpace(fn(eng)); dir != "" {
+			return dir
+		}
+	}
+	return m.runtimesDir()
+}
+
+type baseDirSpec struct {
+	engine string
+	dir    string
+}
+
+func (m *Manager) allBaseDirs() []baseDirSpec {
+	var specs []baseDirSpec
+	seen := map[string]bool{}
+	add := func(engine, raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		clean := filepath.Clean(trimmed)
+		key := strings.ToLower(clean)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		specs = append(specs, baseDirSpec{engine: engine, dir: clean})
+	}
+	add(config.EngineDefault, m.runtimesDir())
+	for _, adapter := range config.AllEngineAdapters() {
+		id := adapter.Info().ID
+		add(id, m.baseDirForEngine(id))
+	}
+	return specs
 }
 
 // Hardware returns the detected host hardware profile (cached for 60 seconds unless forceRefresh is true).
@@ -86,39 +137,61 @@ func (m *Manager) Hardware(ctx context.Context, forceRefresh bool) HardwareProfi
 	return hw
 }
 
-// ListInstalled scans settings.RuntimesDir (root + immediate subdirectories) for installed runtimes.
+// ListInstalled scans settings.RuntimesDir and configured per-engine runtime dirs for installed runtimes.
 func (m *Manager) ListInstalled(engineID string) []InstalledRuntime {
 	wantEng := ""
 	if strings.TrimSpace(engineID) != "" {
 		wantEng = config.NormalizeEngine(engineID)
 	}
-	baseDir := m.runtimesDir()
-	if baseDir == "" {
+	baseSpecs := m.allBaseDirs()
+	if len(baseSpecs) == 0 {
 		return nil
 	}
 
-	var candidates []string
-	if entries, err := os.ReadDir(baseDir); err == nil {
+	seenDirs := map[string]bool{}
+	var out []InstalledRuntime
+	addCandidate := func(dir, baseDir, hintEngine string) {
+		clean := filepath.Clean(dir)
+		key := strings.ToLower(clean)
+		if seenDirs[key] {
+			return
+		}
+		seenDirs[key] = true
+		rt, ok := inspectInstalledDir(clean, baseDir, hintEngine)
+		if !ok {
+			return
+		}
+		if wantEng != "" && rt.Engine != wantEng {
+			return
+		}
+		out = append(out, rt)
+	}
+
+	// Scan subdirectories across all base dirs first so engine-root folders (like runtimes/basalt) don't swallow _root.
+	for _, spec := range baseSpecs {
+		entries, err := os.ReadDir(spec.dir)
+		if err != nil {
+			continue
+		}
 		for _, e := range entries {
 			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 				continue
 			}
-			candidates = append(candidates, filepath.Join(baseDir, e.Name()))
+			cand := filepath.Join(spec.dir, e.Name())
+			hint := spec.engine
+			// Avoid mis-IDing e.g. RuntimesDir/basalt if that subdir IS another engine's base dir directly containing binary.
+			for _, other := range baseSpecs {
+				if strings.EqualFold(filepath.Clean(cand), other.dir) {
+					hint = other.engine
+					break
+				}
+			}
+			addCandidate(cand, spec.dir, hint)
 		}
 	}
-	// Also inspect baseDir directly in case user dropped a binary right inside RuntimesDir.
-	candidates = append(candidates, baseDir)
-
-	var out []InstalledRuntime
-	for _, dir := range candidates {
-		rt, ok := inspectInstalledDir(dir, baseDir)
-		if !ok {
-			continue
-		}
-		if wantEng != "" && rt.Engine != wantEng {
-			continue
-		}
-		out = append(out, rt)
+	// Also inspect each baseDir directly in case user dropped binaries right into RuntimesDir or EngineRuntimeDirs[engine].
+	for _, spec := range baseSpecs {
+		addCandidate(spec.dir, spec.dir, spec.engine)
 	}
 
 	sort.SliceStable(out, func(i, j int) bool {
@@ -133,7 +206,21 @@ func (m *Manager) ListInstalled(engineID string) []InstalledRuntime {
 	return out
 }
 
-func inspectInstalledDir(dir, baseDir string) (InstalledRuntime, bool) {
+// FindInstalledByID returns a currently discovered runtime matching id.
+func (m *Manager) FindInstalledByID(id string) (InstalledRuntime, bool) {
+	want := strings.TrimSpace(id)
+	if want == "" {
+		return InstalledRuntime{}, false
+	}
+	for _, rt := range m.ListInstalled("") {
+		if rt.ID == want {
+			return rt, true
+		}
+	}
+	return InstalledRuntime{}, false
+}
+
+func inspectInstalledDir(dir, baseDir, hintEngine string) (InstalledRuntime, bool) {
 	manifestPath := filepath.Join(dir, manifestFileName)
 	var man RuntimeManifest
 	hasManifest := false
@@ -143,7 +230,6 @@ func inspectInstalledDir(dir, baseDir string) (InstalledRuntime, bool) {
 		}
 	}
 
-	// Currently inspect llama.cpp binary (and any registered engine's default binary).
 	var eng, binName, binPath string
 	if hasManifest {
 		eng = config.NormalizeEngine(man.Engine)
@@ -172,7 +258,13 @@ func inspectInstalledDir(dir, baseDir string) (InstalledRuntime, bool) {
 
 	id := filepath.Base(dir)
 	if filepath.Clean(dir) == filepath.Clean(baseDir) {
-		id = "_root"
+		if eng != "" && eng != config.EngineLlamaCpp {
+			id = "_root_" + sanitizeInstallDirName(eng)
+		} else if hintEngine != "" && hintEngine != config.EngineLlamaCpp {
+			id = "_root_" + sanitizeInstallDirName(hintEngine)
+		} else {
+			id = "_root"
+		}
 	}
 
 	var sizeBytes int64
@@ -276,7 +368,7 @@ func (m *Manager) GetJob() *InstallJob {
 // StartInstall downloads and installs the requested (or recommended) variant in the background.
 func (m *Manager) StartInstall(engineID, variantID string) (*InstallJob, error) {
 	eng := config.NormalizeEngine(engineID)
-	baseDir := m.runtimesDir()
+	baseDir := m.baseDirForEngine(eng)
 	if baseDir == "" {
 		return nil, errors.New("runtimes directory is not configured")
 	}
@@ -552,19 +644,39 @@ func (m *Manager) downloadFile(ctx context.Context, url, dstPath string, onProgr
 	return written, nil
 }
 
-// DeleteInstalled removes a managed runtime folder inside runtimesDir unless it is currently active.
+// DeleteInstalled removes a managed runtime folder inside configured runtimes directories unless it is currently active.
 func (m *Manager) DeleteInstalled(id, activeWorkingDir string) error {
 	cleanID := strings.TrimSpace(id)
-	if cleanID == "" || cleanID == "." || cleanID == ".." || cleanID == "_root" || strings.ContainsAny(cleanID, `/\`) {
+	if cleanID == "" || cleanID == "." || cleanID == ".." || strings.HasPrefix(cleanID, "_root") || strings.ContainsAny(cleanID, `/\`) {
 		return fmt.Errorf("invalid runtime id %q", id)
 	}
-	baseDir := m.runtimesDir()
-	if baseDir == "" {
+	baseSpecs := m.allBaseDirs()
+	if len(baseSpecs) == 0 {
 		return errors.New("runtimes directory is not configured")
 	}
-	cleanBase := filepath.Clean(baseDir)
-	target := filepath.Clean(filepath.Join(cleanBase, cleanID))
-	if target == cleanBase || !strings.HasPrefix(target, cleanBase+string(filepath.Separator)) {
+
+	var target string
+	if rt, ok := m.FindInstalledByID(cleanID); ok {
+		target = filepath.Clean(rt.Path)
+	} else {
+		baseDir := m.runtimesDir()
+		if baseDir != "" {
+			target = filepath.Clean(filepath.Join(filepath.Clean(baseDir), cleanID))
+		}
+	}
+	if target == "" {
+		return fmt.Errorf("runtime %q not found", id)
+	}
+
+	insideBase := false
+	for _, spec := range baseSpecs {
+		cleanBase := filepath.Clean(spec.dir)
+		if target != cleanBase && strings.HasPrefix(target, cleanBase+string(filepath.Separator)) {
+			insideBase = true
+			break
+		}
+	}
+	if !insideBase {
 		return fmt.Errorf("runtime path escapes runtimes directory")
 	}
 	if activeWorkingDir != "" && filepath.Clean(activeWorkingDir) == target {

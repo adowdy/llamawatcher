@@ -1,0 +1,34 @@
+engine: basalt
+name: Qwen4-35B-A3B (Basalt Blackwell)
+description: RTX 50-series / Blackwell starter config for Qwen4-35B-A3B MoE on Basalt
+
+# Point to a Basalt runtime pulled via Settings -> Runtime Manager (or leave commented to use Settings -> Basalt Runtime Dir).
+# runtime_dir: C:\Users\<you>\AppData\Local\LlamaWatcher\runtimes\basalt\basalt-v0.8.0-windows-x64
+binary: basalt.exe
+
+# Process behavior
+priority: below_normal   # normal | below_normal | high
+auto_restart: true
+env:
+  # CUDA_VISIBLE_DEVICES: "0"
+
+# Server bind & .basalt model pack path (Basalt requires converted .basalt packs, not .gguf)
+host: 0.0.0.0
+port: 8082
+model: C:\weights\Qwen4-35B-A3B.basalt
+
+# Basalt flags (`basalt serve <flags>`):
+# - string/number -> --<key> <value>
+# - true          -> --<key>
+args:
+  max-context: 131072
+  kv: int8
+  expert-cache: auto
+  gpu-mode: none
+  ple-io: direct
+  vision: dynamic
+  spec: auto
+  # config: basalt_config.json
+
+# Optional raw CLI tokens appended verbatim at the end
+extra_args: []

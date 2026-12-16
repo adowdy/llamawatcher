@@ -98,3 +98,21 @@ func TestApplyTemplateDefaults(t *testing.T) {
 		t.Fatalf("expected CPU fallback flags, got %+v", rcCPU.Args)
 	}
 }
+
+func TestExampleBasaltQwenConfigParsesAndBuilds(t *testing.T) {
+	p := filepath.Join("..", "..", "configs", "examples", "qwen4-35b-a3b-basalt.yaml")
+	rc, err := LoadRunConfigFile(p, "qwen4-35b-a3b-basalt")
+	if err != nil {
+		t.Fatalf("LoadRunConfigFile(%s): %v", p, err)
+	}
+	if rc.Engine != EngineBasalt {
+		t.Fatalf("expected engine=%q, got %q", EngineBasalt, rc.Engine)
+	}
+	preview := BuildCommand(DefaultAppConfig(), rc)
+	if preview.Engine != EngineBasalt || len(preview.Args) == 0 || preview.Args[0] != "serve" {
+		t.Fatalf("unexpected Basalt command preview: %+v", preview)
+	}
+	if !strings.Contains(preview.CommandLine, "--max-context 131072") || !strings.Contains(preview.CommandLine, "--kv int8") {
+		t.Fatalf("expected Basalt MoE flags in %q", preview.CommandLine)
+	}
+}

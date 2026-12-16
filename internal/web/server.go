@@ -58,6 +58,24 @@ func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manag
 		}
 		return s.currentAppCfg().Defaults.RuntimeDir
 	})
+	s.runtimes.SetEngineRuntimesDirFunc(func(eng string) string {
+		if s.settingsStore != nil {
+			st := s.settingsStore.Load()
+			if eng != "" && eng != config.EngineLlamaCpp && st.EngineRuntimeDirs != nil {
+				if dir := strings.TrimSpace(st.EngineRuntimeDirs[eng]); dir != "" {
+					return dir
+				}
+			}
+			return st.RuntimesDir
+		}
+		app := s.currentAppCfg()
+		if eng != "" && eng != config.EngineLlamaCpp && app.Defaults.EngineRuntimeDirs != nil {
+			if dir := strings.TrimSpace(app.Defaults.EngineRuntimeDirs[eng]); dir != "" {
+				return dir
+			}
+		}
+		return app.Defaults.RuntimeDir
+	})
 	if manager != nil {
 		s.powerMgr = power.NewManager(manager.Shutdown)
 	} else {
@@ -924,8 +942,21 @@ func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid runtime id")
 			return
 		}
+		if rm := s.runtimeMgr(); rm != nil {
+			if rt, ok := rm.FindInstalledByID(cleanID); ok {
+				target = rt.Path
+				break
+			}
+		}
 		if cleanID == "_root" {
 			target = st.RuntimesDir
+		} else if strings.HasPrefix(cleanID, "_root_") {
+			engKey := config.NormalizeEngine(strings.TrimPrefix(cleanID, "_root_"))
+			if st.EngineRuntimeDirs != nil && st.EngineRuntimeDirs[engKey] != "" {
+				target = st.EngineRuntimeDirs[engKey]
+			} else {
+				target = st.RuntimesDir
+			}
 		} else {
 			base := filepath.Clean(st.RuntimesDir)
 			cand := filepath.Clean(filepath.Join(base, cleanID))
@@ -967,14 +998,18 @@ func (s *Server) handleListRuntimes(w http.ResponseWriter, r *http.Request) {
 	refresh := r.URL.Query().Get("refresh") == "1"
 	engineFilter := strings.TrimSpace(r.URL.Query().Get("engine"))
 	runtimesDir := s.currentAppCfg().Defaults.RuntimeDir
+	var engineDirs map[string]string
 	if s.settingsStore != nil {
-		runtimesDir = s.settingsStore.Load().RuntimesDir
+		st := s.settingsStore.Load()
+		runtimesDir = st.RuntimesDir
+		engineDirs = st.EngineRuntimeDirs
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"hardware":     rm.Hardware(r.Context(), refresh),
-		"installed":    rm.ListInstalled(engineFilter),
-		"job":          rm.GetJob(),
-		"runtimes_dir": runtimesDir,
+		"hardware":            rm.Hardware(r.Context(), refresh),
+		"installed":           rm.ListInstalled(engineFilter),
+		"job":                 rm.GetJob(),
+		"runtimes_dir":        runtimesDir,
+		"engine_runtime_dirs": engineDirs,
 	})
 }
 

@@ -147,3 +147,102 @@ func TestManagerInstallWithCudartAndDelete(t *testing.T) {
 		}
 	}
 }
+
+func TestManagerBasaltEngineDirInstallAndDiscover(t *testing.T) {
+	adapter, _ := config.ResolveEngine(config.EngineBasalt)
+	binName := adapter.DefaultBinary()
+
+	basaltZip := buildTestZip(t, map[string]string{
+		"bin/" + binName: "basalt-bin",
+	})
+
+	osTok, archTok, ext := basaltPlatformTokens(runtime.GOOS, runtime.GOARCH)
+	if osTok == "" || ext != ".zip" {
+		osTok, archTok, ext = "windows", "x64", ".zip"
+	}
+	assetName := "basalt-v0.8.0-" + osTok + "-" + archTok + ext
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/jesdga95/basalt/releases":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name": "v0.8.0",
+					"draft":    false,
+					"assets": []map[string]any{
+						{"name": assetName, "browser_download_url": srv.URL + "/dl/basalt", "size": len(basaltZip)},
+					},
+				},
+			})
+		case "/dl/basalt":
+			_, _ = w.Write(basaltZip)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	baseRoot := filepath.Join(t.TempDir(), "runtimes")
+	basaltRoot := filepath.Join(baseRoot, "basalt")
+	mgr := NewManager(func() string { return baseRoot })
+	mgr.SetEngineRuntimesDirFunc(func(eng string) string {
+		if eng == config.EngineBasalt {
+			return basaltRoot
+		}
+		return baseRoot
+	})
+	mgr.RegisterProvider(&BasaltProvider{APIBaseURL: srv.URL})
+	mgr.mu.Lock()
+	mgr.hwCached = HardwareProfile{
+		OS:            "windows",
+		Arch:          "amd64",
+		PrimaryVendor: "nvidia",
+		PrimaryGPU:    "NVIDIA GeForce RTX 5090",
+		HasBlackwell:  true,
+	}
+	mgr.hwCachedAt = time.Now()
+	mgr.mu.Unlock()
+
+	job, err := mgr.StartInstall(config.EngineBasalt, "")
+	if err != nil {
+		t.Fatalf("StartInstall(basalt): %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cur := mgr.GetJob()
+		if cur != nil && cur.Status != "running" {
+			job = cur
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if job.Status != "completed" {
+		t.Fatalf("expected completed Basalt install job, got %+v", job)
+	}
+
+	if runtime.GOOS == "windows" {
+		if filepath.Dir(job.InstalledPath) != basaltRoot {
+			t.Fatalf("expected Basalt installed inside %q, got %q", basaltRoot, job.InstalledPath)
+		}
+		if _, err := os.Stat(filepath.Join(job.InstalledPath, binName)); err != nil {
+			t.Fatalf("expected %s inside %s: %v", binName, job.InstalledPath, err)
+		}
+		basaltList := mgr.ListInstalled(config.EngineBasalt)
+		if len(basaltList) != 1 || basaltList[0].Engine != config.EngineBasalt {
+			t.Fatalf("unexpected Basalt ListInstalled: %+v", basaltList)
+		}
+		if pref := mgr.PreferredRuntimeDir(config.EngineBasalt); pref != job.InstalledPath {
+			t.Fatalf("PreferredRuntimeDir(basalt) = %q, want %q", pref, job.InstalledPath)
+		}
+		if found, ok := mgr.FindInstalledByID(basaltList[0].ID); !ok || found.Path != job.InstalledPath {
+			t.Fatalf("FindInstalledByID failed: %+v, ok=%v", found, ok)
+		}
+		if err := mgr.DeleteInstalled(basaltList[0].ID, ""); err != nil {
+			t.Fatalf("DeleteInstalled(basalt): %v", err)
+		}
+		if len(mgr.ListInstalled(config.EngineBasalt)) != 0 {
+			t.Fatal("expected 0 Basalt runtimes after delete")
+		}
+	}
+}

@@ -399,6 +399,43 @@ func TestAPIRuntimesAndTemplateAutoFill(t *testing.T) {
 	if _, err := os.Stat(rtFolder); !os.IsNotExist(err) {
 		t.Fatalf("expected runtime folder deleted, stat err=%v", err)
 	}
+
+	// Basalt installed inside EngineRuntimeDirs["basalt"] auto-fills runtime_dir on Basalt config creation.
+	basaltBase := filepath.Join(runtimesDir, "basalt")
+	basaltFolder := filepath.Join(basaltBase, "basalt-v0.8.0-windows-x64")
+	if err := os.MkdirAll(basaltFolder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	basaltAdapter, _ := config.ResolveEngine(config.EngineBasalt)
+	if err := os.WriteFile(filepath.Join(basaltFolder, basaltAdapter.DefaultBinary()), []byte("basalt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(basaltFolder, ".llamawatcher-runtime.json"),
+		[]byte(`{"engine":"basalt","tag":"v0.8.0","backend":"blackwell"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rm.SetEngineRuntimesDirFunc(func(eng string) string {
+		if eng == config.EngineBasalt {
+			return basaltBase
+		}
+		return runtimesDir
+	})
+	basaltCreateRec := doJSONReq(t, h, http.MethodPost, "/api/configs", map[string]any{
+		"engine":      "basalt",
+		"template_id": "basalt-moe",
+		"name":        "Auto Basalt Qwen4",
+		"id":          "auto-basalt-qwen4",
+	})
+	if basaltCreateRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/configs (basalt) status=%d body=%s", basaltCreateRec.Code, basaltCreateRec.Body.String())
+	}
+	var basaltView ConfigView
+	if err := json.Unmarshal(basaltCreateRec.Body.Bytes(), &basaltView); err != nil {
+		t.Fatal(err)
+	}
+	if basaltView.Config.RuntimeDir != basaltFolder {
+		t.Fatalf("expected auto-filled Basalt RuntimeDir=%q, got %q", basaltFolder, basaltView.Config.RuntimeDir)
+	}
 }
 
 type stubPowerExec struct{}
