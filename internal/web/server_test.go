@@ -255,6 +255,11 @@ func TestUIAssetsAndMultiEngineWorkflow(t *testing.T) {
 		"/api/configs/templates?engine=",
 		"${eng}|${exe}",
 		"engine-basalt",
+		"btnMobileDrawer",
+		"drawerBackdrop",
+		"btnToggleTelemetry",
+		"telemetrySummaryText",
+		"@media (max-width: 900px)",
 	} {
 		if !strings.Contains(html, marker) {
 			t.Errorf("expected index.html to contain %q", marker)

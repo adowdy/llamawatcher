@@ -372,6 +372,7 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
+      min-width: 0;
     }
     .suite-grid {
       display: grid;
@@ -585,8 +586,8 @@
       position: absolute;
       z-index: 40;
       display: none;
-      max-width: 520px;
-      min-width: 260px;
+      max-width: min(520px, calc(100vw - 24px));
+      min-width: 240px;
       pointer-events: none;
       background: rgba(15, 23, 42, 0.97);
       border: 1px solid rgba(56, 189, 248, 0.55);
@@ -691,6 +692,8 @@
     .modal-card {
       width: 100%;
       max-width: 390px;
+      max-height: calc(100dvh - 28px);
+      overflow-y: auto;
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 10px;
@@ -701,7 +704,7 @@
       gap: 12px;
     }
     .modal-card h2 { margin: 0; font-size: 17px; }
-    .form-field { display: flex; flex-direction: column; gap: 5px; }
+    .form-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
     .form-field label { font-size: 12px; color: var(--muted); }
     .form-field input, select.ui-select {
       background: #080c15;
@@ -712,14 +715,172 @@
       font-family: inherit;
       font-size: 13px;
       outline: none;
+      min-width: 0;
     }
     select.ui-select { padding: 4px 8px; font-size: 12px; }
     .form-field input:focus, select.ui-select:focus { border-color: var(--accent); }
+
+    .mobile-only { display: none; }
+    .drawer-backdrop { display: none; }
+    .telemetry-shell { flex-shrink: 0; }
+    .form-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .input-action-row { display: flex; gap: 8px; min-width: 0; }
+    .input-action-row input { flex: 1; min-width: 0; }
+
+    @media (max-width: 900px) {
+      .mobile-only { display: inline-flex; }
+      .telemetry-toggle.mobile-only { display: flex; }
+      body {
+        height: auto;
+        min-height: 100dvh;
+        overflow-y: auto;
+        overflow-x: hidden;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 60;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+        padding: 10px 12px;
+      }
+      .brand {
+        flex-wrap: wrap;
+        gap: 8px;
+        width: 100%;
+      }
+      .brand h1 {
+        font-size: 15px;
+        margin-right: auto;
+      }
+      .nav-tabs {
+        order: 3;
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+      }
+      .nav-tab {
+        justify-content: center;
+        padding: 7px 6px;
+        font-size: 12px;
+        min-height: 36px;
+        text-align: center;
+      }
+      .status-meta {
+        order: 4;
+        width: 100%;
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        line-height: 1.35;
+      }
+      .controls {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1.3fr 1fr 0.9fr;
+        gap: 6px;
+      }
+      .controls button {
+        min-height: 38px;
+        padding: 7px 8px;
+        font-size: 12px;
+      }
+      .telemetry-toggle {
+        width: 100%;
+        justify-content: flex-start;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border: none;
+        border-bottom: 1px solid var(--border);
+        border-radius: 0;
+        background: #0d1424;
+        color: var(--muted);
+        font-size: 11px;
+        font-family: var(--mono);
+        text-align: left;
+      }
+      .telemetry-toggle #telemetrySummaryText {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: 1;
+        min-width: 0;
+      }
+      .telemetry-shell.collapsed .telemetry-content { display: none; }
+      .gpu-strip { padding: 8px 12px; gap: 8px; }
+      .gpu-card {
+        min-width: 0;
+        max-width: none;
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+        gap: 6px 10px;
+        padding: 8px 10px;
+      }
+      .gpu-name, .gpu-stats { white-space: normal; font-size: 11px; }
+
+      .workspace { display: block; min-height: 0; }
+      aside {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: min(86vw, 320px);
+        z-index: 90;
+        transform: translateX(-100%);
+        transition: transform 0.2s ease;
+        box-shadow: 12px 0 36px rgba(0, 0, 0, 0.65);
+      }
+      aside.drawer-open { transform: translateX(0); }
+      .drawer-backdrop.open {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(7, 11, 18, 0.72);
+        backdrop-filter: blur(2px);
+        z-index: 85;
+      }
+      .aside-header { flex-wrap: wrap; gap: 8px; }
+
+      .view-config, .view-config.logs-collapsed {
+        display: flex;
+        flex-direction: column;
+        min-height: auto;
+      }
+      .editor-pane { padding: 12px; overflow: visible; }
+      .pane-top { gap: 8px; }
+      .pane-actions { flex-wrap: wrap; width: 100%; }
+      .pane-actions button { min-height: 34px; }
+      .preview-box { flex-direction: column; align-items: stretch; gap: 8px; }
+      .preview-box button { align-self: flex-end; }
+      .yaml-editor-wrap { min-height: 300px; height: 46vh; }
+      textarea.yaml-editor { min-height: 300px; font-size: 13px; }
+      .logs-pane { min-height: 240px; max-height: 55vh; }
+      .view-config.logs-collapsed .logs-pane { min-height: 0; max-height: none; }
+      .logs-header { padding: 8px 12px; flex-wrap: wrap; gap: 6px; }
+      .logs-body { padding: 8px 12px; max-height: 45vh; }
+
+      .view-bench { padding: 12px; overflow: visible; }
+      .bench-card { padding: 12px; }
+      .toast { left: 12px; right: 12px; bottom: 12px; text-align: center; }
+    }
+
+    @media (max-width: 600px) {
+      .template-grid { grid-template-columns: 1fr; }
+      .form-row-2 { grid-template-columns: 1fr; }
+      .suite-grid { grid-template-columns: 1fr; }
+      .score-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .modal-backdrop { padding: 10px; align-items: center; }
+      .modal-card { padding: 14px; max-height: calc(100dvh - 20px); }
+      .form-field input, select.ui-select { font-size: 16px; }
+    }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
+      <button id="btnMobileDrawer" type="button" class="small mobile-only" aria-label="Open configs drawer" title="Open Run Configs">☰ Configs</button>
       <h1>LlamaWatcher</h1>
       <div class="nav-tabs">
         <button id="tabConfig" class="nav-tab active">Config &amp; Logs</button>
@@ -736,23 +897,33 @@
     </div>
   </header>
 
-  <section id="sysStrip" class="gpu-strip" style="padding:6px 18px;background:#0b1220;">
-    <div class="gpu-stats">Checking System CPU / RAM...</div>
-  </section>
+  <div id="telemetryShell" class="telemetry-shell collapsed">
+    <button id="btnToggleTelemetry" type="button" class="telemetry-toggle mobile-only" aria-expanded="false">
+      <span id="telemetryToggleArrow">▸</span>
+      <span id="telemetrySummaryText">Hardware: Checking CPU / RAM / GPUs...</span>
+    </button>
+    <div id="telemetryContent" class="telemetry-content">
+      <section id="sysStrip" class="gpu-strip" style="padding:6px 18px;background:#0b1220;">
+        <div class="gpu-stats">Checking System CPU / RAM...</div>
+      </section>
 
-  <section id="gpuStrip" class="gpu-strip">
-    <div class="gpu-stats">Checking GPUs...</div>
-  </section>
+      <section id="gpuStrip" class="gpu-strip">
+        <div class="gpu-stats">Checking GPUs...</div>
+      </section>
+    </div>
+  </div>
 
   <div class="workspace">
-    <aside>
+    <div id="drawerBackdrop" class="drawer-backdrop"></div>
+    <aside id="configDrawer">
       <div class="aside-header">
         <span>Run Configs</span>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;align-items:center;">
           <button id="btnNewConfig" class="primary small" title="Create a new config from a model-family template">+ New</button>
           <button id="btnImportConfig" class="small" title="Import a llama-server shell or PowerShell command">Import</button>
           <button id="btnDup" class="small" title="Duplicate selected config">+ Clone</button>
           <button id="btnReload" class="small" title="Reload configs from disk">Reload</button>
+          <button id="btnCloseDrawer" type="button" class="icon-btn mobile-only" title="Close configs drawer">✕</button>
         </div>
       </div>
       <div class="aside-path-row">
@@ -927,8 +1098,8 @@
 
           <div class="form-field">
             <label for="setConfigsDir">Active Run Configs Directory (one open at a time)</label>
-            <div style="display:flex;gap:8px;">
-              <input id="setConfigsDir" type="text" style="flex:1;font-family:var(--mono);" />
+            <div class="input-action-row">
+              <input id="setConfigsDir" type="text" style="font-family:var(--mono);" />
               <button id="btnOpenConfigsDir" type="button" class="small">Open Folder</button>
             </div>
           </div>
@@ -936,29 +1107,29 @@
           <div class="suite-grid">
             <div class="form-field">
               <label for="setRuntimesDir">Runtimes Directory (llama.cpp builds)</label>
-              <div style="display:flex;gap:8px;">
-                <input id="setRuntimesDir" type="text" style="flex:1;font-family:var(--mono);" />
+              <div class="input-action-row">
+                <input id="setRuntimesDir" type="text" style="font-family:var(--mono);" />
                 <button id="btnOpenRuntimesDir" type="button" class="small">Open</button>
               </div>
             </div>
             <div class="form-field">
               <label for="setBasaltRuntimeDir">Basalt Runtime Directory (RTX 50-series)</label>
-              <div style="display:flex;gap:8px;">
-                <input id="setBasaltRuntimeDir" type="text" style="flex:1;font-family:var(--mono);" />
+              <div class="input-action-row">
+                <input id="setBasaltRuntimeDir" type="text" style="font-family:var(--mono);" />
                 <button id="btnOpenBasaltDir" type="button" class="small">Open</button>
               </div>
             </div>
             <div class="form-field">
               <label for="setModelsDir">Models Directory (GGUF weights)</label>
-              <div style="display:flex;gap:8px;">
-                <input id="setModelsDir" type="text" style="flex:1;font-family:var(--mono);" />
+              <div class="input-action-row">
+                <input id="setModelsDir" type="text" style="font-family:var(--mono);" />
                 <button id="btnOpenModelsDir" type="button" class="small">Open</button>
               </div>
             </div>
             <div class="form-field">
               <label for="setSuitesDir">Custom Suites Directory (YAML benchmarks)</label>
-              <div style="display:flex;gap:8px;">
-                <input id="setSuitesDir" type="text" style="flex:1;font-family:var(--mono);" />
+              <div class="input-action-row">
+                <input id="setSuitesDir" type="text" style="font-family:var(--mono);" />
                 <button id="btnOpenSuitesDir" type="button" class="small">Open</button>
               </div>
             </div>
@@ -1138,7 +1309,7 @@
       <div id="newCfgEngineNote" class="alert warn" style="display:none;"></div>
       <div id="newCfgRuntimeHint" class="status-meta" style="display:none;white-space:normal;color:#7dd3fc;"></div>
       <div id="templateGrid" class="template-grid"></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div class="form-row-2">
         <div class="form-field">
           <label for="newCfgName">Display Name</label>
           <input id="newCfgName" type="text" placeholder="Gemma 4 Starter" required />
@@ -1207,7 +1378,7 @@
         <label for="importCmdInput">Command Line</label>
         <textarea id="importCmdInput" rows="5" style="width:100%;background:#0a0f1a;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-family:var(--mono);font-size:12px;resize:vertical;" placeholder='&amp; "C:\llamacpp\llama-server.exe" -m "D:\models\gemma.gguf" --host 0.0.0.0 --port 8080 -ngl 999 -c 32768 --flash-attn on' required></textarea>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div class="form-row-2">
         <div class="form-field">
           <label for="importCfgName">Display Name (optional)</label>
           <input id="importCfgName" type="text" placeholder="Auto-detected from --alias or model" />
@@ -1259,6 +1430,8 @@
       runtimeCatalog: null,
       runtimeJob: null,
       runtimePollTimer: null,
+      latestSysSummary: 'CPU -- · RAM --',
+      latestGpuSummary: 'GPU --',
       authenticated: false,
       mustChangePwd: false,
       dashboardBooted: false,
@@ -1457,6 +1630,13 @@
       updateDefaultButton();
       renderPreview(found.preview);
       renderConfigList();
+      const drawerEl = el('configDrawer');
+      if (drawerEl && drawerEl.classList.contains('drawer-open')) {
+        closeMobileDrawer();
+        if (state.activeTab !== 'config') {
+          switchTab('config');
+        }
+      }
     }
 
     function updateDefaultButton() {
@@ -1947,6 +2127,8 @@
         const strip = el('sysStrip');
         if (!s.available) {
           strip.innerHTML = '<div class="gpu-stats">System telemetry unavailable</div>';
+          state.latestSysSummary = 'CPU/RAM N/A';
+          updateTelemetrySummary();
           return;
         }
         const cpuPct = Math.min(100, Math.max(0, Math.round(s.cpu_percent || 0)));
@@ -1965,6 +2147,8 @@
             <div class="gpu-stats">${usedGB}/${totalGB} GB (${memPct}%)</div>
           </div>
         `;
+        state.latestSysSummary = `CPU ${(s.cpu_percent || 0).toFixed(0)}% · RAM ${memPct}%`;
+        updateTelemetrySummary();
       } catch (_) {}
     }
 
@@ -1974,8 +2158,20 @@
         const strip = el('gpuStrip');
         if (!snap.available) {
           strip.innerHTML = `<div class="gpu-stats">GPU telemetry unavailable (${escapeHtml(snap.error || 'nvidia-smi not found')})</div>`;
+          state.latestGpuSummary = 'GPU N/A';
+          updateTelemetrySummary();
           return;
         }
+        let usedSum = 0;
+        let totalSum = 0;
+        for (const g of snap.gpus) {
+          usedSum += g.memory_used_mib || 0;
+          totalSum += g.memory_total_mib || 0;
+        }
+        state.latestGpuSummary = snap.gpus.length > 0
+          ? `${snap.gpus.length} GPU${snap.gpus.length > 1 ? 's' : ''} (${(usedSum / 1024).toFixed(1)}/${(totalSum / 1024).toFixed(1)} GB)`
+          : '0 GPUs';
+        updateTelemetrySummary();
         strip.innerHTML = snap.gpus.map((g) => {
           const pct = g.memory_total_mib > 0 ? Math.min(100, Math.round((g.memory_used_mib / g.memory_total_mib) * 100)) : 0;
           const usedGB = (g.memory_used_mib / 1024).toFixed(1);
@@ -2010,6 +2206,58 @@
         if (state.authenticated) setTimeout(connectSSE, 2000);
       };
     }
+
+    function openMobileDrawer() {
+      const drawer = el('configDrawer');
+      const backdrop = el('drawerBackdrop');
+      if (!drawer || !backdrop) return;
+      drawer.classList.add('drawer-open');
+      backdrop.classList.add('open');
+      document.body.style.overflow = 'hidden';
+    }
+
+    function closeMobileDrawer() {
+      const drawer = el('configDrawer');
+      const backdrop = el('drawerBackdrop');
+      if (drawer) drawer.classList.remove('drawer-open');
+      if (backdrop) backdrop.classList.remove('open');
+      document.body.style.overflow = '';
+    }
+
+    if (el('btnMobileDrawer')) el('btnMobileDrawer').onclick = openMobileDrawer;
+    if (el('btnCloseDrawer')) el('btnCloseDrawer').onclick = closeMobileDrawer;
+    if (el('drawerBackdrop')) el('drawerBackdrop').onclick = closeMobileDrawer;
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeMobileDrawer();
+    });
+
+    function updateTelemetrySummary() {
+      const summary = el('telemetrySummaryText');
+      if (!summary) return;
+      summary.textContent = `Hardware · ${state.latestSysSummary} · ${state.latestGpuSummary}`;
+    }
+
+    function applyTelemetryCollapsed(collapsed) {
+      const shell = el('telemetryShell');
+      const arrow = el('telemetryToggleArrow');
+      const btn = el('btnToggleTelemetry');
+      if (!shell) return;
+      shell.classList.toggle('collapsed', collapsed);
+      if (arrow) arrow.textContent = collapsed ? '▸' : '▾';
+      if (btn) btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+
+    if (el('btnToggleTelemetry')) {
+      el('btnToggleTelemetry').onclick = () => {
+        const shell = el('telemetryShell');
+        if (!shell) return;
+        const next = !shell.classList.contains('collapsed');
+        localStorage.setItem('lw_telemetry_collapsed', next ? '1' : '0');
+        applyTelemetryCollapsed(next);
+      };
+    }
+    applyTelemetryCollapsed(localStorage.getItem('lw_telemetry_collapsed') !== '0');
+    updateTelemetrySummary();
 
     // Wire UI actions
     el('btnReload').onclick = async () => {
@@ -2108,6 +2356,7 @@
     }
 
     el('btnNewConfig').onclick = async () => {
+      closeMobileDrawer();
       el('newConfigError').style.display = 'none';
       try {
         if (!state.engines || state.engines.length === 0) {
@@ -2234,6 +2483,7 @@
     }
 
     el('btnImportConfig').onclick = () => {
+      closeMobileDrawer();
       el('importError').style.display = 'none';
       el('importWarnings').innerHTML = '';
       el('importPreviewWrap').style.display = 'none';
@@ -3025,7 +3275,7 @@
         const compPill = (rt.companions || []).length > 0 ? `<span class="pill">+cudart</span>` : '';
         const tagPill = rt.tag ? `<span class="pill">${escapeHtml(rt.tag)}</span>` : '';
         row.innerHTML = `
-          <div style="min-width:220px;flex:1;">
+          <div style="min-width:0;flex:1;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;">
               <span>${escapeHtml(rt.id === '_root' ? rt.binary_name : rt.id)}</span>
               ${tagPill}
