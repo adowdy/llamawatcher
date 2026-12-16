@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/adowdy/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/secrets"
 )
 
 type State string
@@ -65,6 +66,7 @@ type activeProc struct {
 	stopReq   bool
 	cfg       config.RunConfig
 	preview   config.CommandPreview
+	tempFiles []string
 	startedAt time.Time
 }
 
@@ -76,14 +78,24 @@ type Manager struct {
 	logs         []LogEntry
 	maxLogs      int
 	nextSeq      uint64
-	subscribers    map[chan StreamEvent]struct{}
-	onStatusHook   func(Status)
-	onStartHook    func(configID string)
-	onStopHook     func()
-	onCrashHook    func(CrashEventInfo)
-	shuttingDown   bool
-	crashTimes     []time.Time
-	httpClient     *http.Client
+	subscribers  map[chan StreamEvent]struct{}
+	onStatusHook func(Status)
+	onStartHook  func(configID string)
+	onStopHook   func()
+	onCrashHook  func(CrashEventInfo)
+	secretStore  *secrets.Store
+	secretRunDir string
+	shuttingDown bool
+	crashTimes   []time.Time
+	httpClient   *http.Client
+}
+
+// SetSecretStore configures named secret resolution (${secret:...} / ${secret_file:...}) on process launch.
+func (m *Manager) SetSecretStore(store *secrets.Store, runDir string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.secretStore = store
+	m.secretRunDir = runDir
 }
 
 // CrashEventInfo carries structured details for crash, circuit-breaker, and auto-recovery callbacks.
@@ -224,16 +236,58 @@ func (m *Manager) startInternal(appCfg config.AppConfig, rc config.RunConfig, re
 		m.appendLog("watcher", "Warning: "+w)
 	}
 
+	m.mu.RLock()
+	secStore := m.secretStore
+	secRunDir := m.secretRunDir
+	m.mu.RUnlock()
+
+	execArgs := make([]string, len(preview.Args))
+	copy(execArgs, preview.Args)
+	var tempFiles []string
+	failSecret := func(err error) error {
+		secrets.CleanupFiles(tempFiles)
+		msg := err.Error()
+		m.mu.Lock()
+		m.status.State = StateStopped
+		m.status.LastError = msg
+		st := m.status
+		m.mu.Unlock()
+		m.appendLog("watcher", "Launch blocked: "+msg)
+		m.notifyStatus(st)
+		return err
+	}
+	for i, arg := range execArgs {
+		resolved, created, err := secrets.ResolveString(arg, secStore, secRunDir)
+		if err != nil {
+			return failSecret(err)
+		}
+		execArgs[i] = resolved
+		tempFiles = append(tempFiles, created...)
+	}
+
+	var execEnv map[string]string
+	if len(preview.Env) > 0 {
+		execEnv = make(map[string]string, len(preview.Env))
+		for k, v := range preview.Env {
+			resolved, created, err := secrets.ResolveString(v, secStore, secRunDir)
+			if err != nil {
+				return failSecret(err)
+			}
+			execEnv[k] = resolved
+			tempFiles = append(tempFiles, created...)
+		}
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.Command(preview.ExePath, preview.Args...)
+	cmd := exec.Command(preview.ExePath, execArgs...)
 	if preview.WorkingDir != "" {
 		cmd.Dir = preview.WorkingDir
 	}
 	configureCmd(cmd)
 
-	if len(preview.Env) > 0 {
+	if len(execEnv) > 0 {
 		env := os.Environ()
-		for k, v := range preview.Env {
+		for k, v := range execEnv {
 			env = append(env, fmt.Sprintf("%s=%s", k, v))
 		}
 		cmd.Env = env
@@ -242,17 +296,20 @@ func (m *Manager) startInternal(appCfg config.AppConfig, rc config.RunConfig, re
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
+		secrets.CleanupFiles(tempFiles)
 		return fmt.Errorf("stdout pipe: %w", err)
 	}
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
 		cancel()
+		secrets.CleanupFiles(tempFiles)
 		return fmt.Errorf("stderr pipe: %w", err)
 	}
 
-	m.appendLog("watcher", fmt.Sprintf("Starting [%s] (%s): %s", rc.ID, preview.Engine, preview.CommandLine))
+	m.appendLog("watcher", fmt.Sprintf("Starting [%s] (%s): %s", rc.ID, preview.Engine, secrets.RedactCommandLine(preview.CommandLine)))
 	if err := cmd.Start(); err != nil {
 		cancel()
+		secrets.CleanupFiles(tempFiles)
 		m.mu.Lock()
 		m.status.State = StateCrashed
 		m.status.LastError = err.Error()
@@ -272,6 +329,7 @@ func (m *Manager) startInternal(appCfg config.AppConfig, rc config.RunConfig, re
 		done:      make(chan struct{}),
 		cfg:       rc,
 		preview:   preview,
+		tempFiles: tempFiles,
 		startedAt: now,
 	}
 
@@ -471,6 +529,7 @@ func (m *Manager) waitProcess(proc *activeProc, pipeWG *sync.WaitGroup) {
 	err := proc.cmd.Wait()
 	proc.cancel()
 	proc.osHandle.close()
+	secrets.CleanupFiles(proc.tempFiles)
 
 	exitCode := 0
 	if err != nil {

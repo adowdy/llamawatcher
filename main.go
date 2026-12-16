@@ -23,6 +23,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/forensics"
 	"github.com/adowdy/llamawatcher/internal/instance"
 	"github.com/adowdy/llamawatcher/internal/runner"
+	"github.com/adowdy/llamawatcher/internal/secrets"
 	"github.com/adowdy/llamawatcher/internal/settings"
 	"github.com/adowdy/llamawatcher/internal/tray"
 	"github.com/adowdy/llamawatcher/internal/web"
@@ -95,12 +96,19 @@ func main() {
 	}
 
 	stateStore := autostart.NewStateStore(dataDir)
+	secretRunDir := filepath.Join(dataDir, ".run")
+	secrets.SweepRuntimeDir(secretRunDir)
+	secretStore, err := secrets.NewStore(dataDir)
+	if err != nil {
+		log.Fatalf("init secrets store: %v", err)
+	}
 	var mgr *runner.Manager
 	mgr = runner.NewManager(appCfg, func(st runner.Status) {
 		if !*headlessFlag {
 			tray.NotifyStatus(st)
 		}
 	})
+	mgr.SetSecretStore(secretStore, secretRunDir)
 	mgr.SetLifecycleHooks(
 		func(configID string) {
 			if err := stateStore.MarkStarted(configID); err != nil {
@@ -148,6 +156,7 @@ func main() {
 	}
 
 	webSrv := web.NewServer(configsDir, appCfg, mgr, benchMgr, settingsStore)
+	webSrv.SetSecretStore(secretStore)
 	crashStore := forensics.NewStore(filepath.Join(dataDir, "crashes.jsonl"))
 	webSrv.SetForensicsStore(crashStore)
 	mgr.SetCrashHook(func(ev runner.CrashEventInfo) {

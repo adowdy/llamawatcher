@@ -21,6 +21,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/power"
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/runtimes"
+	"github.com/adowdy/llamawatcher/internal/secrets"
 	"github.com/adowdy/llamawatcher/internal/settings"
 )
 
@@ -761,5 +762,60 @@ func TestAPIRouterConfigAndV1Models(t *testing.T) {
 	v1Rec := doJSONReq(t, h, http.MethodGet, "/v1/models", nil)
 	if v1Rec.Code != http.StatusOK || !strings.Contains(v1Rec.Body.String(), "deep-coder") || !strings.Contains(v1Rec.Body.String(), "fast") {
 		t.Fatalf("GET /v1/models unexpected status=%d body=%s", v1Rec.Code, v1Rec.Body.String())
+	}
+}
+
+func TestAPISecretsAndAgentContextRedaction(t *testing.T) {
+	srv, _, configsDir := newTestServer(t)
+	if srv.Router() != nil {
+		defer srv.Router().Close()
+	}
+	ss, err := secrets.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetSecretStore(ss)
+	h := srv.Handler()
+
+	genRec := doJSONReq(t, h, http.MethodPost, "/api/secrets/engine_api_key/generate", nil)
+	if genRec.Code != http.StatusOK {
+		t.Fatalf("POST generate engine key status=%d body=%s", genRec.Code, genRec.Body.String())
+	}
+	var genResp struct {
+		Value string `json:"value"`
+	}
+	_ = json.Unmarshal(genRec.Body.Bytes(), &genResp)
+	if !strings.HasPrefix(genResp.Value, "lw_sk_") {
+		t.Fatalf("expected lw_sk_ key, got %q", genResp.Value)
+	}
+
+	putRec := doJSONReq(t, h, http.MethodPut, "/api/secrets/hf_token", map[string]string{"value": "hf_abc123"})
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT secret status=%d body=%s", putRec.Code, putRec.Body.String())
+	}
+	listRec := doJSONReq(t, h, http.MethodGet, "/api/secrets", nil)
+	if listRec.Code != http.StatusOK || strings.Contains(listRec.Body.String(), "hf_abc123") || !strings.Contains(listRec.Body.String(), "hf_token") {
+		t.Fatalf("GET /api/secrets leaked or missed name: status=%d body=%s", listRec.Code, listRec.Body.String())
+	}
+	revRec := doJSONReq(t, h, http.MethodGet, "/api/secrets/hf_token/reveal", nil)
+	if revRec.Code != http.StatusOK || !strings.Contains(revRec.Body.String(), "hf_abc123") {
+		t.Fatalf("GET reveal failed: status=%d body=%s", revRec.Code, revRec.Body.String())
+	}
+
+	// Create config with inline credential and verify preview warning + agent-context redaction.
+	unsafeYAML := "name: Secret Leak Test\nmodel: test.gguf\nenv:\n  HF_TOKEN: hf_secret_inline\nargs:\n  api-key: sk-inline-plain\n"
+	if _, err := config.SaveRunConfigYAML(configsDir, "leak-test", unsafeYAML); err != nil {
+		t.Fatal(err)
+	}
+	cfgsRec := doJSONReq(t, h, http.MethodGet, "/api/configs", nil)
+	if cfgsRec.Code != http.StatusOK || !strings.Contains(cfgsRec.Body.String(), "Inline credential detected") {
+		t.Fatalf("expected inline credential warning in /api/configs, got status=%d body=%s", cfgsRec.Code, cfgsRec.Body.String())
+	}
+	ctxRec := doJSONReq(t, h, http.MethodGet, "/api/configs/leak-test/agent-context", nil)
+	if ctxRec.Code != http.StatusOK {
+		t.Fatalf("GET agent-context status=%d body=%s", ctxRec.Code, ctxRec.Body.String())
+	}
+	if strings.Contains(ctxRec.Body.String(), "hf_secret_inline") || strings.Contains(ctxRec.Body.String(), "sk-inline-plain") {
+		t.Fatalf("expected inline secrets redacted in agent-context, got %s", ctxRec.Body.String())
 	}
 }
