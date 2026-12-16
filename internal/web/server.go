@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/adowdy/llamawatcher/internal/auth"
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
 	"github.com/adowdy/llamawatcher/internal/forensics"
@@ -315,6 +316,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/configs/{id}/rename", s.handleRenameConfig)
 	mux.HandleFunc("GET /api/configs/{id}/agent-context", s.handleAgentContext)
 	mux.HandleFunc("POST /api/configs/{id}/apply-and-test", s.handleApplyAndTest)
+	mux.HandleFunc("POST /api/configs/{id}/remote-approval", s.handleSetRemoteApproval)
+	mux.HandleFunc("GET /llms.txt", s.handleLLMsTxt)
+	mux.HandleFunc("GET /api/agent/env", s.handleAgentEnv)
 	mux.HandleFunc("DELETE /api/configs/{id}", s.handleDeleteConfig)
 	mux.HandleFunc("POST /api/configs/preview", s.handlePreviewYAML)
 
@@ -349,6 +353,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /", http.FileServer(http.FS(sub)))
 	}
 
+	protectedMux := s.enforceRolePolicy(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/v1" {
 			if rp := s.Router(); rp != nil {
@@ -356,7 +361,7 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		mux.ServeHTTP(w, r)
+		protectedMux.ServeHTTP(w, r)
 	})
 }
 
@@ -455,7 +460,7 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func (s *Server) handleListConfigs(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleListConfigs(w http.ResponseWriter, r *http.Request) {
 	configsDir := s.currentConfigsDir()
 	appCfg, err := config.LoadAppConfig(configsDir)
 	if err == nil {
@@ -474,9 +479,14 @@ func (s *Server) handleListConfigs(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 
+	isAdmin := callerPrincipal(r).Role == auth.RoleAdmin
 	views := make([]ConfigView, 0, len(configs))
 	for _, rc := range configs {
-		views = append(views, s.buildConfigView(appCfg, rc))
+		view := s.buildConfigView(appCfg, rc)
+		if !isAdmin {
+			view = redactConfigView(view)
+		}
+		views = append(views, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"configs_dir": configsDir,
@@ -1024,14 +1034,62 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
+	p := callerPrincipal(r)
+	if p.Role == auth.RoleRunner {
+		if !rc.AllowRemoteRun {
+			writeCodedError(w, http.StatusForbidden,
+				fmt.Sprintf("config %q is not approved for remote run", rc.ID),
+				"approval_required", rc.ID)
+			return
+		}
+		cur := s.manager.GetStatus()
+		if cur.ActiveConfigID != "" && cur.ActiveConfigID != rc.ID && cur.State != runner.StateStopped && cur.State != runner.StateCrashed {
+			activeRC, aerr := s.findConfig(cur.ActiveConfigID)
+			if aerr != nil || !activeRC.AllowRemoteRun {
+				writeCodedError(w, http.StatusConflict,
+					fmt.Sprintf("cannot preempt active config %q which is not approved for remote run", cur.ActiveConfigID),
+					"active_config_protected", cur.ActiveConfigID)
+				return
+			}
+		}
+	}
 	if err := s.manager.Start(rc); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if isTruthyQuery(r, "wait", "healthy") {
+		timeoutSec := parseWaitTimeoutSec(r, 180, 300)
+		st, ok := s.waitForHealthyOrExit(r, rc.ID, time.Duration(timeoutSec)*time.Second)
+		if !ok {
+			resp := map[string]any{
+				"error":  fmt.Sprintf("config %q failed to reach healthy state (%s)", rc.ID, st.State),
+				"status": st,
+			}
+			for k, v := range s.recentFailureDetails() {
+				resp[k] = v
+			}
+			writeJSON(w, http.StatusBadGateway, resp)
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.manager.GetStatus())
 }
 
-func (s *Server) handleStop(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
+	if callerPrincipal(r).Role == auth.RoleRunner {
+		cur := s.manager.GetStatus()
+		if cur.ActiveConfigID != "" && cur.State != runner.StateStopped && cur.State != runner.StateCrashed {
+			activeRC, err := s.findConfig(cur.ActiveConfigID)
+			if err != nil || !activeRC.AllowRemoteRun {
+				writeCodedError(w, http.StatusForbidden,
+					fmt.Sprintf("active config %q is not approved for remote stop", cur.ActiveConfigID),
+					"approval_required", cur.ActiveConfigID)
+				return
+			}
+		}
+	}
 	if err := s.manager.Stop(); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1057,8 +1115,43 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
+	if callerPrincipal(r).Role == auth.RoleRunner {
+		if !rc.AllowRemoteRun {
+			writeCodedError(w, http.StatusForbidden,
+				fmt.Sprintf("config %q is not approved for remote run", rc.ID),
+				"approval_required", rc.ID)
+			return
+		}
+		cur := s.manager.GetStatus()
+		if cur.ActiveConfigID != "" && cur.ActiveConfigID != rc.ID && cur.State != runner.StateStopped && cur.State != runner.StateCrashed {
+			activeRC, aerr := s.findConfig(cur.ActiveConfigID)
+			if aerr != nil || !activeRC.AllowRemoteRun {
+				writeCodedError(w, http.StatusConflict,
+					fmt.Sprintf("cannot preempt active config %q which is not approved for remote run", cur.ActiveConfigID),
+					"active_config_protected", cur.ActiveConfigID)
+				return
+			}
+		}
+	}
 	if err := s.manager.Start(rc); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if isTruthyQuery(r, "wait", "healthy") {
+		timeoutSec := parseWaitTimeoutSec(r, 180, 300)
+		st, ok := s.waitForHealthyOrExit(r, rc.ID, time.Duration(timeoutSec)*time.Second)
+		if !ok {
+			resp := map[string]any{
+				"error":  fmt.Sprintf("config %q failed to reach healthy state (%s)", rc.ID, st.State),
+				"status": st,
+			}
+			for k, v := range s.recentFailureDetails() {
+				resp[k] = v
+			}
+			writeJSON(w, http.StatusBadGateway, resp)
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.manager.GetStatus())
@@ -1769,6 +1862,19 @@ func (s *Server) handleBenchRun(w http.ResponseWriter, r *http.Request) {
 	run, err := s.bench.Start(strings.TrimSpace(body.SuiteID), st, rc, s.currentAppCfg())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if isTruthyQuery(r, "wait") {
+		timeoutSec := parseWaitTimeoutSec(r, 600, 900)
+		finalRec, ok := s.waitForBenchCompletion(r, run.RunID, time.Duration(timeoutSec)*time.Second)
+		if !ok {
+			writeJSON(w, http.StatusGatewayTimeout, map[string]any{
+				"error": "timed out waiting for benchmark completion",
+				"run":   finalRec,
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, finalRec)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, run)
