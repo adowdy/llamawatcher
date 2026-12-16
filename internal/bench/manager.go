@@ -31,9 +31,18 @@ type Manager struct {
 	client      *Client
 	historyPath string
 	suitesDir   string
-	activeRun   *RunRecord
-	activeCanc  context.CancelFunc
-	history     []RunRecord
+	activeRun      *RunRecord
+	activeCanc     context.CancelFunc
+	history        []RunRecord
+	apiKeyResolver func(rc config.RunConfig) string
+}
+
+// SetAPIKeyResolver registers an optional callback that supplies a Bearer API key for benchmark targets
+// (e.g. resolving managed ${secret:engine_api_key} references).
+func (m *Manager) SetAPIKeyResolver(fn func(rc config.RunConfig) string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.apiKeyResolver = fn
 }
 
 func NewManager(historyPath, suitesDir string) *Manager {
@@ -206,6 +215,11 @@ func (m *Manager) Start(suiteID string, st runner.Status, rc config.RunConfig, a
 	}
 
 	target := buildTarget(st, rc, appCfg)
+	if m.apiKeyResolver != nil {
+		if resolved := strings.TrimSpace(m.apiKeyResolver(rc)); resolved != "" {
+			target.APIKey = resolved
+		}
+	}
 	runCtx, cancel := context.WithCancel(context.Background())
 
 	now := time.Now()

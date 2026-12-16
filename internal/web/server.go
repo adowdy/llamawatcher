@@ -22,6 +22,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/router"
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/runtimes"
+	"github.com/adowdy/llamawatcher/internal/secrets"
 	"github.com/adowdy/llamawatcher/internal/settings"
 	"github.com/adowdy/llamawatcher/internal/sysinfo"
 )
@@ -44,6 +45,7 @@ type Server struct {
 	runtimes          *runtimes.Manager
 	models            *models.Manager
 	forensicsStore    *forensics.Store
+	secretStore       *secrets.Store
 	routerProxy       *router.Proxy
 	powerMgr          *power.Manager
 	onSettingsChanged func()
@@ -134,6 +136,56 @@ func (s *Server) crashStore() *forensics.Store {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.forensicsStore
+}
+
+// SetSecretStore attaches a secrets store for /api/secrets endpoints and wires router/bench key resolution.
+func (s *Server) SetSecretStore(store *secrets.Store) {
+	s.mu.Lock()
+	s.secretStore = store
+	rp := s.routerProxy
+	bm := s.bench
+	s.mu.Unlock()
+
+	if store == nil {
+		return
+	}
+	if rp != nil {
+		rp.SetSecretResolver(func(raw string) string {
+			resolved, _, err := secrets.ResolveString(raw, store, "")
+			if err != nil {
+				return raw
+			}
+			return resolved
+		})
+		rp.SetUpstreamKeyFunc(func(configID string) string {
+			rc, err := s.findConfig(configID)
+			if err != nil {
+				return ""
+			}
+			if secrets.UsesSecret(rc, secrets.EngineAPIKeyName) {
+				if v, ok := store.Get(secrets.EngineAPIKeyName); ok {
+					return v
+				}
+			}
+			return ""
+		})
+	}
+	if bm != nil {
+		bm.SetAPIKeyResolver(func(rc config.RunConfig) string {
+			if secrets.UsesSecret(rc, secrets.EngineAPIKeyName) {
+				if v, ok := store.Get(secrets.EngineAPIKeyName); ok {
+					return v
+				}
+			}
+			return ""
+		})
+	}
+}
+
+func (s *Server) secrets() *secrets.Store {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.secretStore
 }
 
 func (s *Server) modelMgr() *models.Manager {
@@ -286,6 +338,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/router", s.handleGetRouter)
 	mux.HandleFunc("PUT /api/router", s.handleUpdateRouter)
 	mux.HandleFunc("POST /api/router/import-ini", s.handleImportRouterINI)
+	mux.HandleFunc("GET /api/secrets", s.handleListSecrets)
+	mux.HandleFunc("GET /api/secrets/{name}/reveal", s.handleRevealSecret)
+	mux.HandleFunc("PUT /api/secrets/{name}", s.handleSetSecret)
+	mux.HandleFunc("POST /api/secrets/engine_api_key/generate", s.handleGenerateEngineAPIKey)
+	mux.HandleFunc("DELETE /api/secrets/{name}", s.handleDeleteSecret)
 
 	sub, err := fs.Sub(staticFS, "static")
 	if err == nil {
@@ -328,6 +385,7 @@ func (s *Server) buildConfigView(appCfg config.AppConfig, rc config.RunConfig) C
 	if adapter, err := config.ResolveEngine(preview.Engine); err == nil {
 		preview.Warnings = append(preview.Warnings, adapter.PreflightWarnings(rc, s.gpuNames())...)
 	}
+	preview.Warnings = append(preview.Warnings, secrets.DetectInlineCredentialWarnings(rc)...)
 	return ConfigView{
 		Config:  rc,
 		Preview: preview,
@@ -808,10 +866,10 @@ func (s *Server) handleAgentContext(w http.ResponseWriter, r *http.Request) {
 	}
 
 	b.WriteString("\n## Current YAML Config\n```yaml\n")
-	b.WriteString(strings.TrimRight(rc.RawYAML, "\n"))
+	b.WriteString(strings.TrimRight(secrets.RedactYAML(rc.RawYAML), "\n"))
 	b.WriteString("\n```\n")
 
-	fmt.Fprintf(&b, "\n## Resolved CLI Command\n```\n%s\n```\n", view.Preview.CommandLine)
+	fmt.Fprintf(&b, "\n## Resolved CLI Command\n```\n%s\n```\n", secrets.RedactCommandLine(view.Preview.CommandLine))
 	if len(view.Preview.Warnings) > 0 {
 		b.WriteString("\n## Preflight / Schema Warnings\n")
 		for _, wmsg := range view.Preview.Warnings {
@@ -1991,5 +2049,108 @@ func (s *Server) handleImportRouterINI(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"config": rp.GetConfig(),
 		"status": rp.Status(),
+	})
+}
+
+func (s *Server) handleListSecrets(w http.ResponseWriter, _ *http.Request) {
+	ss := s.secrets()
+	if ss == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"names":              []string{},
+			"has_engine_api_key": false,
+		})
+		return
+	}
+	names := ss.Names()
+	_, hasEngineKey := ss.Get(secrets.EngineAPIKeyName)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"names":              names,
+		"has_engine_api_key": hasEngineKey,
+	})
+}
+
+func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request) {
+	ss := s.secrets()
+	if ss == nil {
+		writeError(w, http.StatusServiceUnavailable, "secrets store not initialized")
+		return
+	}
+	name := strings.TrimSpace(r.PathValue("name"))
+	if err := secrets.ValidateName(name); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	val, ok := ss.Get(name)
+	if !ok {
+		writeError(w, http.StatusNotFound, "secret not found: "+name)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"name":  name,
+		"value": val,
+	})
+}
+
+func (s *Server) handleSetSecret(w http.ResponseWriter, r *http.Request) {
+	ss := s.secrets()
+	if ss == nil {
+		writeError(w, http.StatusServiceUnavailable, "secrets store not initialized")
+		return
+	}
+	name := strings.TrimSpace(r.PathValue("name"))
+	var body struct {
+		Value string `json:"value"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid secret payload")
+		return
+	}
+	if err := ss.Set(name, body.Value); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_, hasEngineKey := ss.Get(secrets.EngineAPIKeyName)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"name":               name,
+		"names":              ss.Names(),
+		"has_engine_api_key": hasEngineKey,
+	})
+}
+
+func (s *Server) handleGenerateEngineAPIKey(w http.ResponseWriter, _ *http.Request) {
+	ss := s.secrets()
+	if ss == nil {
+		writeError(w, http.StatusServiceUnavailable, "secrets store not initialized")
+		return
+	}
+	key, err := ss.GenerateEngineAPIKey()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"name":               secrets.EngineAPIKeyName,
+		"value":              key,
+		"names":              ss.Names(),
+		"has_engine_api_key": true,
+	})
+}
+
+func (s *Server) handleDeleteSecret(w http.ResponseWriter, r *http.Request) {
+	ss := s.secrets()
+	if ss == nil {
+		writeError(w, http.StatusServiceUnavailable, "secrets store not initialized")
+		return
+	}
+	name := strings.TrimSpace(r.PathValue("name"))
+	if err := ss.Delete(name); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_, hasEngineKey := ss.Get(secrets.EngineAPIKeyName)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted":            name,
+		"names":              ss.Names(),
+		"has_engine_api_key": hasEngineKey,
 	})
 }

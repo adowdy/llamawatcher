@@ -45,6 +45,22 @@ type Proxy struct {
 	lastActivity   time.Time
 	startupTimeout time.Duration
 	stopCh         chan struct{}
+	secretResolver func(raw string) string
+	upstreamKeyFn  func(configID string) string
+}
+
+// SetSecretResolver registers a function that expands ${secret:...} values (e.g. for router API key).
+func (p *Proxy) SetSecretResolver(fn func(raw string) string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.secretResolver = fn
+}
+
+// SetUpstreamKeyFunc registers an optional function returning the Bearer key to send upstream for a config ID.
+func (p *Proxy) SetUpstreamKeyFunc(fn func(configID string) string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.upstreamKeyFn = fn
 }
 
 func NewProxy(ctrl RunnerController, lookup ConfigLookup, cfg Config) *Proxy {
@@ -124,9 +140,13 @@ func (p *Proxy) AuthorizeRequest(r *http.Request) bool {
 	p.mu.RLock()
 	enabled := p.cfg.Enabled
 	apiKey := strings.TrimSpace(p.cfg.APIKey)
+	resolver := p.secretResolver
 	p.mu.RUnlock()
 	if !enabled {
 		return false
+	}
+	if resolver != nil && apiKey != "" {
+		apiKey = strings.TrimSpace(resolver(apiKey))
 	}
 	if apiKey == "" {
 		return isLoopbackAddr(r.RemoteAddr)
@@ -211,12 +231,23 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.mu.Unlock()
 	}()
 
+	p.mu.RLock()
+	upstreamFn := p.upstreamKeyFn
+	p.mu.RUnlock()
+	upstreamKey := ""
+	if upstreamFn != nil {
+		upstreamKey = strings.TrimSpace(upstreamFn(targetID))
+	}
+
 	proxy := &httputil.ReverseProxy{
 		FlushInterval: -1,
 		Director: func(outReq *http.Request) {
 			outReq.URL.Scheme = targetURL.Scheme
 			outReq.URL.Host = targetURL.Host
 			outReq.Host = targetURL.Host
+			if upstreamKey != "" {
+				outReq.Header.Set("Authorization", "Bearer "+upstreamKey)
+			}
 			outReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 			outReq.ContentLength = int64(len(bodyBytes))
 			outReq.GetBody = func() (io.ReadCloser, error) {
