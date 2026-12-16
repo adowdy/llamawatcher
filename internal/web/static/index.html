@@ -1034,6 +1034,10 @@
           </div>
           <div class="pane-actions">
             <span id="dirtyFlag" class="pill" style="display:none;">unsaved</span>
+            <label id="remoteApproveLabel" style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;margin-right:4px;" title="Allow remote Runner tokens to start/stop/restart this config without editing files">
+              <input id="chkAllowRemoteRun" type="checkbox" disabled />
+              Allow remote run
+            </label>
             <button id="btnCopyAIContext" class="small" title="Bundle YAML, command, hardware telemetry, benchmarks, and logs for an AI agent">Copy AI Context</button>
             <button id="btnPasteApplyTest" class="small" title="Paste AI-tuned YAML to save, restart, and run a benchmark">Paste &amp; Test</button>
             <button id="btnSetDefault" class="small" title="Set this config as the Default Model">Set Default</button>
@@ -1358,6 +1362,55 @@
             <button id="btnSaveSecret" type="button" class="small" style="margin-bottom:2px;">Save Secret</button>
           </div>
           <div id="secretsListMeta" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
+        </div>
+
+        <div class="bench-card" id="remoteTokensCard">
+          <div class="pane-top">
+            <div>
+              <div class="pane-title">Remote Access Tokens (Agents &amp; CLI)</div>
+              <div class="status-meta" style="white-space:normal;">Issue scoped Bearer tokens so agents can observe or start/stop <strong>approved</strong> configs without admin passwords or file-write access.</div>
+            </div>
+            <div class="pane-actions">
+              <button id="btnRevokeAllTokens" type="button" class="danger small">Revoke All</button>
+              <button id="btnCreateToken" type="button" class="primary small">Generate Token</button>
+            </div>
+          </div>
+          <div id="tokenHttpWarning" class="alert warn" style="display:none;margin-top:8px;">Plain HTTP over a non-loopback address sends Bearer tokens unencrypted. Prefer localhost, a mesh VPN (Tailscale/WireGuard), or a TLS reverse proxy.</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:8px;">
+            <div class="form-field" style="flex:1 1 160px;">
+              <label for="tokLabel">Token Label</label>
+              <input id="tokLabel" type="text" placeholder="e.g. remote-agent" />
+            </div>
+            <div class="form-field" style="flex:0 1 220px;">
+              <label for="tokRole">Role</label>
+              <select id="tokRole">
+                <option value="runner">Runner (Start/Stop Approved Configs)</option>
+                <option value="observer">Observer (Read-Only)</option>
+              </select>
+            </div>
+            <div class="form-field" style="flex:0 1 130px;">
+              <label for="tokExpiry">Expires</label>
+              <select id="tokExpiry">
+                <option value="24">24 hours</option>
+                <option value="168" selected>7 days</option>
+                <option value="720">30 days</option>
+                <option value="0">Never</option>
+              </select>
+            </div>
+            <label id="tokAllowBenchWrap" style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;padding-bottom:8px;">
+              <input id="tokAllowBench" type="checkbox" checked />
+              Allow benchmarks
+            </label>
+          </div>
+          <div id="tokenCreatedBox" style="display:none;margin-top:10px;padding:10px;border:1px solid var(--accent);border-radius:6px;background:var(--bg);">
+            <div style="font-size:12px;color:var(--accent);margin-bottom:6px;">Token created (shown once — copy now):</div>
+            <div id="tokenCreatedRaw" style="font-family:var(--mono);font-size:12px;word-break:break-all;margin-bottom:8px;"></div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;">
+              <button id="btnCopyCreatedToken" type="button" class="small primary">Copy Token</button>
+              <button id="btnCopyAgentPrompt" type="button" class="small">Copy Agent Prompt</button>
+            </div>
+          </div>
+          <div id="tokensList" style="margin-top:10px;display:flex;flex-direction:column;gap:6px;"></div>
         </div>
 
         <div class="bench-card">
@@ -1995,13 +2048,14 @@
         if (isActive) pill = `<span class="pill running">active</span>`;
         else if (hasErrors) pill = `<span class="pill warn">check</span>`;
         const defPill = cfg.id === state.defaultConfigId ? `<span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.45);">default</span>` : '';
+        const remotePill = cfg.allow_remote_run ? `<span class="pill" style="color:#4ade80;border-color:rgba(74,222,128,0.45);" title="Approved for remote Runner tokens">remote</span>` : '';
         const engPill = renderEngineBadge(cfg.engine);
 
         row.innerHTML = `
           <div class="config-item-title">
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cfg.name || cfg.id)}</span>
             <span style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-              ${engPill}${defPill}${pill}
+              ${engPill}${remotePill}${defPill}${pill}
               <button type="button" class="icon-btn" data-rename="${escapeHtml(cfg.id)}" title="Rename config name and .yaml file">✎</button>
             </span>
           </div>
@@ -2043,6 +2097,10 @@
       el('yamlEditor').value = found.config.raw_yaml;
       el('editorTitle').textContent = found.config.name || found.config.id;
       setEditorSubtitle(found.config.file_path, found.config.engine);
+      if (el('chkAllowRemoteRun')) {
+        el('chkAllowRemoteRun').disabled = false;
+        el('chkAllowRemoteRun').checked = !!found.config.allow_remote_run;
+      }
       el('btnStart').disabled = false;
       updateDefaultButton();
       renderPreview(found.preview);
@@ -3100,6 +3158,7 @@
       } else if (tab === 'settings') {
         loadSettings();
         loadSecrets();
+        loadTokens();
         loadRuntimesState(false);
         loadCrashHistory();
         loadRouterState();
@@ -5053,6 +5112,147 @@ tasks:
           await loadSecrets();
           showToast(`Saved secret ${name}`);
         } catch (e) { showToast(e.message, true); }
+      };
+    }
+
+    if (el('chkAllowRemoteRun')) {
+      el('chkAllowRemoteRun').onchange = async () => {
+        if (!state.selectedId) return;
+        const allow = !!el('chkAllowRemoteRun').checked;
+        try {
+          const updated = await api(`/api/configs/${encodeURIComponent(state.selectedId)}/remote-approval`, {
+            method: 'POST',
+            body: JSON.stringify({ allow_remote_run: allow }),
+          });
+          const idx = state.configs.findIndex((c) => c.config.id === state.selectedId);
+          if (idx >= 0) {
+            state.configs[idx] = updated;
+          }
+          if (!state.dirty && updated.config) {
+            el('yamlEditor').value = updated.config.raw_yaml || '';
+          }
+          renderConfigList();
+          showToast(allow ? `Approved ${state.selectedId} for remote run` : `Revoked remote run approval for ${state.selectedId}`);
+        } catch (e) {
+          el('chkAllowRemoteRun').checked = !allow;
+          showToast(e.message, true);
+        }
+      };
+    }
+
+    let lastCreatedRawToken = '';
+
+    function syncTokenFormVisibility() {
+      const role = el('tokRole') ? el('tokRole').value : 'runner';
+      if (el('tokAllowBenchWrap')) {
+        el('tokAllowBenchWrap').style.display = role === 'runner' ? 'flex' : 'none';
+      }
+    }
+    if (el('tokRole')) {
+      el('tokRole').onchange = syncTokenFormVisibility;
+      syncTokenFormVisibility();
+    }
+
+    async function loadTokens() {
+      const warn = el('tokenHttpWarning');
+      if (warn) {
+        const host = window.location.hostname;
+        const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+        warn.style.display = (window.location.protocol === 'http:' && !isLoopback) ? 'block' : 'none';
+      }
+      try {
+        const data = await api('/api/tokens');
+        const tokens = data.tokens || [];
+        const list = el('tokensList');
+        if (!list) return;
+        if (tokens.length === 0) {
+          list.innerHTML = '<div class="status-meta">No remote tokens issued.</div>';
+          return;
+        }
+        list.innerHTML = tokens.map((t) => {
+          const exp = t.expires_at ? `expires ${new Date(t.expires_at).toLocaleDateString()}` : 'never expires';
+          const last = t.last_used_at ? `last used ${new Date(t.last_used_at).toLocaleString()}${t.last_ip ? ' (' + escapeHtml(t.last_ip) + ')' : ''}` : 'unused';
+          const benchTag = t.allow_bench ? ' · bench' : '';
+          return `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:6px;">
+              <div style="min-width:0;">
+                <div style="font-size:13px;font-weight:600;">${escapeHtml(t.label)} <span class="badge">${escapeHtml(t.role)}${benchTag}</span></div>
+                <div class="status-meta">${escapeHtml(exp)} · ${escapeHtml(last)}</div>
+              </div>
+              <button type="button" class="danger small" data-revoke-token="${escapeHtml(t.id)}">Revoke</button>
+            </div>
+          `;
+        }).join('');
+        list.querySelectorAll('[data-revoke-token]').forEach((btn) => {
+          btn.onclick = async () => {
+            const id = btn.getAttribute('data-revoke-token');
+            try {
+              await api(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+              await loadTokens();
+              showToast('Token revoked');
+            } catch (e) { showToast(e.message, true); }
+          };
+        });
+      } catch (_) {}
+    }
+
+    if (el('btnCreateToken')) {
+      el('btnCreateToken').onclick = async () => {
+        const label = (el('tokLabel').value || '').trim();
+        const role = el('tokRole').value || 'runner';
+        const allowBench = role === 'runner' && !!el('tokAllowBench').checked;
+        const ttlHours = parseInt(el('tokExpiry').value || '0', 10) || 0;
+        if (!label) {
+          showToast('Enter a token label first', true);
+          return;
+        }
+        try {
+          const data = await api('/api/tokens', {
+            method: 'POST',
+            body: JSON.stringify({ label, role, allow_bench: allowBench, ttl_hours: ttlHours }),
+          });
+          lastCreatedRawToken = data.token || '';
+          el('tokLabel').value = '';
+          if (el('tokenCreatedRaw')) el('tokenCreatedRaw').textContent = lastCreatedRawToken;
+          if (el('tokenCreatedBox')) el('tokenCreatedBox').style.display = 'block';
+          await loadTokens();
+          showToast('Remote access token created');
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+
+    if (el('btnRevokeAllTokens')) {
+      el('btnRevokeAllTokens').onclick = async () => {
+        if (!confirm('Revoke ALL remote access tokens immediately?')) return;
+        try {
+          await api('/api/tokens/revoke-all', { method: 'POST' });
+          if (el('tokenCreatedBox')) el('tokenCreatedBox').style.display = 'none';
+          lastCreatedRawToken = '';
+          await loadTokens();
+          showToast('All remote tokens revoked');
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+
+    if (el('btnCopyCreatedToken')) {
+      el('btnCopyCreatedToken').onclick = async () => {
+        if (!lastCreatedRawToken) return;
+        const ok = await copyTextToClipboard(lastCreatedRawToken);
+        showToast(ok ? 'Copied token to clipboard' : 'Clipboard unavailable', !ok);
+      };
+    }
+
+    if (el('btnCopyAgentPrompt')) {
+      el('btnCopyAgentPrompt').onclick = async () => {
+        if (!lastCreatedRawToken) return;
+        const base = window.location.origin;
+        const prompt = [
+          `LlamaWatcher gateway: ${base}`,
+          `Authorization: Bearer ${lastCreatedRawToken}`,
+          `First fetch GET ${base}/llms.txt with that Bearer header (or run llamawatcher agent-guide --url ${base} --token ${lastCreatedRawToken}) to inspect your permissions and approved configs.`,
+        ].join('\n');
+        const ok = await copyTextToClipboard(prompt);
+        showToast(ok ? 'Copied agent quickstart prompt' : 'Clipboard unavailable', !ok);
       };
     }
 

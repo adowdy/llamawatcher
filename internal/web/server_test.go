@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adowdy/llamawatcher/internal/auth"
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
 	"github.com/adowdy/llamawatcher/internal/forensics"
@@ -817,5 +818,137 @@ func TestAPISecretsAndAgentContextRedaction(t *testing.T) {
 	}
 	if strings.Contains(ctxRec.Body.String(), "hf_secret_inline") || strings.Contains(ctxRec.Body.String(), "sk-inline-plain") {
 		t.Fatalf("expected inline secrets redacted in agent-context, got %s", ctxRec.Body.String())
+	}
+}
+
+func TestRemoteRolesApprovalAndLLMsTxt(t *testing.T) {
+	srv, base, configsDir := newTestServer(t)
+	if srv.Router() != nil {
+		defer srv.Router().Close()
+	}
+	authMgr, err := auth.NewManager(filepath.Join(base, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := authMgr.Middleware(srv.Handler())
+
+	// Bootstrap admin session via loopback setup.
+	setupReq := httptest.NewRequest(http.MethodPost, "/api/auth/setup", strings.NewReader(`{"username":"admin","password":"StrongAdminPassword123"}`))
+	setupReq.RemoteAddr = "127.0.0.1:4000"
+	setupRec := httptest.NewRecorder()
+	h.ServeHTTP(setupRec, setupReq)
+	if setupRec.Code != http.StatusOK {
+		t.Fatalf("setup failed: %d %s", setupRec.Code, setupRec.Body.String())
+	}
+	adminCookie := setupRec.Result().Cookies()[0]
+
+	// Create approved and unapproved configs.
+	if _, err := config.SaveRunConfigYAML(configsDir, "approved-cfg", "name: Approved Model\nmodel: a.gguf\nallow_remote_run: true\nenv:\n  HF_TOKEN: hf_super_secret\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.SaveRunConfigYAML(configsDir, "private-cfg", "name: Private Model\nmodel: b.gguf\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	obsTok, _, err := authMgr.CreateToken("obs", auth.RoleObserver, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runNoBenchTok, _, err := authMgr.CreateToken("runner-nobench", auth.RoleRunner, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runBenchTok, _, err := authMgr.CreateToken("runner-bench", auth.RoleRunner, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doAuthReq := func(method, target, tok string, cookie *http.Cookie, body string) *httptest.ResponseRecorder {
+		var rBody *strings.Reader
+		if body != "" {
+			rBody = strings.NewReader(body)
+		} else {
+			rBody = strings.NewReader("")
+		}
+		req := httptest.NewRequest(method, target, rBody)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Observer can read /llms.txt, /api/agent/env, and /api/configs (with inline secrets redacted).
+	llmsRec := doAuthReq(http.MethodGet, "/llms.txt", obsTok, nil, "")
+	if llmsRec.Code != http.StatusOK || !strings.Contains(llmsRec.Body.String(), "approved-cfg") || !strings.Contains(llmsRec.Body.String(), "[needs admin approval]") {
+		t.Fatalf("unexpected /llms.txt response: code=%d body=%s", llmsRec.Code, llmsRec.Body.String())
+	}
+	envRec := doAuthReq(http.MethodGet, "/api/agent/env", obsTok, nil, "")
+	if envRec.Code != http.StatusOK || !strings.Contains(envRec.Body.String(), `"role":"observer"`) {
+		t.Fatalf("unexpected /api/agent/env for observer: code=%d body=%s", envRec.Code, envRec.Body.String())
+	}
+	cfgsRec := doAuthReq(http.MethodGet, "/api/configs", obsTok, nil, "")
+	if cfgsRec.Code != http.StatusOK || !strings.Contains(cfgsRec.Body.String(), "private-cfg") || strings.Contains(cfgsRec.Body.String(), "hf_super_secret") {
+		t.Fatalf("observer /api/configs should see all configs with secrets redacted: code=%d body=%s", cfgsRec.Code, cfgsRec.Body.String())
+	}
+	// Observer cannot start or mutate anything.
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/runner/start", `{"id":"approved-cfg"}`},
+		{http.MethodPut, "/api/configs/approved-cfg", `{"raw_yaml":"name: hack"}`},
+		{http.MethodGet, "/api/secrets", ""},
+		{http.MethodPost, "/api/system/power", `{"action":"shutdown"}`},
+	} {
+		rec := doAuthReq(tc.method, tc.path, obsTok, nil, tc.body)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("observer %s %s expected 403, got %d (%s)", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. Runner gets 403 approval_required on private-cfg, 403 insufficient_role on config writes/settings/secrets.
+	privStart := doAuthReq(http.MethodPost, "/api/runner/start", runNoBenchTok, nil, `{"id":"private-cfg"}`)
+	if privStart.Code != http.StatusForbidden || !strings.Contains(privStart.Body.String(), "approval_required") {
+		t.Fatalf("expected 403 approval_required for private-cfg, got %d %s", privStart.Code, privStart.Body.String())
+	}
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPut, "/api/configs/approved-cfg", `{"raw_yaml":"name: hack"}`},
+		{http.MethodPost, "/api/configs/private-cfg/remote-approval", `{"allow_remote_run":true}`},
+		{http.MethodPut, "/api/settings", `{}`},
+		{http.MethodPost, "/api/secrets/engine_api_key/generate", ""},
+		{http.MethodPost, "/api/models/download", `{}`},
+		{http.MethodPost, "/api/bench/run", `{"suite_id":"smoke"}`}, // runNoBenchTok has allow_bench=false
+	} {
+		rec := doAuthReq(tc.method, tc.path, runNoBenchTok, nil, tc.body)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("runner(nobench) %s %s expected 403, got %d (%s)", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Runner with allow_bench=true passes role gate on /api/bench/run (reaches 400 no active healthy config).
+	benchRec := doAuthReq(http.MethodPost, "/api/bench/run", runBenchTok, nil, `{"suite_id":"smoke"}`)
+	if benchRec.Code != http.StatusBadRequest {
+		t.Fatalf("runner(bench) /api/bench/run expected 400 (no healthy config), got %d %s", benchRec.Code, benchRec.Body.String())
+	}
+
+	// Runner passes approval gate for approved-cfg (reaches launch check 400 instead of 403).
+	appStart := doAuthReq(http.MethodPost, "/api/runner/start", runBenchTok, nil, `{"id":"approved-cfg"}`)
+	if appStart.Code == http.StatusForbidden {
+		t.Fatalf("expected approved-cfg to pass remote approval gate, got 403: %s", appStart.Body.String())
+	}
+
+	// Admin cookie flips approval on private-cfg -> runner now passes approval gate too.
+	approveRec := doAuthReq(http.MethodPost, "/api/configs/private-cfg/remote-approval", "", adminCookie, `{"allow_remote_run":true}`)
+	if approveRec.Code != http.StatusOK || !strings.Contains(approveRec.Body.String(), `"allow_remote_run":true`) {
+		t.Fatalf("admin remote-approval failed: %d %s", approveRec.Code, approveRec.Body.String())
+	}
+	nowAppStart := doAuthReq(http.MethodPost, "/api/runner/start", runBenchTok, nil, `{"id":"private-cfg"}`)
+	if nowAppStart.Code == http.StatusForbidden {
+		t.Fatalf("expected newly approved private-cfg to pass approval gate, got 403: %s", nowAppStart.Body.String())
 	}
 }

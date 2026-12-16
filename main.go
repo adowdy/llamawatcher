@@ -19,6 +19,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/auth"
 	"github.com/adowdy/llamawatcher/internal/autostart"
 	"github.com/adowdy/llamawatcher/internal/bench"
+	"github.com/adowdy/llamawatcher/internal/cli"
 	"github.com/adowdy/llamawatcher/internal/config"
 	"github.com/adowdy/llamawatcher/internal/forensics"
 	"github.com/adowdy/llamawatcher/internal/instance"
@@ -30,6 +31,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && cli.IsSubcommand(os.Args[1]) {
+		os.Exit(cli.Run(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	homeFlag := flag.String("home", "", "Override LlamaWatcher home directory (defaults to LLAMAWATCHER_HOME or OS app data folder)")
 	configsFlag := flag.String("configs", "", "Override path to active run configs directory (defaults to persisted OS config folder)")
 	portFlag := flag.Int("port", 0, "Override dashboard HTTP port")

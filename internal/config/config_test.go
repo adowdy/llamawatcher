@@ -110,3 +110,29 @@ func TestCheckPortInUse(t *testing.T) {
 		t.Fatalf("expected CheckPortInUse false after listener closed on port %d", port)
 	}
 }
+
+func TestSetAllowRemoteRunYAML(t *testing.T) {
+	dir := t.TempDir()
+	raw := "# Keep this comment\nname: Test Model\nmodel: model.gguf\nport: 8080\n"
+	rc, err := SaveRunConfigYAML(dir, "test-model", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rc.AllowRemoteRun {
+		t.Fatal("expected AllowRemoteRun default false")
+	}
+	updated, err := SetAllowRemoteRunYAML(dir, "test-model", true)
+	if err != nil {
+		t.Fatalf("SetAllowRemoteRunYAML(true): %v", err)
+	}
+	if !updated.AllowRemoteRun || !strings.Contains(updated.RawYAML, "# Keep this comment") {
+		t.Fatalf("expected AllowRemoteRun=true and preserved comment, got:\n%s", updated.RawYAML)
+	}
+	disabled, err := SetAllowRemoteRunYAML(dir, "test-model", false)
+	if err != nil {
+		t.Fatalf("SetAllowRemoteRunYAML(false): %v", err)
+	}
+	if disabled.AllowRemoteRun {
+		t.Fatal("expected AllowRemoteRun=false after disable")
+	}
+}

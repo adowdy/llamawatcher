@@ -49,9 +49,11 @@ type Manager struct {
 	mu            sync.Mutex
 	credPath      string
 	sessionsPath  string
+	tokensPath    string
 	setupRequired bool
 	creds         credentialsFile
 	sessions      map[string]sessionEntry // sha256(token) -> sessionEntry
+	tokens        map[string]tokenRecord  // sha256(rawToken) -> tokenRecord
 	attempts      map[string]*attemptBucket
 	v1Authorizer  func(*http.Request) bool
 }
@@ -73,7 +75,9 @@ func NewManager(dataDir string) (*Manager, error) {
 	m := &Manager{
 		credPath:     filepath.Join(dataDir, "auth.json"),
 		sessionsPath: filepath.Join(dataDir, "sessions.json"),
+		tokensPath:   filepath.Join(dataDir, "tokens.json"),
 		sessions:     make(map[string]sessionEntry),
+		tokens:       make(map[string]tokenRecord),
 		attempts:     make(map[string]*attemptBucket),
 	}
 
@@ -90,6 +94,7 @@ func NewManager(dataDir string) (*Manager, error) {
 		}
 	}
 	_ = m.loadSessions()
+	_ = m.loadTokens()
 	return m, nil
 }
 
@@ -405,6 +410,10 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
+		if m.handleTokenRoutes(w, r) {
+			return
+		}
+
 		if strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/v1" {
 			if _, ok := m.validateRequest(r); !ok {
 				m.mu.Lock()
@@ -417,8 +426,15 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 			}
 		}
 
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			if _, ok := m.validateRequest(r); !ok {
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/llms.txt" {
+			if ent, ok := m.validateRequest(r); ok {
+				r = r.WithContext(WithPrincipal(r.Context(), Principal{
+					Role:     RoleAdmin,
+					Username: ent.Username,
+				}))
+			} else if p, ok := m.ValidateBearerToken(r); ok {
+				r = r.WithContext(WithPrincipal(r.Context(), p))
+			} else {
 				writeAuthError(w, http.StatusUnauthorized, "authentication required")
 				return
 			}

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -49,9 +50,10 @@ type RunConfig struct {
 	Description string            `yaml:"description" json:"description"`
 	RuntimeDir  string            `yaml:"runtime_dir" json:"runtime_dir"`
 	Binary      string            `yaml:"binary" json:"binary"`
-	Priority    string            `yaml:"priority" json:"priority"`
-	AutoRestart bool              `yaml:"auto_restart" json:"auto_restart"`
-	HealthPath  string            `yaml:"health_path" json:"health_path"`
+	Priority       string            `yaml:"priority" json:"priority"`
+	AutoRestart    bool              `yaml:"auto_restart" json:"auto_restart"`
+	AllowRemoteRun bool              `yaml:"allow_remote_run,omitempty" json:"allow_remote_run"`
+	HealthPath     string            `yaml:"health_path" json:"health_path"`
 	Env         map[string]string `yaml:"env" json:"env"`
 	Host        string            `yaml:"host" json:"host"`
 	Port        int               `yaml:"port" json:"port"`
@@ -268,6 +270,66 @@ func SaveRunConfigYAML(configsDir, id, rawYAML string) (RunConfig, error) {
 	rc.FileName = filepath.Base(target)
 	rc.FilePath = target
 	return rc, nil
+}
+
+// SetAllowRemoteRunYAML toggles allow_remote_run in configsDir/<id>.yaml while preserving YAML comments.
+func SetAllowRemoteRunYAML(configsDir, id string, allow bool) (RunConfig, error) {
+	if err := ValidateID(id); err != nil {
+		return RunConfig{}, err
+	}
+	target := filepath.Join(configsDir, id+".yaml")
+	if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
+		ymlTarget := filepath.Join(configsDir, id+".yml")
+		if _, ymlErr := os.Stat(ymlTarget); ymlErr == nil {
+			target = ymlTarget
+		}
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		return RunConfig{}, fmt.Errorf("read %s: %w", target, err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return RunConfig{}, fmt.Errorf("parse %s: %w", target, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return RunConfig{}, fmt.Errorf("invalid YAML document in %s", target)
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return RunConfig{}, fmt.Errorf("expected top-level YAML mapping in %s", target)
+	}
+
+	foundIdx := -1
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "allow_remote_run" {
+			foundIdx = i
+			break
+		}
+	}
+	if allow {
+		if foundIdx >= 0 {
+			root.Content[foundIdx+1].Kind = yaml.ScalarNode
+			root.Content[foundIdx+1].Tag = "!!bool"
+			root.Content[foundIdx+1].Value = "true"
+		} else {
+			keyNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "allow_remote_run"}
+			valNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"}
+			root.Content = append(root.Content, keyNode, valNode)
+		}
+	} else if foundIdx >= 0 {
+		root.Content = append(root.Content[:foundIdx], root.Content[foundIdx+2:]...)
+	}
+
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return RunConfig{}, fmt.Errorf("encode %s: %w", target, err)
+	}
+	_ = enc.Close()
+
+	return SaveRunConfigYAML(configsDir, id, buf.String())
 }
 
 // BuildCommand resolves runtime paths, CLI flags, environment overrides, and validation warnings.
