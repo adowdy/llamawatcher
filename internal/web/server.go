@@ -234,6 +234,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/bench/suites", s.handleBenchSuites)
 	mux.HandleFunc("POST /api/bench/suites/reload", s.handleBenchReloadSuites)
+	mux.HandleFunc("POST /api/bench/suites", s.handleCreateCustomSuite)
+	mux.HandleFunc("PUT /api/bench/suites/{id}", s.handleSaveCustomSuite)
+	mux.HandleFunc("DELETE /api/bench/suites/{id}", s.handleDeleteCustomSuite)
 	mux.HandleFunc("GET /api/bench/state", s.handleBenchState)
 	mux.HandleFunc("POST /api/bench/run", s.handleBenchRun)
 	mux.HandleFunc("POST /api/bench/cancel", s.handleBenchCancel)
@@ -1112,6 +1115,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		s.manager.UpdateAppConfig(s.appCfg)
 	}
 	s.mu.Unlock()
+	if s.bench != nil && updated.SuitesDir != "" {
+		_ = s.bench.SetSuitesDir(updated.SuitesDir)
+	}
 	s.notifySettingsChanged()
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -1488,24 +1494,115 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
-func (s *Server) handleBenchSuites(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) buildSuitesResponse() map[string]any {
 	if s.bench == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"suites": []any{}})
-		return
+		return map[string]any{
+			"suites":       []any{},
+			"warnings":     []any{},
+			"custom_files": []any{},
+			"suites_dir":   "",
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"suites": s.bench.ListSuites()})
+	dir := s.bench.SuitesDir()
+	files, _ := bench.ListCustomSuiteFiles(dir)
+	return map[string]any{
+		"suites":       s.bench.ListSuites(),
+		"warnings":     s.bench.SuiteWarnings(),
+		"custom_files": files,
+		"suites_dir":   dir,
+	}
+}
+
+func (s *Server) handleBenchSuites(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.buildSuitesResponse())
 }
 
 func (s *Server) handleBenchReloadSuites(w http.ResponseWriter, _ *http.Request) {
 	if s.bench == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"suites": []any{}})
+		writeJSON(w, http.StatusOK, s.buildSuitesResponse())
 		return
 	}
 	if err := s.bench.ReloadSuites(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"suites": s.bench.ListSuites()})
+	writeJSON(w, http.StatusOK, s.buildSuitesResponse())
+}
+
+func (s *Server) handleCreateCustomSuite(w http.ResponseWriter, r *http.Request) {
+	if s.bench == nil {
+		writeError(w, http.StatusServiceUnavailable, "benchmark manager not initialized")
+		return
+	}
+	var body struct {
+		ID      string `json:"id"`
+		RawYAML string `json:"raw_yaml"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	id := strings.TrimSpace(body.ID)
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "missing suite id")
+		return
+	}
+	dir := s.bench.SuitesDir()
+	for _, ext := range []string{".yaml", ".yml"} {
+		if _, err := os.Stat(filepath.Join(dir, id+ext)); err == nil {
+			writeError(w, http.StatusConflict, fmt.Sprintf("custom suite %q already exists", id))
+			return
+		}
+	}
+	saved, err := bench.SaveCustomSuiteYAML(dir, id, body.RawYAML)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.bench.ReloadSuites()
+	resp := s.buildSuitesResponse()
+	resp["saved"] = saved
+	writeJSON(w, http.StatusCreated, resp)
+}
+
+func (s *Server) handleSaveCustomSuite(w http.ResponseWriter, r *http.Request) {
+	if s.bench == nil {
+		writeError(w, http.StatusServiceUnavailable, "benchmark manager not initialized")
+		return
+	}
+	id := r.PathValue("id")
+	var body struct {
+		RawYAML string `json:"raw_yaml"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	saved, err := bench.SaveCustomSuiteYAML(s.bench.SuitesDir(), id, body.RawYAML)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.bench.ReloadSuites()
+	resp := s.buildSuitesResponse()
+	resp["saved"] = saved
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleDeleteCustomSuite(w http.ResponseWriter, r *http.Request) {
+	if s.bench == nil {
+		writeError(w, http.StatusServiceUnavailable, "benchmark manager not initialized")
+		return
+	}
+	id := r.PathValue("id")
+	if err := bench.DeleteCustomSuiteFile(s.bench.SuitesDir(), id); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.bench.ReloadSuites()
+	resp := s.buildSuitesResponse()
+	resp["deleted"] = id
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleBenchState(w http.ResponseWriter, _ *http.Request) {

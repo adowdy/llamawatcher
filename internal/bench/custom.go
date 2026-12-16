@@ -3,6 +3,7 @@ package bench
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -13,8 +14,27 @@ import (
 	"strings"
 	"time"
 
+	"github.com/adowdy/llamawatcher/internal/config"
 	"gopkg.in/yaml.v3"
 )
+
+// SuiteWarning describes a non-fatal YAML load/validation error for a file in suites/.
+type SuiteWarning struct {
+	ID    string `json:"id,omitempty"`
+	File  string `json:"file"`
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+// CustomSuiteFile represents a custom YAML file in suites/ with its raw source and parse status.
+type CustomSuiteFile struct {
+	ID      string `json:"id"`
+	File    string `json:"file"`
+	Path    string `json:"path"`
+	Valid   bool   `json:"valid"`
+	Error   string `json:"error,omitempty"`
+	RawYAML string `json:"raw_yaml"`
+}
 
 // CustomSuiteSpec defines a user-authored YAML benchmark suite under suites/.
 type CustomSuiteSpec struct {
@@ -56,19 +76,21 @@ type CustomYAMLSuite struct {
 	spec CustomSuiteSpec
 }
 
-func LoadCustomSuitesFromDir(suitesDir string) ([]Suite, error) {
+// LoadCustomSuitesFromDir loads valid YAML suites while surfacing per-file parse errors as warnings instead of aborting valid siblings.
+func LoadCustomSuitesFromDir(suitesDir string) ([]Suite, []SuiteWarning, error) {
 	if suitesDir == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	entries, err := os.ReadDir(suitesDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, fmt.Errorf("read suites dir %s: %w", suitesDir, err)
+		return nil, nil, fmt.Errorf("read suites dir %s: %w", suitesDir, err)
 	}
 
 	var out []Suite
+	var warnings []SuiteWarning
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -82,27 +104,30 @@ func LoadCustomSuitesFromDir(suitesDir string) ([]Suite, error) {
 			continue
 		}
 		fullPath := filepath.Join(suitesDir, name)
-		s, err := LoadCustomSuiteFile(fullPath)
-		if err != nil {
-			return nil, err
+		s, lerr := LoadCustomSuiteFile(fullPath)
+		if lerr != nil {
+			baseID := strings.TrimSuffix(name, filepath.Ext(name))
+			warnings = append(warnings, SuiteWarning{
+				ID:    baseID,
+				File:  name,
+				Path:  fullPath,
+				Error: lerr.Error(),
+			})
+			continue
 		}
 		out = append(out, s)
 	}
-	return out, nil
+	return out, warnings, nil
 }
 
-func LoadCustomSuiteFile(path string) (*CustomYAMLSuite, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read suite %s: %w", path, err)
-	}
+// ParseCustomSuiteYAML parses and validates raw YAML text into a runnable CustomYAMLSuite.
+func ParseCustomSuiteYAML(rawYAML, fallbackID string) (*CustomYAMLSuite, error) {
 	var spec CustomSuiteSpec
-	if err := yaml.Unmarshal(data, &spec); err != nil {
-		return nil, fmt.Errorf("parse suite %s: %w", path, err)
+	if err := yaml.Unmarshal([]byte(rawYAML), &spec); err != nil {
+		return nil, fmt.Errorf("YAML parse error: %w", err)
 	}
-	baseID := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	if strings.TrimSpace(spec.ID) == "" {
-		spec.ID = baseID
+		spec.ID = fallbackID
 	}
 	if strings.TrimSpace(spec.Name) == "" {
 		spec.Name = spec.ID
@@ -114,7 +139,7 @@ func LoadCustomSuiteFile(path string) (*CustomYAMLSuite, error) {
 		spec.EstimatedDuration = fmt.Sprintf("~%ds", max(10, len(spec.Tasks)*15))
 	}
 	if len(spec.Tasks) == 0 {
-		return nil, fmt.Errorf("suite %s has no tasks", path)
+		return nil, fmt.Errorf("suite %q has no tasks", fallbackID)
 	}
 	for i := range spec.Tasks {
 		t := &spec.Tasks[i]
@@ -146,10 +171,110 @@ func LoadCustomSuiteFile(path string) (*CustomYAMLSuite, error) {
 			t.Temperature = ptrFloat(0.0)
 		}
 		if strings.TrimSpace(t.Prompt) == "" {
-			return nil, fmt.Errorf("suite %s task %q has empty prompt", path, t.ID)
+			return nil, fmt.Errorf("task %q has empty prompt", t.ID)
 		}
 	}
 	return &CustomYAMLSuite{spec: spec}, nil
+}
+
+func LoadCustomSuiteFile(path string) (*CustomYAMLSuite, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read suite %s: %w", path, err)
+	}
+	baseID := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	s, err := ParseCustomSuiteYAML(string(data), baseID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	return s, nil
+}
+
+// ListCustomSuiteFiles returns all *.yaml/*.yml files in suitesDir along with parse status and raw YAML content.
+func ListCustomSuiteFiles(suitesDir string) ([]CustomSuiteFile, error) {
+	if suitesDir == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(suitesDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []CustomSuiteFile
+	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), "_") {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+		fullPath := filepath.Join(suitesDir, e.Name())
+		data, rerr := os.ReadFile(fullPath)
+		id := strings.TrimSuffix(e.Name(), ext)
+		item := CustomSuiteFile{
+			ID:      id,
+			File:    e.Name(),
+			Path:    fullPath,
+			Valid:   true,
+			RawYAML: string(data),
+		}
+		if rerr != nil {
+			item.Valid = false
+			item.Error = rerr.Error()
+		} else if _, perr := ParseCustomSuiteYAML(item.RawYAML, id); perr != nil {
+			item.Valid = false
+			item.Error = perr.Error()
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// SaveCustomSuiteYAML validates rawYAML as a custom suite and writes it to suites/<id>.yaml (preserving existing .yml extension if present).
+func SaveCustomSuiteYAML(suitesDir, id, rawYAML string) (CustomSuiteFile, error) {
+	if err := config.ValidateID(id); err != nil {
+		return CustomSuiteFile{}, err
+	}
+	if _, err := ParseCustomSuiteYAML(rawYAML, id); err != nil {
+		return CustomSuiteFile{}, err
+	}
+	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
+		return CustomSuiteFile{}, err
+	}
+	target := filepath.Join(suitesDir, id+".yaml")
+	ymlPath := filepath.Join(suitesDir, id+".yml")
+	if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
+		if _, err2 := os.Stat(ymlPath); err2 == nil {
+			target = ymlPath
+		}
+	}
+	if err := os.WriteFile(target, []byte(rawYAML), 0o644); err != nil {
+		return CustomSuiteFile{}, err
+	}
+	return CustomSuiteFile{
+		ID:      id,
+		File:    filepath.Base(target),
+		Path:    target,
+		Valid:   true,
+		RawYAML: rawYAML,
+	}, nil
+}
+
+// DeleteCustomSuiteFile removes suites/<id>.yaml or suites/<id>.yml safely.
+func DeleteCustomSuiteFile(suitesDir, id string) error {
+	if err := config.ValidateID(id); err != nil {
+		return err
+	}
+	for _, ext := range []string{".yaml", ".yml"} {
+		p := filepath.Join(suitesDir, id+ext)
+		if _, err := os.Stat(p); err == nil {
+			return os.Remove(p)
+		}
+	}
+	return fmt.Errorf("custom suite %q not found", id)
 }
 
 func (c *CustomYAMLSuite) Info() SuiteInfo {
