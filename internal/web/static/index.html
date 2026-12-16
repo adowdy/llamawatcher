@@ -737,9 +737,7 @@
         overflow-x: hidden;
       }
       header {
-        position: sticky;
-        top: 0;
-        z-index: 60;
+        position: static;
         flex-direction: column;
         align-items: stretch;
         gap: 8px;
@@ -874,6 +872,10 @@
       .modal-backdrop { padding: 10px; align-items: center; }
       .modal-card { padding: 14px; max-height: calc(100dvh - 20px); }
       .form-field input, select.ui-select { font-size: 16px; }
+    }
+
+    @media (hover: none), (pointer: coarse) {
+      .yaml-tooltip { display: none !important; }
     }
   </style>
 </head>
@@ -1449,6 +1451,32 @@
       t._timer = setTimeout(() => t.classList.remove('show'), 2600);
     }
 
+    async function copyTextToClipboard(text) {
+      if (!text) return false;
+      if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (_) {}
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch (_) {
+        ok = false;
+      }
+      document.body.removeChild(ta);
+      return ok;
+    }
+
     async function api(url, opts = {}) {
       const res = await fetch(url, {
         headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
@@ -2018,6 +2046,9 @@
       }
 
       ta.addEventListener('mousemove', (ev) => {
+        if (window.matchMedia && window.matchMedia('(hover: none)').matches) {
+          return;
+        }
         const rect = ta.getBoundingClientRect();
         const cs = getComputedStyle(ta);
         const padTop = parseFloat(cs.paddingTop) || 12;
@@ -2615,8 +2646,8 @@
     el('btnCopyCmd').onclick = async () => {
       const text = el('previewCmd').textContent;
       if (!text) return;
-      await navigator.clipboard.writeText(text);
-      showToast('Copied CLI command');
+      const ok = await copyTextToClipboard(text);
+      showToast(ok ? 'Copied CLI command' : 'Clipboard unavailable on this browser', !ok);
     };
 
     function applyLogsCollapsed(collapsed) {
@@ -3292,12 +3323,8 @@
           </div>
         `;
         row.querySelector('[data-copy-rt]').onclick = async () => {
-          try {
-            await navigator.clipboard.writeText(rt.path);
-            showToast('Copied runtime path — paste into runtime_dir in any config');
-          } catch (_) {
-            showToast(rt.path);
-          }
+          const ok = await copyTextToClipboard(rt.path);
+          showToast(ok ? 'Copied runtime path — paste into runtime_dir in any config' : rt.path);
         };
         row.querySelector('[data-open-rt]').onclick = async () => {
           try {
