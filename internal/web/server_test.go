@@ -641,3 +641,48 @@ func TestAPICustomSuiteCRUDAndWarnings(t *testing.T) {
 		t.Fatalf("DELETE /api/bench/suites/broken status=%d body=%s", delRec.Code, delRec.Body.String())
 	}
 }
+
+func TestAPIOnboardingLifecycle(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	h := srv.Handler()
+
+	rec := doJSONReq(t, h, http.MethodGet, "/api/onboarding/status", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/onboarding/status status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var st struct {
+		Completed    bool `json:"completed"`
+		HasConfigs   bool `json:"has_configs"`
+		StarterModel struct {
+			Repo string `json:"repo"`
+		} `json:"starter_model"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Completed || st.HasConfigs || st.StarterModel.Repo == "" {
+		t.Fatalf("unexpected initial onboarding status: %+v", st)
+	}
+
+	compRec := doJSONReq(t, h, http.MethodPost, "/api/onboarding/complete", nil)
+	if compRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/onboarding/complete status=%d", compRec.Code)
+	}
+	if err := json.Unmarshal(doJSONReq(t, h, http.MethodGet, "/api/onboarding/status", nil).Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Completed {
+		t.Fatal("expected onboarding completed=true")
+	}
+
+	resetRec := doJSONReq(t, h, http.MethodPost, "/api/onboarding/reset", nil)
+	if resetRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/onboarding/reset status=%d", resetRec.Code)
+	}
+	if err := json.Unmarshal(doJSONReq(t, h, http.MethodGet, "/api/onboarding/status", nil).Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Completed {
+		t.Fatal("expected onboarding completed=false after reset")
+	}
+}
