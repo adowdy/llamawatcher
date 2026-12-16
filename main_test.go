@@ -26,3 +26,15 @@ func TestResolveStartupConfigIDPrecedence(t *testing.T) {
 		t.Fatalf("expected empty when neither auto-start nor WasRunning is active, got %q", got)
 	}
 }
+
+func TestShouldOpenBrowserOnLaunch(t *testing.T) {
+	if !shouldOpenBrowserOnLaunch(false, false) {
+		t.Fatal("expected normal launch to open browser")
+	}
+	if shouldOpenBrowserOnLaunch(true, false) {
+		t.Fatal("expected --autostart launch to stay quiet")
+	}
+	if shouldOpenBrowserOnLaunch(false, true) {
+		t.Fatal("expected --no-browser launch to skip opening browser")
+	}
+}

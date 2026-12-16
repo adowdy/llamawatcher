@@ -1,11 +1,11 @@
 # LlamaWatcher
 
-Lightweight Windows system-tray launcher, web dashboard, and benchmark runner for `llama.cpp` (`llama-server`), built in Go for easy Linux portability.
+Lightweight Windows system-tray launcher, web dashboard, and benchmark runner for `llama.cpp` (`llama-server`), built in Go.
 
 ## Features
 
-- **Easy-to-edit YAML run configs** stored in an OS-friendly config folder (`%APPDATA%\LlamaWatcher\configs` on Windows, `~/.config/llamawatcher/configs` on Linux, `~/Library/Application Support/LlamaWatcher/configs` on macOS — see `configs/examples/` for starter templates).
-- **Per-config `runtime_dir`** so you can point different configs at different `llama.cpp` builds/folders side-by-side.
+- **Easy-to-edit YAML run configs** that work out of the box across all major platforms (Windows, Linux, and macOS).
+- **Built-in runtime & model management**: easily pull inference runtimes and models from the dashboard and pair them with simple, side-by-side YAML run configs.
 - **Flexible `args` map**: any `llama-server` flag works out of the box (scalars, booleans, single-dash flags like `-ngl`, and repeated flags like `override-tensor`).
 - **Live CLI preview & YAML editor** in the browser dashboard (`http://127.0.0.1:7860`).
 - **Process supervision & clean teardown** (Windows Job Objects + `BelowNormal` priority support; Linux `Setpgid` support).

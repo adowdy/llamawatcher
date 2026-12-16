@@ -1335,33 +1335,32 @@
         <div class="bench-card" id="secretsSettingsCard">
           <div class="pane-top">
             <div>
-              <div class="pane-title">Engine API Key &amp; Secrets</div>
-              <div id="secretsStatusMeta" class="status-meta" style="white-space:normal;">Keep credentials out of shareable YAML files using <code>${secret:engine_api_key}</code> or <code>${secret_file:engine_api_key}</code> (stored locally with <code>0600</code> permissions).</div>
-            </div>
-            <div class="pane-actions">
-              <span id="engineKeyBadge" class="badge">Not set</span>
-              <button id="btnRevealEngineKey" type="button" class="small">Reveal &amp; Copy</button>
-              <button id="btnGenerateEngineKey" type="button" class="primary small">Generate / Rotate Key</button>
+              <div class="pane-title">Secrets &amp; API Keys</div>
+              <div id="secretsStatusMeta" class="status-meta" style="white-space:normal;">Store reusable credentials here so your YAML run configs stay clean and shareable. Reference any secret in YAML with <code>${secret:name}</code> (env vars or string flags) or <code>${secret_file:name}</code> (file flags like <code>api-key-file</code>).</div>
             </div>
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
-            <span class="status-meta">YAML placeholders:</span>
-            <button id="btnCopySecretFileSnippet" type="button" class="small" title="Copy api-key-file placeholder">Copy <code>api-key-file: ${secret_file:engine_api_key}</code></button>
-            <button id="btnCopySecretEnvSnippet" type="button" class="small" title="Copy env LLAMA_API_KEY placeholder">Copy <code>LLAMA_API_KEY: ${secret:engine_api_key}</code></button>
-          </div>
-          <div id="engineKeyRevealBox" style="display:none;margin-top:8px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);font-family:var(--mono);font-size:12px;word-break:break-all;"></div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:12px;">
-            <div class="form-field" style="flex:0 1 180px;">
-              <label for="secretNewName">Secret Name</label>
-              <input id="secretNewName" type="text" placeholder="hf_token" style="font-family:var(--mono);" />
+          <div id="secretsListMeta" style="margin-top:10px;display:flex;flex-direction:column;gap:6px;"></div>
+          <div id="secretRevealWrap" style="display:none;margin-top:10px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+              <span id="secretRevealLabel" class="status-meta">Revealed value — click to select:</span>
+              <button id="btnHideRevealedSecret" type="button" class="small">Hide</button>
             </div>
-            <div class="form-field" style="flex:1 1 220px;">
-              <label for="secretNewValue">Secret Value</label>
-              <input id="secretNewValue" type="password" placeholder="Stored in data/secrets.json (0600)" />
-            </div>
-            <button id="btnSaveSecret" type="button" class="small" style="margin-bottom:2px;">Save Secret</button>
+            <div id="engineKeyRevealBox" title="Click to select value" style="font-family:var(--mono);font-size:12px;word-break:break-all;cursor:text;user-select:all;"></div>
           </div>
-          <div id="secretsListMeta" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
+          <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
+            <div class="status-meta" style="white-space:normal;margin-bottom:8px;">Add custom secret substitutions (for example <code>hf_token</code> for gated models or custom engine keys), then paste <code>${secret:name}</code> or <code>${secret_file:name}</code> into any YAML config.</div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;">
+              <div class="form-field" style="flex:0 1 180px;">
+                <label for="secretNewName">Secret Name</label>
+                <input id="secretNewName" type="text" placeholder="e.g. hf_token" style="font-family:var(--mono);" />
+              </div>
+              <div class="form-field" style="flex:1 1 220px;">
+                <label for="secretNewValue">Secret Value</label>
+                <input id="secretNewValue" type="password" placeholder="Enter secret value" />
+              </div>
+              <button id="btnSaveSecret" type="button" class="small" style="margin-bottom:2px;">Save Secret</button>
+            </div>
+          </div>
         </div>
 
         <div class="bench-card" id="remoteTokensCard">
@@ -5008,89 +5007,125 @@ tasks:
       setAuthUI(false, false, false);
     };
 
+    function showRevealedSecret(name, value) {
+      const wrap = el('secretRevealWrap');
+      const lbl = el('secretRevealLabel');
+      const box = el('engineKeyRevealBox');
+      if (lbl) lbl.textContent = `Revealed ${name} — click value to select:`;
+      if (box) box.textContent = value || '';
+      if (wrap) wrap.style.display = 'block';
+    }
+
+    function hideRevealedSecret() {
+      if (el('secretRevealWrap')) el('secretRevealWrap').style.display = 'none';
+      if (el('engineKeyRevealBox')) el('engineKeyRevealBox').textContent = '';
+    }
+
+    if (el('btnHideRevealedSecret')) {
+      el('btnHideRevealedSecret').onclick = hideRevealedSecret;
+    }
+
     async function loadSecrets() {
       try {
         const data = await api('/api/secrets');
-        const hasKey = !!data.has_engine_api_key;
-        const badge = el('engineKeyBadge');
-        if (badge) {
-          badge.textContent = hasKey ? 'Configured' : 'Not set';
-          badge.className = hasKey ? 'badge ok' : 'badge';
-        }
+        const hasEngineKey = !!data.has_engine_api_key;
+        const customNames = (data.names || []).filter((n) => n !== 'engine_api_key').sort();
+        const rows = [
+          { name: 'engine_api_key', isDefault: true, configured: hasEngineKey, hint: 'Inference endpoint & /v1 router key' },
+          ...customNames.map((n) => ({ name: n, isDefault: false, configured: true, hint: 'Custom YAML substitution' })),
+        ];
         const listEl = el('secretsListMeta');
-        if (listEl) {
-          const names = data.names || [];
-          if (names.length === 0) {
-            listEl.innerHTML = '<span class="status-meta">No named secrets saved yet.</span>';
-          } else {
-            listEl.innerHTML = names.map((n) => `
-              <span class="badge" style="display:inline-flex;align-items:center;gap:6px;">
-                <code>\${secret:${escapeHtml(n)}}</code>
-                <button type="button" class="small" data-del-secret="${escapeHtml(n)}" style="padding:1px 5px;font-size:11px;">×</button>
-              </span>
-            `).join('');
-            listEl.querySelectorAll('[data-del-secret]').forEach((btn) => {
-              btn.onclick = async () => {
-                const name = btn.getAttribute('data-del-secret');
-                try {
-                  await api(`/api/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' });
-                  if (name === 'engine_api_key' && el('engineKeyRevealBox')) {
-                    el('engineKeyRevealBox').style.display = 'none';
-                  }
-                  await loadSecrets();
-                  showToast(`Removed secret ${name}`);
-                } catch (e) { showToast(e.message, true); }
-              };
-            });
-          }
-        }
+        if (!listEl) return;
+
+        listEl.innerHTML = rows.map((r) => {
+          const defaultTag = r.isDefault ? '<span class="badge">default</span>' : '';
+          const statusTag = r.isDefault
+            ? `<span class="badge ${r.configured ? 'ok' : ''}">${r.configured ? 'Configured' : 'Not set'}</span>`
+            : '';
+          const strSnippet = `\${secret:${r.name}}`;
+          const fileSnippet = `\${secret_file:${r.name}}`;
+          const genBtn = r.isDefault
+            ? '<button type="button" class="primary small" data-gen-engine-key="1">Generate / Rotate</button>'
+            : '';
+          const revealDisabled = r.configured ? '' : 'disabled';
+          const delBtn = r.configured
+            ? `<button type="button" class="danger small" data-del-secret="${escapeHtml(r.name)}">Delete</button>`
+            : '';
+          return `
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;">
+              <div style="min-width:180px;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <code style="font-size:13px;font-weight:600;">${escapeHtml(r.name)}</code>
+                  ${defaultTag}${statusTag}
+                </div>
+                <div class="status-meta">${escapeHtml(r.hint)}</div>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+                <button type="button" class="small" data-copy-snippet="${escapeHtml(strSnippet)}" title="Copy env or string-flag placeholder"><code>${escapeHtml(strSnippet)}</code></button>
+                <button type="button" class="small" data-copy-snippet="${escapeHtml(fileSnippet)}" title="Copy file-flag placeholder (e.g. api-key-file)"><code>${escapeHtml(fileSnippet)}</code></button>
+                ${genBtn}
+                <button type="button" class="small" data-reveal-secret="${escapeHtml(r.name)}" ${revealDisabled}>Reveal &amp; Copy</button>
+                ${delBtn}
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        listEl.querySelectorAll('[data-copy-snippet]').forEach((btn) => {
+          btn.onclick = async () => {
+            const snippet = btn.getAttribute('data-copy-snippet') || '';
+            const ok = await copyTextToClipboard(snippet);
+            showToast(ok ? `Copied ${snippet}` : 'Clipboard unavailable', !ok);
+          };
+        });
+
+        listEl.querySelectorAll('[data-gen-engine-key]').forEach((btn) => {
+          btn.onclick = async () => {
+            try {
+              const res = await api('/api/secrets/engine_api_key/generate', { method: 'POST' });
+              showRevealedSecret('engine_api_key', res.value || '');
+              const ok = await copyTextToClipboard(res.value || '');
+              await loadSecrets();
+              showToast(ok ? 'Generated new engine API key and copied to clipboard' : 'Generated new engine API key');
+            } catch (e) { showToast(e.message, true); }
+          };
+        });
+
+        listEl.querySelectorAll('[data-reveal-secret]').forEach((btn) => {
+          btn.onclick = async () => {
+            const name = btn.getAttribute('data-reveal-secret');
+            try {
+              const res = await api(`/api/secrets/${encodeURIComponent(name)}/reveal`);
+              showRevealedSecret(name, res.value || '');
+              const ok = await copyTextToClipboard(res.value || '');
+              showToast(ok ? `Copied ${name} to clipboard` : `Revealed ${name}`);
+            } catch (e) { showToast(e.message, true); }
+          };
+        });
+
+        listEl.querySelectorAll('[data-del-secret]').forEach((btn) => {
+          btn.onclick = async () => {
+            const name = btn.getAttribute('data-del-secret');
+            try {
+              await api(`/api/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' });
+              hideRevealedSecret();
+              await loadSecrets();
+              showToast(`Removed secret ${name}`);
+            } catch (e) { showToast(e.message, true); }
+          };
+        });
       } catch (_) {}
     }
 
-    if (el('btnGenerateEngineKey')) {
-      el('btnGenerateEngineKey').onclick = async () => {
-        try {
-          const data = await api('/api/secrets/engine_api_key/generate', { method: 'POST' });
-          const box = el('engineKeyRevealBox');
-          if (box) {
-            box.textContent = `engine_api_key = ${data.value}`;
-            box.style.display = 'block';
-          }
-          const ok = await copyTextToClipboard(data.value || '');
-          await loadSecrets();
-          showToast(ok ? 'Generated new engine API key and copied to clipboard' : 'Generated new engine API key');
-        } catch (e) { showToast(e.message, true); }
-      };
-    }
-
-    if (el('btnRevealEngineKey')) {
-      el('btnRevealEngineKey').onclick = async () => {
-        try {
-          const data = await api('/api/secrets/engine_api_key/reveal');
-          const box = el('engineKeyRevealBox');
-          if (box) {
-            box.textContent = `engine_api_key = ${data.value}`;
-            box.style.display = 'block';
-          }
-          const ok = await copyTextToClipboard(data.value || '');
-          showToast(ok ? 'Copied engine API key to clipboard' : 'Revealed engine API key');
-        } catch (e) { showToast(e.message, true); }
-      };
-    }
-
-    if (el('btnCopySecretFileSnippet')) {
-      el('btnCopySecretFileSnippet').onclick = async () => {
-        const snippet = 'api-key-file: ${secret_file:engine_api_key}';
-        const ok = await copyTextToClipboard(snippet);
-        showToast(ok ? 'Copied api-key-file placeholder' : 'Clipboard unavailable', !ok);
-      };
-    }
-
-    if (el('btnCopySecretEnvSnippet')) {
-      el('btnCopySecretEnvSnippet').onclick = async () => {
-        const snippet = 'LLAMA_API_KEY: ${secret:engine_api_key}';
-        const ok = await copyTextToClipboard(snippet);
-        showToast(ok ? 'Copied LLAMA_API_KEY placeholder' : 'Clipboard unavailable', !ok);
+    if (el('engineKeyRevealBox')) {
+      el('engineKeyRevealBox').onclick = () => {
+        const range = document.createRange();
+        range.selectNodeContents(el('engineKeyRevealBox'));
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
       };
     }
 
