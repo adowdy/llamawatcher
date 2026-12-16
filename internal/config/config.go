@@ -29,8 +29,9 @@ type ServerConfig struct {
 }
 
 type DefaultsConfig struct {
-	RuntimeDir        string `yaml:"runtime_dir" json:"runtime_dir"`
-	Binary            string `yaml:"binary" json:"binary"`
+	RuntimeDir        string            `yaml:"runtime_dir" json:"runtime_dir"`
+	EngineRuntimeDirs map[string]string `yaml:"engine_runtime_dirs,omitempty" json:"engine_runtime_dirs,omitempty"`
+	Binary            string            `yaml:"binary" json:"binary"`
 	HealthPath        string `yaml:"health_path" json:"health_path"`
 	HealthIntervalMs  int    `yaml:"health_interval_ms" json:"health_interval_ms"`
 	StartupTimeoutSec int    `yaml:"startup_timeout_sec" json:"startup_timeout_sec"`
@@ -140,6 +141,26 @@ func LoadAppConfig(configsDir string) (AppConfig, error) {
 		cfg.Defaults.LogLines = 1000
 	}
 	return cfg, nil
+}
+
+// MergeEngineRuntimeDirs merges persisted per-engine runtime directories into AppConfig.Defaults.
+func MergeEngineRuntimeDirs(app AppConfig, dirs map[string]string) AppConfig {
+	if len(dirs) == 0 && len(app.Defaults.EngineRuntimeDirs) == 0 {
+		return app
+	}
+	merged := make(map[string]string, len(app.Defaults.EngineRuntimeDirs)+len(dirs))
+	for k, v := range app.Defaults.EngineRuntimeDirs {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			merged[NormalizeEngine(k)] = trimmed
+		}
+	}
+	for k, v := range dirs {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			merged[NormalizeEngine(k)] = trimmed
+		}
+	}
+	app.Defaults.EngineRuntimeDirs = merged
+	return app
 }
 
 // LoadAllRunConfigs scans configsDir for *.yaml / *.yml files (excluding _* files).

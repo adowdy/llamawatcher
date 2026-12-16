@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,6 +27,36 @@ type Snapshot struct {
 	Error     string    `json:"error,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 	GPUs      []GPUInfo `json:"gpus"`
+}
+
+var (
+	lastSnapMu sync.RWMutex
+	lastSnap   Snapshot
+	hasSnap    bool
+)
+
+// CachedGPUNames returns GPU names from the most recent snapshot (refreshing if absent or stale > 30s).
+func CachedGPUNames() []string {
+	lastSnapMu.RLock()
+	cached := lastSnap
+	ok := hasSnap
+	lastSnapMu.RUnlock()
+
+	if !ok || time.Since(cached.UpdatedAt) > 30*time.Second {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		cached = Query(ctx)
+		cancel()
+	}
+	if !cached.Available || len(cached.GPUs) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(cached.GPUs))
+	for _, g := range cached.GPUs {
+		if n := strings.TrimSpace(g.Name); n != "" {
+			names = append(names, n)
+		}
+	}
+	return names
 }
 
 // Query queries nvidia-smi with a short timeout. Works identically on Windows and Linux.
@@ -85,5 +116,10 @@ func Query(ctx context.Context) Snapshot {
 
 	snap.Available = true
 	snap.GPUs = gpus
+
+	lastSnapMu.Lock()
+	lastSnap = snap
+	hasSnap = true
+	lastSnapMu.Unlock()
 	return snap
 }

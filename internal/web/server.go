@@ -36,6 +36,7 @@ type Server struct {
 	bench             *bench.Manager
 	settingsStore     *settings.Store
 	onSettingsChanged func()
+	gpuNamesFn        func() []string
 }
 
 func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manager, benchMgr *bench.Manager, settingsStore *settings.Store) *Server {
@@ -45,7 +46,25 @@ func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manag
 		manager:       manager,
 		bench:         benchMgr,
 		settingsStore: settingsStore,
+		gpuNamesFn:    gpu.CachedGPUNames,
 	}
+}
+
+// SetGPUNamesFunc overrides the GPU name lookup used for engine preflight warnings (useful in tests).
+func (s *Server) SetGPUNamesFunc(fn func() []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gpuNamesFn = fn
+}
+
+func (s *Server) gpuNames() []string {
+	s.mu.RLock()
+	fn := s.gpuNamesFn
+	s.mu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
 }
 
 // SetOnSettingsChanged registers a callback notified after settings or default-config updates.
@@ -70,10 +89,18 @@ func (s *Server) currentConfigsDir() string {
 	return s.configsDir
 }
 
+func (s *Server) effectiveAppCfg(base config.AppConfig) config.AppConfig {
+	if s.settingsStore != nil {
+		return config.MergeEngineRuntimeDirs(base, s.settingsStore.Load().EngineRuntimeDirs)
+	}
+	return base
+}
+
 func (s *Server) currentAppCfg() config.AppConfig {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.appCfg
+	base := s.appCfg
+	s.mu.RUnlock()
+	return s.effectiveAppCfg(base)
 }
 
 func (s *Server) Handler() http.Handler {
@@ -145,7 +172,7 @@ func (s *Server) buildConfigView(appCfg config.AppConfig, rc config.RunConfig) C
 		preview.Warnings = append(preview.Warnings, config.ValidateArgsForEngine(rc, schema)...)
 	}
 	if adapter, err := config.ResolveEngine(preview.Engine); err == nil {
-		preview.Warnings = append(preview.Warnings, adapter.PreflightWarnings(rc, nil)...)
+		preview.Warnings = append(preview.Warnings, adapter.PreflightWarnings(rc, s.gpuNames())...)
 	}
 	return ConfigView{
 		Config:  rc,
@@ -205,6 +232,7 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	appCfg = s.effectiveAppCfg(appCfg)
 	s.mu.Lock()
 	s.appCfg = appCfg
 	s.mu.Unlock()
@@ -219,6 +247,7 @@ func (s *Server) handleListConfigs(w http.ResponseWriter, _ *http.Request) {
 	configsDir := s.currentConfigsDir()
 	appCfg, err := config.LoadAppConfig(configsDir)
 	if err == nil {
+		appCfg = s.effectiveAppCfg(appCfg)
 		s.mu.Lock()
 		s.appCfg = appCfg
 		s.mu.Unlock()
@@ -718,13 +747,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ResetPaths       bool    `json:"reset_paths"`
-		ConfigsDir       *string `json:"configs_dir"`
-		RuntimesDir      *string `json:"runtimes_dir"`
-		ModelsDir        *string `json:"models_dir"`
-		SuitesDir        *string `json:"suites_dir"`
-		DefaultConfigID  *string `json:"default_config_id"`
-		AutoStartDefault *bool   `json:"auto_start_default"`
+		ResetPaths        bool              `json:"reset_paths"`
+		ConfigsDir        *string           `json:"configs_dir"`
+		RuntimesDir       *string           `json:"runtimes_dir"`
+		EngineRuntimeDirs map[string]string `json:"engine_runtime_dirs"`
+		ModelsDir         *string           `json:"models_dir"`
+		SuitesDir         *string           `json:"suites_dir"`
+		DefaultConfigID   *string           `json:"default_config_id"`
+		AutoStartDefault  *bool             `json:"auto_start_default"`
 	}
 	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid settings payload")
@@ -746,6 +776,18 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			if body.RuntimesDir != nil && strings.TrimSpace(*body.RuntimesDir) != "" {
 				st.RuntimesDir = strings.TrimSpace(*body.RuntimesDir)
+			}
+			if len(body.EngineRuntimeDirs) > 0 {
+				if st.EngineRuntimeDirs == nil {
+					st.EngineRuntimeDirs = map[string]string{}
+				}
+				for k, v := range body.EngineRuntimeDirs {
+					engKey := config.NormalizeEngine(k)
+					if engKey == "" || engKey == config.EngineLlamaCpp {
+						continue
+					}
+					st.EngineRuntimeDirs[engKey] = strings.TrimSpace(v)
+				}
 			}
 			if body.ModelsDir != nil && strings.TrimSpace(*body.ModelsDir) != "" {
 				st.ModelsDir = strings.TrimSpace(*body.ModelsDir)
@@ -774,8 +816,12 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.configsDir = updated.ConfigsDir
 	if appCfg, appErr := config.LoadAppConfig(updated.ConfigsDir); appErr == nil {
+		appCfg = config.MergeEngineRuntimeDirs(appCfg, updated.EngineRuntimeDirs)
 		s.appCfg = appCfg
 		s.manager.UpdateAppConfig(appCfg)
+	} else {
+		s.appCfg = config.MergeEngineRuntimeDirs(s.appCfg, updated.EngineRuntimeDirs)
+		s.manager.UpdateAppConfig(s.appCfg)
 	}
 	s.mu.Unlock()
 	s.notifySettingsChanged()
@@ -801,8 +847,9 @@ func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
 	} else {
 		st.ConfigsDir = s.currentConfigsDir()
 	}
+	kind := strings.TrimSpace(body.Kind)
 	var target string
-	switch strings.TrimSpace(body.Kind) {
+	switch kind {
 	case "configs":
 		target = s.currentConfigsDir()
 	case "runtimes":
@@ -811,9 +858,17 @@ func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
 		target = st.ModelsDir
 	case "suites":
 		target = st.SuitesDir
+	case "basalt":
+		target = st.EngineRuntimeDirs[config.EngineBasalt]
 	default:
-		writeError(w, http.StatusBadRequest, "unsupported folder kind")
-		return
+		if strings.HasPrefix(kind, "engine:") {
+			engKey := config.NormalizeEngine(strings.TrimPrefix(kind, "engine:"))
+			target = st.EngineRuntimeDirs[engKey]
+		}
+		if target == "" {
+			writeError(w, http.StatusBadRequest, "unsupported folder kind")
+			return
+		}
 	}
 	if err := settings.OpenFolder(target); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
