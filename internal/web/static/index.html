@@ -1034,6 +1034,8 @@
           </div>
           <div class="pane-actions">
             <span id="dirtyFlag" class="pill" style="display:none;">unsaved</span>
+            <button id="btnCopyAIContext" class="small" title="Bundle YAML, command, hardware telemetry, benchmarks, and logs for an AI agent">Copy AI Context</button>
+            <button id="btnPasteApplyTest" class="small" title="Paste AI-tuned YAML to save, restart, and run a benchmark">Paste &amp; Test</button>
             <button id="btnSetDefault" class="small" title="Set this config as the Default Model">Set Default</button>
             <button id="btnSave" class="primary small">Save (Ctrl+S)</button>
             <button id="btnDelete" class="danger small">Delete</button>
@@ -1551,6 +1553,38 @@
         <button id="btnConfirmPower" type="button" class="danger">Confirm</button>
       </div>
     </div>
+  </div>
+
+  <div id="agentPasteModal" class="modal-backdrop">
+    <form id="agentPasteForm" class="modal-card" style="max-width:680px;">
+      <div>
+        <h2>Paste AI-Optimized YAML &amp; Test</h2>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;">Paste raw YAML or a fenced <code>```yaml</code> block from an AI agent. LlamaWatcher saves it, optionally restarts the server, and triggers a benchmark run once healthy.</div>
+      </div>
+      <div id="agentPasteError" class="alert error" style="display:none;"></div>
+      <div class="form-field">
+        <label for="agentPasteYAML">Optimized Run Config YAML</label>
+        <textarea id="agentPasteYAML" rows="12" style="width:100%;font-family:var(--mono);font-size:12px;" placeholder="Paste YAML or ```yaml ... ``` block here..." required></textarea>
+      </div>
+      <div class="form-row-2">
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <input id="agentPasteRestart" type="checkbox" checked />
+          Restart inference server immediately
+        </label>
+        <div class="form-field">
+          <label for="agentPasteSuite">Benchmark Suite (optional)</label>
+          <select id="agentPasteSuite" class="ui-select">
+            <option value="">None (save/restart only)</option>
+            <option value="smoke-fast" selected>Quick Sanity Smoke</option>
+            <option value="practical-rigor">Practical Coding &amp; Agent Rigor</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="btnCancelAgentPaste" type="button">Cancel</button>
+        <button type="submit" class="primary">Apply &amp; Run</button>
+      </div>
+    </form>
   </div>
 
   <div id="toast" class="toast"></div>
@@ -3909,6 +3943,71 @@
     }
     if (el('btnRefreshModels')) el('btnRefreshModels').onclick = loadModelsState;
     if (el('btnOpenModelsDirFromTab')) el('btnOpenModelsDirFromTab').onclick = () => openWorkspaceFolder('models');
+
+    if (el('btnCopyAIContext')) {
+      el('btnCopyAIContext').onclick = async () => {
+        if (!state.selectedId) return showToast('Select a config first', true);
+        try {
+          const data = await api(`/api/configs/${encodeURIComponent(state.selectedId)}/agent-context`);
+          const ok = await copyTextToClipboard(data.prompt || '');
+          showToast(ok ? 'Copied full AI optimization context' : 'Context prepared (clipboard restricted)');
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+
+    if (el('btnPasteApplyTest')) {
+      el('btnPasteApplyTest').onclick = async () => {
+        if (!state.selectedId) return showToast('Select a config first', true);
+        el('agentPasteError').style.display = 'none';
+        el('agentPasteYAML').value = '';
+        const sel = el('agentPasteSuite');
+        if (sel && state.benchSuites && state.benchSuites.length > 0) {
+          const prev = sel.value || 'smoke-fast';
+          sel.innerHTML = '<option value="">None (save/restart only)</option>';
+          for (const s of state.benchSuites) {
+            const opt = document.createElement('option');
+            opt.value = s.id;
+            opt.textContent = s.name;
+            sel.appendChild(opt);
+          }
+          if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+        }
+        el('agentPasteModal').classList.add('open');
+        el('agentPasteYAML').focus();
+      };
+    }
+    if (el('btnCancelAgentPaste')) el('btnCancelAgentPaste').onclick = () => el('agentPasteModal').classList.remove('open');
+    if (el('agentPasteForm')) {
+      el('agentPasteForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!state.selectedId) return;
+        const errBox = el('agentPasteError');
+        errBox.style.display = 'none';
+        try {
+          const suiteId = el('agentPasteSuite').value;
+          const res = await api(`/api/configs/${encodeURIComponent(state.selectedId)}/apply-and-test`, {
+            method: 'POST',
+            body: JSON.stringify({
+              raw_yaml: el('agentPasteYAML').value,
+              restart: !!el('agentPasteRestart').checked,
+              suite_id: suiteId,
+            }),
+          });
+          el('agentPasteModal').classList.remove('open');
+          state.dirty = false;
+          await loadConfigs(false);
+          selectConfig(res.config.id);
+          if (suiteId) {
+            showToast(`Applied config; queued ${suiteId} once server is healthy`);
+          } else {
+            showToast('Applied updated YAML config');
+          }
+        } catch (err) {
+          errBox.textContent = err.message;
+          errBox.style.display = 'block';
+        }
+      });
+    }
 
     function closeMoreActionsMenu() {
       const menu = el('moreActionsMenu');
