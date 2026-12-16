@@ -41,6 +41,7 @@ func main() {
 	headlessFlag := flag.Bool("headless", false, "Run without system tray icon (for servers / Linux / CLI)")
 	startFlag := flag.String("start", "", "Optional config ID to launch automatically on startup")
 	autostartFlag := flag.Bool("autostart", false, "Launched automatically on OS login (stay quiet in background)")
+	noBrowserFlag := flag.Bool("no-browser", false, "Do not automatically open the web dashboard in the default browser on launch")
 	resetPwdFlag := flag.Bool("reset-password", false, "Clear stored admin password so first-run setup can be completed on http://127.0.0.1")
 	flag.Parse()
 
@@ -78,7 +79,7 @@ func main() {
 
 	if existing, live := instance.CheckExisting(context.Background(), dataDir); live {
 		log.Printf("LlamaWatcher is already running at %s (pid %d)", existing.URL, existing.PID)
-		if !*headlessFlag && !*autostartFlag {
+		if !*headlessFlag && shouldOpenBrowserOnLaunch(*autostartFlag, *noBrowserFlag) {
 			tray.OpenBrowser(existing.URL)
 		}
 		return
@@ -295,7 +296,7 @@ func main() {
 	readyCh := make(chan struct{})
 	tray.Run(tray.Callbacks{
 		DashboardURL:       dashboardURL,
-		OpenOnReady:        authMgr.SetupRequired() && !*autostartFlag,
+		OpenOnReady:        shouldOpenBrowserOnLaunch(*autostartFlag, *noBrowserFlag),
 		AutostartSupported: autostart.Supported(),
 		AutostartEnabled:   autostart.IsEnabled(),
 		ToggleAutostart: func(enabled bool) error {
@@ -331,6 +332,10 @@ func main() {
 		},
 		QuitApp: shutdown,
 	}, readyCh)
+}
+
+func shouldOpenBrowserOnLaunch(autostart, noBrowser bool) bool {
+	return !autostart && !noBrowser
 }
 
 func resolveStartupConfigID(flagStart string, st settings.Settings, prev autostart.AppState) string {

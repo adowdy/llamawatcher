@@ -40,7 +40,7 @@ args:
   spec-type: draft-mtp
   spec-draft-n-max: 3
   spec-draft-n-min: 1
-  # api-key-file: C:\path\to\llama-api-key
+  # api-key-file: ${secret_file:engine_api_key}
   timeout: 300
   cors-origins: "*"
   override-tensor:
