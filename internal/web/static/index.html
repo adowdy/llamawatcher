@@ -2507,9 +2507,11 @@
           const pct = g.memory_total_mib > 0 ? Math.min(100, Math.round((g.memory_used_mib / g.memory_total_mib) * 100)) : 0;
           const usedGB = (g.memory_used_mib / 1024).toFixed(1);
           const totalGB = (g.memory_total_mib / 1024).toFixed(1);
+          const vendorMap = { nvidia: 'NVIDIA', amd: 'AMD', intel: 'Intel', apple: 'Apple' };
+          const vendorTag = g.vendor ? `<span class="pill" style="font-size:10px;padding:1px 5px;margin-left:4px;">${escapeHtml(vendorMap[g.vendor] || g.vendor)}${g.unified_memory ? ' Unified' : ''}</span>` : '';
           return `
             <div class="gpu-card">
-              <div class="gpu-name">GPU ${g.index}: ${escapeHtml(g.name.replace('NVIDIA GeForce ', ''))}</div>
+              <div class="gpu-name">GPU ${g.index}: ${escapeHtml(g.name.replace('NVIDIA GeForce ', ''))}${vendorTag}</div>
               <div class="vram-bar"><div class="vram-fill" style="width:${pct}%"></div></div>
               <div class="gpu-stats">${usedGB}/${totalGB} GB · ${g.util_percent}% · ${g.temp_c}°C</div>
             </div>

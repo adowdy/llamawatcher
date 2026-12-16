@@ -9,10 +9,10 @@ Lightweight Windows system-tray launcher, web dashboard, and benchmark runner fo
 - **Flexible `args` map**: any `llama-server` flag works out of the box (scalars, booleans, single-dash flags like `-ngl`, and repeated flags like `override-tensor`).
 - **Live CLI preview & YAML editor** in the browser dashboard (`http://127.0.0.1:7860`).
 - **Process supervision & clean teardown** (Windows Job Objects + `BelowNormal` priority support; Linux `Setpgid` support).
-- **Live server logs (SSE)** and **NVIDIA GPU telemetry** (`nvidia-smi`).
+- **Live server logs (SSE)** and **Multi-Vendor GPU telemetry**: NVIDIA (`nvidia-smi`), AMD (`amd-smi` / `rocm-smi`), Intel Arc (`xpu-smi`), and Apple Silicon (unified memory / Metal via `system_profiler` + `vm_stat`).
 - **Built-in & Custom Benchmark Suites**: Speed vs. Intelligence scoring, thinking-loop detection, Pareto plot, and config-hashed run history.
 - **Authentication Gate**: Salted PBKDF2-SHA256 admin login with `HttpOnly` session cookies and login rate-limiting.
-- **System tray** + `--headless` mode for CLI or Linux servers.
+- **System tray** + `--headless` mode for CLI, macOS, or Linux servers (`go build -tags headless` for pure-Go CGO-free headless builds).
 
 ## Quick Start
 

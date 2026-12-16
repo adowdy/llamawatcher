@@ -1,19 +1,18 @@
 package gpu
 
 import (
-	"bytes"
 	"context"
-	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// GPUInfo represents live telemetry for a single NVIDIA GPU from nvidia-smi.
+// GPUInfo represents live telemetry for a single GPU adapter (NVIDIA, AMD, Intel, or Apple Silicon).
 type GPUInfo struct {
 	Index          int     `json:"index"`
 	Name           string  `json:"name"`
+	Vendor         string  `json:"vendor,omitempty"` // nvidia | amd | intel | apple
+	UnifiedMemory  bool    `json:"unified_memory,omitempty"`
 	MemoryUsedMiB  int     `json:"memory_used_mib"`
 	MemoryTotalMiB int     `json:"memory_total_mib"`
 	UtilPercent    int     `json:"util_percent"`
@@ -21,9 +20,10 @@ type GPUInfo struct {
 	PowerDrawW     float64 `json:"power_draw_w"`
 }
 
-// Snapshot holds the latest GPU poll result.
+// Snapshot holds the latest aggregated GPU poll result across registered telemetry providers.
 type Snapshot struct {
 	Available bool      `json:"available"`
+	Provider  string    `json:"provider,omitempty"`
 	Error     string    `json:"error,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 	GPUs      []GPUInfo `json:"gpus"`
@@ -59,67 +59,14 @@ func CachedGPUNames() []string {
 	return names
 }
 
-// Query queries nvidia-smi with a short timeout. Works identically on Windows and Linux.
+// Query polls all registered GPU telemetry providers and returns an aggregated snapshot.
 func Query(ctx context.Context) Snapshot {
-	snap := Snapshot{UpdatedAt: time.Now()}
-	qCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(
-		qCtx,
-		"nvidia-smi",
-		"--query-gpu=index,name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw",
-		"--format=csv,noheader,nounits",
-	)
-	hideWindow(cmd)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		snap.Error = msg
-		return snap
+	snap := queryAllProviders(ctx)
+	if snap.Available {
+		lastSnapMu.Lock()
+		lastSnap = snap
+		hasSnap = true
+		lastSnapMu.Unlock()
 	}
-
-	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	gpus := make([]GPUInfo, 0, len(lines))
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		parts := strings.Split(line, ",")
-		if len(parts) < 7 {
-			continue
-		}
-		idx, _ := strconv.Atoi(strings.TrimSpace(parts[0]))
-		memUsed, _ := strconv.Atoi(strings.TrimSpace(parts[2]))
-		memTotal, _ := strconv.Atoi(strings.TrimSpace(parts[3]))
-		utilPct, _ := strconv.Atoi(strings.TrimSpace(parts[4]))
-		tempC, _ := strconv.Atoi(strings.TrimSpace(parts[5]))
-		powerW, _ := strconv.ParseFloat(strings.TrimSpace(parts[6]), 64)
-
-		gpus = append(gpus, GPUInfo{
-			Index:          idx,
-			Name:           strings.TrimSpace(parts[1]),
-			MemoryUsedMiB:  memUsed,
-			MemoryTotalMiB: memTotal,
-			UtilPercent:    utilPct,
-			TempC:          tempC,
-			PowerDrawW:     powerW,
-		})
-	}
-
-	snap.Available = true
-	snap.GPUs = gpus
-
-	lastSnapMu.Lock()
-	lastSnap = snap
-	hasSnap = true
-	lastSnapMu.Unlock()
 	return snap
 }
