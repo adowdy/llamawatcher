@@ -95,6 +95,68 @@
       gap: 8px;
       flex-shrink: 0;
     }
+    .more-menu-wrap { position: relative; display: flex; }
+    .more-btn { padding: 6px 10px; font-weight: 700; letter-spacing: 0.08em; line-height: 1; }
+    .dropdown-menu {
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      min-width: 230px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+      z-index: 80;
+    }
+    .dropdown-menu.open { display: flex; }
+    .dropdown-section-label {
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      padding: 4px 8px 2px;
+    }
+    .dropdown-item {
+      width: 100%;
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .dropdown-item:hover:not(:disabled) { background: var(--panel-2); border-color: var(--border); }
+    .dropdown-item.danger { color: #fca5a5; }
+    .dropdown-item.danger:hover:not(:disabled) { background: var(--red-dim); border-color: rgba(239, 68, 68, 0.45); }
+    .dropdown-sub { font-size: 11px; color: var(--muted); font-weight: 400; }
+    .power-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 8px 18px;
+      background: rgba(245, 158, 11, 0.16);
+      border-bottom: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+    .power-banner.failed {
+      background: var(--red-dim);
+      border-bottom-color: rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+    }
     button {
       font-family: inherit;
       font-size: 13px;
@@ -372,6 +434,7 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
+      min-width: 0;
     }
     .suite-grid {
       display: grid;
@@ -585,8 +648,8 @@
       position: absolute;
       z-index: 40;
       display: none;
-      max-width: 520px;
-      min-width: 260px;
+      max-width: min(520px, calc(100vw - 24px));
+      min-width: 240px;
       pointer-events: none;
       background: rgba(15, 23, 42, 0.97);
       border: 1px solid rgba(56, 189, 248, 0.55);
@@ -691,6 +754,8 @@
     .modal-card {
       width: 100%;
       max-width: 390px;
+      max-height: calc(100dvh - 28px);
+      overflow-y: auto;
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 10px;
@@ -701,7 +766,7 @@
       gap: 12px;
     }
     .modal-card h2 { margin: 0; font-size: 17px; }
-    .form-field { display: flex; flex-direction: column; gap: 5px; }
+    .form-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
     .form-field label { font-size: 12px; color: var(--muted); }
     .form-field input, select.ui-select {
       background: #080c15;
@@ -712,14 +777,181 @@
       font-family: inherit;
       font-size: 13px;
       outline: none;
+      min-width: 0;
     }
     select.ui-select { padding: 4px 8px; font-size: 12px; }
     .form-field input:focus, select.ui-select:focus { border-color: var(--accent); }
+
+    .mobile-only { display: none; }
+    .drawer-backdrop { display: none; }
+    .telemetry-shell { flex-shrink: 0; }
+    .form-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .input-action-row { display: flex; gap: 8px; min-width: 0; }
+    .input-action-row input { flex: 1; min-width: 0; }
+
+    @media (max-width: 900px) {
+      .mobile-only { display: inline-flex; }
+      .telemetry-toggle.mobile-only { display: flex; }
+      body {
+        height: auto;
+        min-height: 100dvh;
+        overflow-y: auto;
+        overflow-x: hidden;
+      }
+      header {
+        position: static;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+        padding: 10px 12px;
+      }
+      .brand {
+        flex-wrap: wrap;
+        gap: 8px;
+        width: 100%;
+      }
+      .brand h1 {
+        font-size: 15px;
+        margin-right: auto;
+      }
+      .nav-tabs {
+        order: 3;
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+      }
+      .nav-tab {
+        justify-content: center;
+        padding: 7px 6px;
+        font-size: 12px;
+        min-height: 36px;
+        text-align: center;
+      }
+      .status-meta {
+        order: 4;
+        width: 100%;
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        line-height: 1.35;
+      }
+      .controls {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 44px 1.3fr 1fr 0.9fr;
+        gap: 6px;
+      }
+      .more-menu-wrap .more-btn { width: 100%; padding: 7px 0; text-align: center; }
+      .dropdown-menu {
+        left: 0;
+        right: auto;
+        min-width: min(260px, calc(100vw - 24px));
+      }
+      .power-banner { padding: 8px 12px; }
+      .controls button {
+        min-height: 38px;
+        padding: 7px 8px;
+        font-size: 12px;
+      }
+      .telemetry-toggle {
+        width: 100%;
+        justify-content: flex-start;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border: none;
+        border-bottom: 1px solid var(--border);
+        border-radius: 0;
+        background: #0d1424;
+        color: var(--muted);
+        font-size: 11px;
+        font-family: var(--mono);
+        text-align: left;
+      }
+      .telemetry-toggle #telemetrySummaryText {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: 1;
+        min-width: 0;
+      }
+      .telemetry-shell.collapsed .telemetry-content { display: none; }
+      .gpu-strip { padding: 8px 12px; gap: 8px; }
+      .gpu-card {
+        min-width: 0;
+        max-width: none;
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+        gap: 6px 10px;
+        padding: 8px 10px;
+      }
+      .gpu-name, .gpu-stats { white-space: normal; font-size: 11px; }
+
+      .workspace { display: block; min-height: 0; }
+      aside {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: min(86vw, 320px);
+        z-index: 90;
+        transform: translateX(-100%);
+        transition: transform 0.2s ease;
+        box-shadow: 12px 0 36px rgba(0, 0, 0, 0.65);
+      }
+      aside.drawer-open { transform: translateX(0); }
+      .drawer-backdrop.open {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(7, 11, 18, 0.72);
+        backdrop-filter: blur(2px);
+        z-index: 85;
+      }
+      .aside-header { flex-wrap: wrap; gap: 8px; }
+
+      .view-config, .view-config.logs-collapsed {
+        display: flex;
+        flex-direction: column;
+        min-height: auto;
+      }
+      .editor-pane { padding: 12px; overflow: visible; }
+      .pane-top { gap: 8px; }
+      .pane-actions { flex-wrap: wrap; width: 100%; }
+      .pane-actions button { min-height: 34px; }
+      .preview-box { flex-direction: column; align-items: stretch; gap: 8px; }
+      .preview-box button { align-self: flex-end; }
+      .yaml-editor-wrap { min-height: 300px; height: 46vh; }
+      textarea.yaml-editor { min-height: 300px; font-size: 13px; }
+      .logs-pane { min-height: 240px; max-height: 55vh; }
+      .view-config.logs-collapsed .logs-pane { min-height: 0; max-height: none; }
+      .logs-header { padding: 8px 12px; flex-wrap: wrap; gap: 6px; }
+      .logs-body { padding: 8px 12px; max-height: 45vh; }
+
+      .view-bench { padding: 12px; overflow: visible; }
+      .bench-card { padding: 12px; }
+      .toast { left: 12px; right: 12px; bottom: 12px; text-align: center; }
+    }
+
+    @media (max-width: 600px) {
+      .template-grid { grid-template-columns: 1fr; }
+      .form-row-2 { grid-template-columns: 1fr; }
+      .suite-grid { grid-template-columns: 1fr; }
+      .score-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .modal-backdrop { padding: 10px; align-items: center; }
+      .modal-card { padding: 14px; max-height: calc(100dvh - 20px); }
+      .form-field input, select.ui-select { font-size: 16px; }
+    }
+
+    @media (hover: none), (pointer: coarse) {
+      .yaml-tooltip { display: none !important; }
+    }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
+      <button id="btnMobileDrawer" type="button" class="small mobile-only" aria-label="Open configs drawer" title="Open Run Configs">☰ Configs</button>
       <h1>LlamaWatcher</h1>
       <div class="nav-tabs">
         <button id="tabConfig" class="nav-tab active">Config &amp; Logs</button>
@@ -730,29 +962,58 @@
       <div id="statusMeta" class="status-meta">No active server</div>
     </div>
     <div class="controls">
+      <div class="more-menu-wrap">
+        <button id="btnMoreActions" type="button" class="more-btn" aria-haspopup="true" aria-expanded="false" title="More actions">⋯</button>
+        <div id="moreActionsMenu" class="dropdown-menu" role="menu">
+          <div class="dropdown-section-label">Host Machine</div>
+          <button id="btnHostRestart" type="button" class="dropdown-item" role="menuitem">
+            <span>↻ Restart Machine</span>
+            <span class="dropdown-sub">Graceful app close, forces after 60s</span>
+          </button>
+          <button id="btnHostShutdown" type="button" class="dropdown-item danger" role="menuitem">
+            <span>⏻ Shut Down Machine</span>
+            <span class="dropdown-sub">Graceful app close, forces after 60s</span>
+          </button>
+        </div>
+      </div>
       <button id="btnStart" class="primary">Launch Selected</button>
       <button id="btnRestart">Restart</button>
       <button id="btnStop" class="danger">Stop</button>
     </div>
   </header>
 
-  <section id="sysStrip" class="gpu-strip" style="padding:6px 18px;background:#0b1220;">
-    <div class="gpu-stats">Checking System CPU / RAM...</div>
-  </section>
+  <div id="powerBanner" class="power-banner" style="display:none;">
+    <span id="powerBannerText"></span>
+    <button id="btnCancelPower" type="button" class="small danger">Cancel</button>
+  </div>
 
-  <section id="gpuStrip" class="gpu-strip">
-    <div class="gpu-stats">Checking GPUs...</div>
-  </section>
+  <div id="telemetryShell" class="telemetry-shell collapsed">
+    <button id="btnToggleTelemetry" type="button" class="telemetry-toggle mobile-only" aria-expanded="false">
+      <span id="telemetryToggleArrow">▸</span>
+      <span id="telemetrySummaryText">Hardware: Checking CPU / RAM / GPUs...</span>
+    </button>
+    <div id="telemetryContent" class="telemetry-content">
+      <section id="sysStrip" class="gpu-strip" style="padding:6px 18px;background:#0b1220;">
+        <div class="gpu-stats">Checking System CPU / RAM...</div>
+      </section>
+
+      <section id="gpuStrip" class="gpu-strip">
+        <div class="gpu-stats">Checking GPUs...</div>
+      </section>
+    </div>
+  </div>
 
   <div class="workspace">
-    <aside>
+    <div id="drawerBackdrop" class="drawer-backdrop"></div>
+    <aside id="configDrawer">
       <div class="aside-header">
         <span>Run Configs</span>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;align-items:center;">
           <button id="btnNewConfig" class="primary small" title="Create a new config from a model-family template">+ New</button>
           <button id="btnImportConfig" class="small" title="Import a llama-server shell or PowerShell command">Import</button>
           <button id="btnDup" class="small" title="Duplicate selected config">+ Clone</button>
           <button id="btnReload" class="small" title="Reload configs from disk">Reload</button>
+          <button id="btnCloseDrawer" type="button" class="icon-btn mobile-only" title="Close configs drawer">✕</button>
         </div>
       </div>
       <div class="aside-path-row">
@@ -927,8 +1188,8 @@
 
           <div class="form-field">
             <label for="setConfigsDir">Active Run Configs Directory (one open at a time)</label>
-            <div style="display:flex;gap:8px;">
-              <input id="setConfigsDir" type="text" style="flex:1;font-family:var(--mono);" />
+            <div class="input-action-row">
+              <input id="setConfigsDir" type="text" style="font-family:var(--mono);" />
               <button id="btnOpenConfigsDir" type="button" class="small">Open Folder</button>
             </div>
           </div>
@@ -936,29 +1197,29 @@
           <div class="suite-grid">
             <div class="form-field">
               <label for="setRuntimesDir">Runtimes Directory (llama.cpp builds)</label>
-              <div style="display:flex;gap:8px;">
-                <input id="setRuntimesDir" type="text" style="flex:1;font-family:var(--mono);" />
+              <div class="input-action-row">
+                <input id="setRuntimesDir" type="text" style="font-family:var(--mono);" />
                 <button id="btnOpenRuntimesDir" type="button" class="small">Open</button>
               </div>
             </div>
             <div class="form-field">
               <label for="setBasaltRuntimeDir">Basalt Runtime Directory (RTX 50-series)</label>
-              <div style="display:flex;gap:8px;">
-                <input id="setBasaltRuntimeDir" type="text" style="flex:1;font-family:var(--mono);" />
+              <div class="input-action-row">
+                <input id="setBasaltRuntimeDir" type="text" style="font-family:var(--mono);" />
                 <button id="btnOpenBasaltDir" type="button" class="small">Open</button>
               </div>
             </div>
             <div class="form-field">
               <label for="setModelsDir">Models Directory (GGUF weights)</label>
-              <div style="display:flex;gap:8px;">
-                <input id="setModelsDir" type="text" style="flex:1;font-family:var(--mono);" />
+              <div class="input-action-row">
+                <input id="setModelsDir" type="text" style="font-family:var(--mono);" />
                 <button id="btnOpenModelsDir" type="button" class="small">Open</button>
               </div>
             </div>
             <div class="form-field">
               <label for="setSuitesDir">Custom Suites Directory (YAML benchmarks)</label>
-              <div style="display:flex;gap:8px;">
-                <input id="setSuitesDir" type="text" style="flex:1;font-family:var(--mono);" />
+              <div class="input-action-row">
+                <input id="setSuitesDir" type="text" style="font-family:var(--mono);" />
                 <button id="btnOpenSuitesDir" type="button" class="small">Open</button>
               </div>
             </div>
@@ -987,14 +1248,50 @@
           </div>
         </div>
 
-        <div class="bench-card">
+        <div id="runtimeManagerCard" class="bench-card">
           <div class="pane-top">
             <div>
-              <div class="pane-title">Runtimes &amp; Model Library</div>
-              <div class="status-meta">Direct llama.cpp release &amp; Hugging Face GGUF management (planned milestones)</div>
+              <div class="pane-title">Runtime Manager</div>
+              <div id="rtHardwareMeta" class="status-meta">Detecting host GPUs and latest release builds...</div>
+            </div>
+            <div class="pane-actions">
+              <div id="rtEnginePills" style="display:flex;gap:6px;">
+                <button type="button" class="small active" data-rt-engine="llama.cpp">llama.cpp</button>
+                <button type="button" class="small" data-rt-engine="basalt">Basalt (RTX 50-series)</button>
+              </div>
+              <button id="btnRefreshRuntimeCatalog" type="button" class="small">Refresh Releases</button>
             </div>
           </div>
-          <div class="status-meta">Configured directories above will be used automatically by the Runtime Manager and Model Library.</div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
+            <div class="form-field" style="flex:1 1 320px;">
+              <label for="rtVariantSelect">Latest <code id="rtCatalogRepo">ggml-org/llama.cpp</code> Build <span id="rtCatalogTag" class="pill" style="display:none;"></span></label>
+              <select id="rtVariantSelect" class="ui-select" style="padding:8px 10px;font-size:13px;"></select>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button id="btnPullRuntime" type="button" class="primary">Pull &amp; Install Latest</button>
+              <button id="btnCancelRuntime" type="button" class="danger" style="display:none;">Cancel</button>
+            </div>
+          </div>
+          <div id="rtRecommendNote" class="status-meta" style="white-space:normal;"></div>
+
+          <div id="rtProgressWrap" style="display:none;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;">
+              <span id="rtProgressPhase" style="color:var(--accent);">Downloading...</span>
+              <span id="rtProgressPct" class="mono" style="color:var(--muted);">0%</span>
+            </div>
+            <div class="prog-track"><div id="rtProgressFill" class="prog-fill" style="width:0%"></div></div>
+          </div>
+
+          <div id="rtErrorBox" class="alert error" style="display:none;"></div>
+
+          <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);">Installed Runtimes</span>
+              <span id="rtInstalledRoot" class="mono" style="font-size:11px;color:var(--muted);"></span>
+            </div>
+            <div id="rtInstalledList" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
         </div>
 
         <div class="bench-card">
@@ -1100,8 +1397,9 @@
       <div id="newConfigError" class="alert error" style="display:none;"></div>
       <div id="newCfgEnginePicker" class="engine-picker"></div>
       <div id="newCfgEngineNote" class="alert warn" style="display:none;"></div>
+      <div id="newCfgRuntimeHint" class="status-meta" style="display:none;white-space:normal;color:#7dd3fc;"></div>
       <div id="templateGrid" class="template-grid"></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div class="form-row-2">
         <div class="form-field">
           <label for="newCfgName">Display Name</label>
           <input id="newCfgName" type="text" placeholder="Gemma 4 Starter" required />
@@ -1170,7 +1468,7 @@
         <label for="importCmdInput">Command Line</label>
         <textarea id="importCmdInput" rows="5" style="width:100%;background:#0a0f1a;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-family:var(--mono);font-size:12px;resize:vertical;" placeholder='&amp; "C:\llamacpp\llama-server.exe" -m "D:\models\gemma.gguf" --host 0.0.0.0 --port 8080 -ngl 999 -c 32768 --flash-attn on' required></textarea>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div class="form-row-2">
         <div class="form-field">
           <label for="importCfgName">Display Name (optional)</label>
           <input id="importCfgName" type="text" placeholder="Auto-detected from --alias or model" />
@@ -1190,6 +1488,20 @@
         <button type="submit" class="primary">Import &amp; Save</button>
       </div>
     </form>
+  </div>
+
+  <div id="powerConfirmModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div>
+        <h2 id="powerConfirmTitle">Restart Host Machine?</h2>
+        <div id="powerConfirmDesc" class="status-meta" style="margin-top:6px;white-space:normal;line-height:1.45;"></div>
+      </div>
+      <div id="powerConfirmError" class="alert error" style="display:none;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="btnCancelPowerConfirm" type="button">Cancel</button>
+        <button id="btnConfirmPower" type="button" class="danger">Confirm</button>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>
@@ -1217,6 +1529,17 @@
       runtimeSchemas: {},
       activeSchemaKey: '',
       templatesByEngine: {},
+      installedRuntimes: [],
+      runtimeHardware: null,
+      runtimeCatalogEngine: 'llama.cpp',
+      runtimeCatalogs: {},
+      runtimeCatalog: null,
+      runtimeJob: null,
+      runtimePollTimer: null,
+      powerPollTimer: null,
+      pendingPowerAction: '',
+      latestSysSummary: 'CPU -- · RAM --',
+      latestGpuSummary: 'GPU --',
       authenticated: false,
       mustChangePwd: false,
       dashboardBooted: false,
@@ -1232,6 +1555,32 @@
       t.classList.add('show');
       clearTimeout(t._timer);
       t._timer = setTimeout(() => t.classList.remove('show'), 2600);
+    }
+
+    async function copyTextToClipboard(text) {
+      if (!text) return false;
+      if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (_) {}
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch (_) {
+        ok = false;
+      }
+      document.body.removeChild(ta);
+      return ok;
     }
 
     async function api(url, opts = {}) {
@@ -1415,6 +1764,13 @@
       updateDefaultButton();
       renderPreview(found.preview);
       renderConfigList();
+      const drawerEl = el('configDrawer');
+      if (drawerEl && drawerEl.classList.contains('drawer-open')) {
+        closeMobileDrawer();
+        if (state.activeTab !== 'config') {
+          switchTab('config');
+        }
+      }
     }
 
     function updateDefaultButton() {
@@ -1796,6 +2152,9 @@
       }
 
       ta.addEventListener('mousemove', (ev) => {
+        if (window.matchMedia && window.matchMedia('(hover: none)').matches) {
+          return;
+        }
         const rect = ta.getBoundingClientRect();
         const cs = getComputedStyle(ta);
         const padTop = parseFloat(cs.paddingTop) || 12;
@@ -1905,6 +2264,8 @@
         const strip = el('sysStrip');
         if (!s.available) {
           strip.innerHTML = '<div class="gpu-stats">System telemetry unavailable</div>';
+          state.latestSysSummary = 'CPU/RAM N/A';
+          updateTelemetrySummary();
           return;
         }
         const cpuPct = Math.min(100, Math.max(0, Math.round(s.cpu_percent || 0)));
@@ -1923,6 +2284,8 @@
             <div class="gpu-stats">${usedGB}/${totalGB} GB (${memPct}%)</div>
           </div>
         `;
+        state.latestSysSummary = `CPU ${(s.cpu_percent || 0).toFixed(0)}% · RAM ${memPct}%`;
+        updateTelemetrySummary();
       } catch (_) {}
     }
 
@@ -1932,8 +2295,20 @@
         const strip = el('gpuStrip');
         if (!snap.available) {
           strip.innerHTML = `<div class="gpu-stats">GPU telemetry unavailable (${escapeHtml(snap.error || 'nvidia-smi not found')})</div>`;
+          state.latestGpuSummary = 'GPU N/A';
+          updateTelemetrySummary();
           return;
         }
+        let usedSum = 0;
+        let totalSum = 0;
+        for (const g of snap.gpus) {
+          usedSum += g.memory_used_mib || 0;
+          totalSum += g.memory_total_mib || 0;
+        }
+        state.latestGpuSummary = snap.gpus.length > 0
+          ? `${snap.gpus.length} GPU${snap.gpus.length > 1 ? 's' : ''} (${(usedSum / 1024).toFixed(1)}/${(totalSum / 1024).toFixed(1)} GB)`
+          : '0 GPUs';
+        updateTelemetrySummary();
         strip.innerHTML = snap.gpus.map((g) => {
           const pct = g.memory_total_mib > 0 ? Math.min(100, Math.round((g.memory_used_mib / g.memory_total_mib) * 100)) : 0;
           const usedGB = (g.memory_used_mib / 1024).toFixed(1);
@@ -1968,6 +2343,58 @@
         if (state.authenticated) setTimeout(connectSSE, 2000);
       };
     }
+
+    function openMobileDrawer() {
+      const drawer = el('configDrawer');
+      const backdrop = el('drawerBackdrop');
+      if (!drawer || !backdrop) return;
+      drawer.classList.add('drawer-open');
+      backdrop.classList.add('open');
+      document.body.style.overflow = 'hidden';
+    }
+
+    function closeMobileDrawer() {
+      const drawer = el('configDrawer');
+      const backdrop = el('drawerBackdrop');
+      if (drawer) drawer.classList.remove('drawer-open');
+      if (backdrop) backdrop.classList.remove('open');
+      document.body.style.overflow = '';
+    }
+
+    if (el('btnMobileDrawer')) el('btnMobileDrawer').onclick = openMobileDrawer;
+    if (el('btnCloseDrawer')) el('btnCloseDrawer').onclick = closeMobileDrawer;
+    if (el('drawerBackdrop')) el('drawerBackdrop').onclick = closeMobileDrawer;
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeMobileDrawer();
+    });
+
+    function updateTelemetrySummary() {
+      const summary = el('telemetrySummaryText');
+      if (!summary) return;
+      summary.textContent = `Hardware · ${state.latestSysSummary} · ${state.latestGpuSummary}`;
+    }
+
+    function applyTelemetryCollapsed(collapsed) {
+      const shell = el('telemetryShell');
+      const arrow = el('telemetryToggleArrow');
+      const btn = el('btnToggleTelemetry');
+      if (!shell) return;
+      shell.classList.toggle('collapsed', collapsed);
+      if (arrow) arrow.textContent = collapsed ? '▸' : '▾';
+      if (btn) btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+
+    if (el('btnToggleTelemetry')) {
+      el('btnToggleTelemetry').onclick = () => {
+        const shell = el('telemetryShell');
+        if (!shell) return;
+        const next = !shell.classList.contains('collapsed');
+        localStorage.setItem('lw_telemetry_collapsed', next ? '1' : '0');
+        applyTelemetryCollapsed(next);
+      };
+    }
+    applyTelemetryCollapsed(localStorage.getItem('lw_telemetry_collapsed') !== '0');
+    updateTelemetrySummary();
 
     // Wire UI actions
     el('btnReload').onclick = async () => {
@@ -2010,6 +2437,20 @@
         note.style.display = 'block';
       } else if (note) {
         note.style.display = 'none';
+      }
+
+      const rtHint = el('newCfgRuntimeHint');
+      if (rtHint) {
+        const match = (state.installedRuntimes || []).find((r) => normalizeEngineId(r.engine) === selectedEngineId);
+        if (match && match.path) {
+          rtHint.textContent = `Auto-fills runtime_dir: ${match.path}`;
+          rtHint.style.color = '#7dd3fc';
+          rtHint.style.display = 'block';
+        } else {
+          rtHint.textContent = `No managed ${selectedEngineId} runtime installed yet — pull one in Settings → Runtime Manager to auto-fill runtime_dir.`;
+          rtHint.style.color = 'var(--muted)';
+          rtHint.style.display = 'block';
+        }
       }
     }
 
@@ -2055,11 +2496,13 @@
     }
 
     el('btnNewConfig').onclick = async () => {
+      closeMobileDrawer();
       el('newConfigError').style.display = 'none';
       try {
         if (!state.engines || state.engines.length === 0) {
           await loadEngines();
         }
+        await loadRuntimesState(false);
         await selectNewConfigEngine('llama.cpp');
         el('newConfigModal').classList.add('open');
         el('newCfgName').focus();
@@ -2180,6 +2623,7 @@
     }
 
     el('btnImportConfig').onclick = () => {
+      closeMobileDrawer();
       el('importError').style.display = 'none';
       el('importWarnings').innerHTML = '';
       el('importPreviewWrap').style.display = 'none';
@@ -2311,8 +2755,8 @@
     el('btnCopyCmd').onclick = async () => {
       const text = el('previewCmd').textContent;
       if (!text) return;
-      await navigator.clipboard.writeText(text);
-      showToast('Copied CLI command');
+      const ok = await copyTextToClipboard(text);
+      showToast(ok ? 'Copied CLI command' : 'Clipboard unavailable on this browser', !ok);
     };
 
     function applyLogsCollapsed(collapsed) {
@@ -2366,6 +2810,10 @@
         refreshBenchState();
       } else if (tab === 'settings') {
         loadSettings();
+        loadRuntimesState(false);
+        if (!state.runtimeCatalog) {
+          loadRuntimeCatalog(false);
+        }
       }
     }
 
@@ -2861,6 +3309,7 @@
         el('setSuitesDir').value = s.suites_dir || '';
         state.runtimeSchemas = {};
         await loadConfigs(false);
+        await loadRuntimesState(true);
         showToast('Workspace settings saved');
       } catch (e) { showToast(e.message, true); }
     }
@@ -2882,12 +3331,440 @@
     el('btnOpenModelsDir').onclick = () => openWorkspaceFolder('models');
     el('btnOpenSuitesDir').onclick = () => openWorkspaceFolder('suites');
 
+    function formatBytes(bytes) {
+      if (!bytes || bytes <= 0) return '0 B';
+      const mb = bytes / (1024 * 1024);
+      if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+      if (mb >= 1) return `${mb.toFixed(1)} MB`;
+      return `${Math.round(bytes / 1024)} KB`;
+    }
+
+    function renderRuntimeHardware() {
+      const hw = state.runtimeHardware;
+      const meta = el('rtHardwareMeta');
+      if (!meta || !hw) return;
+      const parts = [`${hw.os || ''}/${hw.arch || ''}`, `Primary: ${hw.primary_gpu || hw.primary_vendor || 'CPU'}`];
+      if (hw.driver_version) parts.push(`Driver ${hw.driver_version}`);
+      if (hw.cuda_version) parts.push(`CUDA ${hw.cuda_version}`);
+      if (hw.has_blackwell) parts.push('Blackwell');
+      meta.textContent = parts.filter(Boolean).join(' · ');
+    }
+
+    function formatYAMLStringScalar(val) {
+      const s = String(val || '');
+      if (!s) return '""';
+      if (/[:"'\\#\n\r\t{}[\],&*!|>%@`]/.test(s) || /^\s|\s$/.test(s)) {
+        return `'${s.replace(/'/g, "''")}'`;
+      }
+      return s;
+    }
+
+    function applyRuntimeDirToCurrentConfig(rtPath) {
+      if (!state.selectedId) {
+        showToast('Select or create a config first to apply runtime_dir', true);
+        return false;
+      }
+      const editor = el('yamlEditor');
+      const raw = editor.value || '';
+      const lines = raw.replace(/\r\n/g, '\n').split('\n');
+      const newLine = `runtime_dir: ${formatYAMLStringScalar(rtPath)}`;
+      let replaced = false;
+      for (let i = 0; i < lines.length; i++) {
+        if (/^runtime_dir\s*:/.test(lines[i])) {
+          lines[i] = newLine;
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced) {
+        const idx = lines.findIndex((l) => /^name\s*:/.test(l));
+        if (idx >= 0) {
+          lines.splice(idx + 1, 0, newLine);
+        } else {
+          lines.unshift(newLine);
+        }
+      }
+      editor.value = lines.join('\n');
+      state.dirty = true;
+      el('dirtyPill').style.display = 'inline-block';
+      schedulePreview();
+      switchTab('config');
+      showToast('Applied runtime_dir to editor — click Save to persist');
+      return true;
+    }
+
+    function renderRuntimeCatalog() {
+      const sel = el('rtVariantSelect');
+      const note = el('rtRecommendNote');
+      const tagEl = el('rtCatalogTag');
+      const repoEl = el('rtCatalogRepo');
+      const eng = state.runtimeCatalogEngine || 'llama.cpp';
+      if (repoEl) {
+        repoEl.textContent = eng === 'basalt' ? 'jesdga95/basalt' : 'ggml-org/llama.cpp';
+      }
+      document.querySelectorAll('[data-rt-engine]').forEach((btn) => {
+        const active = btn.dataset.rtEngine === eng;
+        btn.classList.toggle('active', active);
+        btn.classList.toggle('primary', active);
+      });
+      if (!sel) return;
+      const cat = state.runtimeCatalogs[eng] || state.runtimeCatalog;
+      if (!cat || !(cat.variants || []).length) {
+        sel.innerHTML = '<option value="">No matching binaries loaded</option>';
+        if (tagEl) tagEl.style.display = 'none';
+        if (note) note.textContent = cat && cat.error ? cat.error : `Click Refresh Releases to query ${eng === 'basalt' ? 'jesdga95/basalt' : 'ggml-org/llama.cpp'}.`;
+        return;
+      }
+      if (tagEl) {
+        tagEl.textContent = cat.tag;
+        tagEl.style.display = 'inline-block';
+      }
+      const prevVal = sel.value;
+      sel.innerHTML = '';
+      for (const v of cat.variants) {
+        const opt = document.createElement('option');
+        opt.value = v.id;
+        const recTag = v.recommended ? ' [Recommended]' : '';
+        const instTag = v.already_installed ? ' (Installed)' : '';
+        opt.textContent = `${v.tag} · ${v.label}${recTag}${instTag} — ${formatBytes(v.total_size)}`;
+        sel.appendChild(opt);
+      }
+      if (prevVal && cat.variants.some((v) => v.id === prevVal)) {
+        sel.value = prevVal;
+      } else if (cat.recommended_id) {
+        sel.value = cat.recommended_id;
+      }
+      updateSelectedVariantNote();
+    }
+
+    function updateSelectedVariantNote() {
+      const sel = el('rtVariantSelect');
+      const note = el('rtRecommendNote');
+      const cat = state.runtimeCatalogs[state.runtimeCatalogEngine || 'llama.cpp'] || state.runtimeCatalog;
+      if (!sel || !note || !cat) return;
+      const v = (cat.variants || []).find((item) => item.id === sel.value);
+      if (!v) {
+        note.textContent = '';
+        return;
+      }
+      const compText = (v.companion_assets || []).length > 0
+        ? `Includes ${(v.companion_assets || []).map((c) => c.name).join(', ')}. `
+        : '';
+      note.textContent = `${v.recommend_reason ? v.recommend_reason + '. ' : ''}${compText}Installs into ${v.install_dir_name}.`;
+    }
+
+    function renderInstalledRuntimes() {
+      const list = el('rtInstalledList');
+      if (!list) return;
+      const items = state.installedRuntimes || [];
+      if (items.length === 0) {
+        list.innerHTML = '<div class="status-meta">No runtimes found in your Runtimes Directories yet. Pick llama.cpp or Basalt above and click Pull &amp; Install Latest.</div>';
+        return;
+      }
+      list.innerHTML = '';
+      for (const rt of items) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:#0b1220;border:1px solid var(--border);border-radius:7px;flex-wrap:wrap;';
+        const engLabel = rt.engine === 'basalt' ? 'Basalt' : (rt.engine || 'llama.cpp');
+        const backendText = rt.backend ? `${rt.backend}${rt.cuda_version ? ' ' + rt.cuda_version : ''}` : (rt.managed ? 'managed' : 'unmanaged');
+        const compPill = (rt.companions || []).length > 0 ? `<span class="pill">+cudart</span>` : '';
+        const tagPill = rt.tag ? `<span class="pill">${escapeHtml(rt.tag)}</span>` : '';
+        const isRoot = String(rt.id || '').startsWith('_root');
+        row.innerHTML = `
+          <div style="min-width:0;flex:1;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;">
+              <span>${escapeHtml(isRoot ? rt.binary_name : rt.id)}</span>
+              <span class="pill engine-badge">${escapeHtml(engLabel)}</span>
+              ${tagPill}
+              <span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.4);">${escapeHtml(backendText)}</span>
+              ${compPill}
+              ${rt.size_bytes ? `<span class="status-meta">${formatBytes(rt.size_bytes)}</span>` : ''}
+            </div>
+            <div class="mono" style="font-size:11px;color:var(--muted);margin-top:3px;word-break:break-all;">${escapeHtml(rt.path)}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;">
+            <button type="button" class="small primary" data-apply-rt="${escapeHtml(rt.path)}">Use in Config</button>
+            <button type="button" class="small" data-copy-rt="${escapeHtml(rt.path)}" title="Copy runtime_dir path to clipboard">Copy Path</button>
+            <button type="button" class="small" data-open-rt="${escapeHtml(rt.id)}">Open</button>
+            ${!isRoot ? `<button type="button" class="small danger" data-del-rt="${escapeHtml(rt.id)}">Delete</button>` : ''}
+          </div>
+        `;
+        row.querySelector('[data-apply-rt]').onclick = () => applyRuntimeDirToCurrentConfig(rt.path);
+        row.querySelector('[data-copy-rt]').onclick = async () => {
+          const ok = await copyTextToClipboard(rt.path);
+          showToast(ok ? 'Copied runtime path — paste into runtime_dir in any config' : rt.path);
+        };
+        row.querySelector('[data-open-rt]').onclick = async () => {
+          try {
+            await api('/api/settings/open-folder', {
+              method: 'POST',
+              body: JSON.stringify({ kind: 'runtime', id: rt.id }),
+            });
+          } catch (e) { showToast(e.message, true); }
+        };
+        const delBtn = row.querySelector('[data-del-rt]');
+        if (delBtn) {
+          delBtn.onclick = async () => {
+            if (!confirm(`Delete runtime folder "${rt.id}" from disk?`)) return;
+            try {
+              await api(`/api/runtimes/${encodeURIComponent(rt.id)}`, { method: 'DELETE' });
+              showToast(`Deleted runtime ${rt.id}`);
+              await loadRuntimesState(false);
+              renderRuntimeCatalog();
+            } catch (e) { showToast(e.message, true); }
+          };
+        }
+        list.appendChild(row);
+      }
+    }
+
+    function renderRuntimeJob() {
+      const job = state.runtimeJob;
+      const running = !!(job && job.status === 'running');
+      const wrap = el('rtProgressWrap');
+      const errBox = el('rtErrorBox');
+      if (el('btnPullRuntime')) el('btnPullRuntime').disabled = running;
+      if (el('btnCancelRuntime')) el('btnCancelRuntime').style.display = running ? 'inline-block' : 'none';
+
+      if (wrap) {
+        if (running) {
+          wrap.style.display = 'block';
+          el('rtProgressPhase').textContent = job.phase || 'Installing...';
+          const pct = Math.max(0, Math.min(100, job.percent || 0));
+          const dlText = job.bytes_total > 0 ? `${pct}% (${formatBytes(job.bytes_downloaded)} / ${formatBytes(job.bytes_total)})` : `${pct}%`;
+          el('rtProgressPct').textContent = dlText;
+          el('rtProgressFill').style.width = `${pct}%`;
+        } else {
+          wrap.style.display = 'none';
+        }
+      }
+
+      if (errBox) {
+        if (job && job.status === 'failed' && job.error) {
+          errBox.textContent = 'Install failed: ' + job.error;
+          errBox.style.display = 'block';
+        } else {
+          errBox.style.display = 'none';
+        }
+      }
+    }
+
+    async function loadRuntimesState(refresh = false) {
+      try {
+        const prevStatus = state.runtimeJob ? state.runtimeJob.status : '';
+        const data = await api(`/api/runtimes${refresh ? '?refresh=1' : ''}`);
+        state.runtimeHardware = data.hardware || null;
+        state.installedRuntimes = data.installed || [];
+        state.runtimeJob = data.job || null;
+        if (el('rtInstalledRoot')) {
+          el('rtInstalledRoot').textContent = data.runtimes_dir || '';
+        }
+        renderRuntimeHardware();
+        renderInstalledRuntimes();
+        renderRuntimeJob();
+
+        if (state.runtimeJob && state.runtimeJob.status === 'running') {
+          clearTimeout(state.runtimePollTimer);
+          state.runtimePollTimer = setTimeout(() => loadRuntimesState(false), 600);
+        } else if (prevStatus === 'running' && state.runtimeJob && state.runtimeJob.status === 'completed') {
+          showToast(`Installed ${state.runtimeJob.tag} runtime`);
+          await loadRuntimeCatalog(false);
+          await loadConfigs(true);
+        }
+      } catch (_) {}
+    }
+
+    async function loadRuntimeCatalog(refresh = false, engineOverride = '') {
+      const eng = engineOverride || state.runtimeCatalogEngine || 'llama.cpp';
+      state.runtimeCatalogEngine = eng;
+      const note = el('rtRecommendNote');
+      if (note && refresh) {
+        note.textContent = eng === 'basalt' ? 'Fetching latest jesdga95/basalt release...' : 'Fetching latest ggml-org/llama.cpp release...';
+      }
+      try {
+        const cat = await api(`/api/runtimes/catalog?engine=${encodeURIComponent(eng)}${refresh ? '&refresh=1' : ''}`);
+        state.runtimeCatalogs[eng] = cat;
+        state.runtimeCatalog = cat;
+        if (cat.hardware) {
+          state.runtimeHardware = cat.hardware;
+          renderRuntimeHardware();
+        }
+        renderRuntimeCatalog();
+      } catch (e) {
+        if (note) note.textContent = 'Could not load release catalog: ' + e.message;
+      }
+    }
+
+    document.querySelectorAll('[data-rt-engine]').forEach((btn) => {
+      btn.onclick = () => loadRuntimeCatalog(false, btn.dataset.rtEngine);
+    });
+    if (el('rtVariantSelect')) {
+      el('rtVariantSelect').onchange = updateSelectedVariantNote;
+    }
+    if (el('btnRefreshRuntimeCatalog')) {
+      el('btnRefreshRuntimeCatalog').onclick = async () => {
+        await loadRuntimesState(true);
+        await loadRuntimeCatalog(true);
+      };
+    }
+    if (el('btnPullRuntime')) {
+      el('btnPullRuntime').onclick = async () => {
+        try {
+          const eng = state.runtimeCatalogEngine || 'llama.cpp';
+          if (!state.runtimeCatalogs[eng]) {
+            await loadRuntimeCatalog(false, eng);
+          }
+          const variantId = el('rtVariantSelect') ? el('rtVariantSelect').value : '';
+          const job = await api('/api/runtimes/install', {
+            method: 'POST',
+            body: JSON.stringify({ engine: eng, variant_id: variantId }),
+          });
+          state.runtimeJob = job;
+          renderRuntimeJob();
+          clearTimeout(state.runtimePollTimer);
+          state.runtimePollTimer = setTimeout(() => loadRuntimesState(false), 600);
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+    if (el('btnCancelRuntime')) {
+      el('btnCancelRuntime').onclick = async () => {
+        try {
+          const res = await api('/api/runtimes/install/cancel', { method: 'POST' });
+          state.runtimeJob = res.job || null;
+          renderRuntimeJob();
+          showToast('Cancelled runtime download');
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+
+    function closeMoreActionsMenu() {
+      const menu = el('moreActionsMenu');
+      const btn = el('btnMoreActions');
+      if (menu) menu.classList.remove('open');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+
+    if (el('btnMoreActions')) {
+      el('btnMoreActions').onclick = (ev) => {
+        ev.stopPropagation();
+        const menu = el('moreActionsMenu');
+        if (!menu) return;
+        const willOpen = !menu.classList.contains('open');
+        menu.classList.toggle('open', willOpen);
+        el('btnMoreActions').setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      };
+    }
+    document.addEventListener('click', (ev) => {
+      const menu = el('moreActionsMenu');
+      const btn = el('btnMoreActions');
+      if (menu && menu.classList.contains('open') && !menu.contains(ev.target) && ev.target !== btn) {
+        closeMoreActionsMenu();
+      }
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeMoreActionsMenu();
+    });
+
+    function openPowerConfirmModal(action) {
+      closeMoreActionsMenu();
+      state.pendingPowerAction = action;
+      const isRestart = action === 'restart';
+      el('powerConfirmTitle').textContent = isRestart ? 'Restart Host Machine?' : 'Shut Down Host Machine?';
+      el('powerConfirmDesc').textContent = isRestart
+        ? 'LlamaWatcher will stop the active inference server, ask running desktop apps to close cleanly, and force a host restart after 60 seconds if any app hangs.'
+        : 'LlamaWatcher will stop the active inference server, ask running desktop apps to close cleanly, and force a host shutdown after 60 seconds if any app hangs.';
+      el('btnConfirmPower').textContent = isRestart ? 'Restart Machine' : 'Shut Down Machine';
+      el('powerConfirmError').style.display = 'none';
+      el('powerConfirmModal').classList.add('open');
+    }
+
+    if (el('btnHostRestart')) el('btnHostRestart').onclick = () => openPowerConfirmModal('restart');
+    if (el('btnHostShutdown')) el('btnHostShutdown').onclick = () => openPowerConfirmModal('shutdown');
+    if (el('btnCancelPowerConfirm')) el('btnCancelPowerConfirm').onclick = () => el('powerConfirmModal').classList.remove('open');
+
+    function renderPowerStatus(st) {
+      const banner = el('powerBanner');
+      const text = el('powerBannerText');
+      const cancelBtn = el('btnCancelPower');
+      if (!banner || !text) return;
+
+      if (!st || st.state === 'idle' || st.state === 'cancelled') {
+        banner.style.display = 'none';
+        banner.classList.remove('failed');
+        clearTimeout(state.powerPollTimer);
+        return;
+      }
+
+      banner.style.display = 'flex';
+      if (st.state === 'failed') {
+        banner.classList.add('failed');
+        text.textContent = `Host ${st.action || 'power'} failed: ${st.error || 'unknown error'}`;
+        if (cancelBtn) cancelBtn.style.display = 'none';
+        clearTimeout(state.powerPollTimer);
+        return;
+      }
+
+      banner.classList.remove('failed');
+      if (st.state === 'executing') {
+        text.textContent = st.phase || `Executing ${st.action}...`;
+        if (cancelBtn) cancelBtn.style.display = 'none';
+        clearTimeout(state.powerPollTimer);
+        return;
+      }
+
+      const verb = st.action === 'restart' ? 'Restart' : 'Shutdown';
+      text.textContent = `${verb} pending · ${st.phase || `forcing in ${st.remaining_sec || 0}s`}`;
+      if (cancelBtn) cancelBtn.style.display = 'inline-block';
+
+      clearTimeout(state.powerPollTimer);
+      state.powerPollTimer = setTimeout(pollPowerStatus, 1000);
+    }
+
+    async function pollPowerStatus() {
+      if (!state.authenticated) return;
+      try {
+        const st = await api('/api/system/power');
+        renderPowerStatus(st);
+      } catch (_) {}
+    }
+
+    if (el('btnConfirmPower')) {
+      el('btnConfirmPower').onclick = async () => {
+        const errBox = el('powerConfirmError');
+        errBox.style.display = 'none';
+        try {
+          const st = await api('/api/system/power', {
+            method: 'POST',
+            body: JSON.stringify({ action: state.pendingPowerAction, timeout_sec: 60 }),
+          });
+          el('powerConfirmModal').classList.remove('open');
+          renderPowerStatus(st);
+          showToast(`Scheduled host ${st.action}`);
+        } catch (e) {
+          errBox.textContent = e.message;
+          errBox.style.display = 'block';
+        }
+      };
+    }
+
+    if (el('btnCancelPower')) {
+      el('btnCancelPower').onclick = async () => {
+        try {
+          const st = await api('/api/system/power/cancel', { method: 'POST' });
+          renderPowerStatus(st);
+          showToast('Cancelled host power action');
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+
     async function bootDashboard() {
       if (state.dashboardBooted) return;
       state.dashboardBooted = true;
       await loadEngines();
       await loadSettings();
+      await loadRuntimesState(false);
       await loadConfigs(false);
+      pollPowerStatus();
       const st = await api('/api/status');
       renderStatus(st);
       const logData = await api('/api/logs');

@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +11,13 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/power"
 	"github.com/adowdy/llamawatcher/internal/runner"
+	"github.com/adowdy/llamawatcher/internal/runtimes"
 	"github.com/adowdy/llamawatcher/internal/settings"
 )
 
@@ -254,6 +258,17 @@ func TestUIAssetsAndMultiEngineWorkflow(t *testing.T) {
 		"/api/configs/templates?engine=",
 		"${eng}|${exe}",
 		"engine-basalt",
+		"btnMobileDrawer",
+		"drawerBackdrop",
+		"btnToggleTelemetry",
+		"telemetrySummaryText",
+		"@media (max-width: 900px)",
+		"btnMoreActions",
+		"moreActionsMenu",
+		"btnHostRestart",
+		"btnHostShutdown",
+		"powerConfirmModal",
+		"powerBanner",
 	} {
 		if !strings.Contains(html, marker) {
 			t.Errorf("expected index.html to contain %q", marker)
@@ -315,5 +330,177 @@ func TestUIAssetsAndMultiEngineWorkflow(t *testing.T) {
 	}
 	if schema.EnumDocs["gpu-mode"]["peer"] == "" {
 		t.Fatalf("expected basalt enum_docs populated even before binary install, got %+v", schema.EnumDocs)
+	}
+}
+
+func TestAPIRuntimesAndTemplateAutoFill(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	srv.SetGPUNamesFunc(func() []string { return []string{"NVIDIA GeForce RTX 5090"} })
+
+	runtimesDir := filepath.Join(base, "runtimes")
+	rtFolder := filepath.Join(runtimesDir, "llama-b13355-win-cuda-12.4-x64")
+	if err := os.MkdirAll(rtFolder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	adapter, _ := config.ResolveEngine(config.EngineLlamaCpp)
+	if err := os.WriteFile(filepath.Join(rtFolder, adapter.DefaultBinary()), []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rtFolder, ".llamawatcher-runtime.json"),
+		[]byte(`{"engine":"llama.cpp","tag":"b13355","backend":"cuda","cuda_version":"12.4"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rm := runtimes.NewManager(func() string { return runtimesDir })
+	srv.SetRuntimeManager(rm)
+	h := srv.Handler()
+
+	// GET /api/runtimes lists our installed runtime.
+	rtRec := doJSONReq(t, h, http.MethodGet, "/api/runtimes", nil)
+	if rtRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/runtimes status=%d body=%s", rtRec.Code, rtRec.Body.String())
+	}
+	var rtResp struct {
+		Installed []runtimes.InstalledRuntime `json:"installed"`
+	}
+	if err := json.Unmarshal(rtRec.Body.Bytes(), &rtResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(rtResp.Installed) != 1 || rtResp.Installed[0].ID != "llama-b13355-win-cuda-12.4-x64" {
+		t.Fatalf("unexpected installed runtimes: %+v", rtResp.Installed)
+	}
+
+	// POST /api/configs auto-populates runtime_dir with the installed runtime.
+	createRec := doJSONReq(t, h, http.MethodPost, "/api/configs", map[string]any{
+		"engine":      "llama.cpp",
+		"template_id": "gemma",
+		"name":        "Auto Runtime Gemma",
+		"id":          "auto-rt-gemma",
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/configs status=%d body=%s", createRec.Code, createRec.Body.String())
+	}
+	var view ConfigView
+	if err := json.Unmarshal(createRec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Config.RuntimeDir != rtFolder {
+		t.Fatalf("expected auto-filled RuntimeDir=%q, got %q", rtFolder, view.Config.RuntimeDir)
+	}
+	if view.Preview.WorkingDir != rtFolder {
+		t.Fatalf("expected Preview.WorkingDir=%q, got %q", rtFolder, view.Preview.WorkingDir)
+	}
+
+	// DELETE /api/runtimes/{id} removes the runtime folder.
+	delRec := doJSONReq(t, h, http.MethodDelete, "/api/runtimes/llama-b13355-win-cuda-12.4-x64", nil)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/runtimes status=%d body=%s", delRec.Code, delRec.Body.String())
+	}
+	if _, err := os.Stat(rtFolder); !os.IsNotExist(err) {
+		t.Fatalf("expected runtime folder deleted, stat err=%v", err)
+	}
+
+	// Basalt installed inside EngineRuntimeDirs["basalt"] auto-fills runtime_dir on Basalt config creation.
+	basaltBase := filepath.Join(runtimesDir, "basalt")
+	basaltFolder := filepath.Join(basaltBase, "basalt-v0.8.0-windows-x64")
+	if err := os.MkdirAll(basaltFolder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	basaltAdapter, _ := config.ResolveEngine(config.EngineBasalt)
+	if err := os.WriteFile(filepath.Join(basaltFolder, basaltAdapter.DefaultBinary()), []byte("basalt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(basaltFolder, ".llamawatcher-runtime.json"),
+		[]byte(`{"engine":"basalt","tag":"v0.8.0","backend":"blackwell"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rm.SetEngineRuntimesDirFunc(func(eng string) string {
+		if eng == config.EngineBasalt {
+			return basaltBase
+		}
+		return runtimesDir
+	})
+	basaltCreateRec := doJSONReq(t, h, http.MethodPost, "/api/configs", map[string]any{
+		"engine":      "basalt",
+		"template_id": "basalt-moe",
+		"name":        "Auto Basalt Qwen4",
+		"id":          "auto-basalt-qwen4",
+	})
+	if basaltCreateRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/configs (basalt) status=%d body=%s", basaltCreateRec.Code, basaltCreateRec.Body.String())
+	}
+	var basaltView ConfigView
+	if err := json.Unmarshal(basaltCreateRec.Body.Bytes(), &basaltView); err != nil {
+		t.Fatal(err)
+	}
+	if basaltView.Config.RuntimeDir != basaltFolder {
+		t.Fatalf("expected auto-filled Basalt RuntimeDir=%q, got %q", basaltFolder, basaltView.Config.RuntimeDir)
+	}
+}
+
+type stubPowerExec struct{}
+
+func (stubPowerExec) RequestGracefulClose(_ context.Context) (int, error) { return 1, nil }
+func (stubPowerExec) CountOpenApps(_ context.Context) int                  { return 1 }
+func (stubPowerExec) ExecutePower(_ context.Context, _ string, _ bool) error {
+	return nil
+}
+func (stubPowerExec) AbortOS(_ context.Context) error { return nil }
+
+func TestAPIPowerEndpoints(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	pm := power.NewManager(nil)
+	pm.SetExecutor(stubPowerExec{})
+	pm.SetTimings(500*time.Millisecond, 50*time.Millisecond)
+	srv.SetPowerManager(pm)
+	h := srv.Handler()
+
+	// Initial idle state.
+	getRec := doJSONReq(t, h, http.MethodGet, "/api/system/power", nil)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/system/power status=%d", getRec.Code)
+	}
+	var st power.PowerStatus
+	if err := json.Unmarshal(getRec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.State != "idle" {
+		t.Fatalf("expected idle state, got %+v", st)
+	}
+
+	// Reject invalid action.
+	badRec := doJSONReq(t, h, http.MethodPost, "/api/system/power", map[string]any{"action": "hibernate"})
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid action, got %d", badRec.Code)
+	}
+
+	// Trigger restart (mocked executor).
+	trigRec := doJSONReq(t, h, http.MethodPost, "/api/system/power", map[string]any{"action": "restart", "timeout_sec": 60})
+	if trigRec.Code != http.StatusAccepted {
+		t.Fatalf("POST /api/system/power status=%d body=%s", trigRec.Code, trigRec.Body.String())
+	}
+	if err := json.Unmarshal(trigRec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.State != "pending" || st.Action != "restart" {
+		t.Fatalf("expected pending restart, got %+v", st)
+	}
+
+	// Duplicate trigger returns 409 Conflict.
+	dupRec := doJSONReq(t, h, http.MethodPost, "/api/system/power", map[string]any{"action": "shutdown"})
+	if dupRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 conflict while pending, got %d", dupRec.Code)
+	}
+
+	// Cancel returns 200 cancelled.
+	cancRec := doJSONReq(t, h, http.MethodPost, "/api/system/power/cancel", nil)
+	if cancRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/system/power/cancel status=%d body=%s", cancRec.Code, cancRec.Body.String())
+	}
+	if err := json.Unmarshal(cancRec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.State != "cancelled" {
+		t.Fatalf("expected cancelled state, got %+v", st)
 	}
 }

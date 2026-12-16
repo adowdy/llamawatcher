@@ -142,6 +142,54 @@ func NextAvailableID(configsDir, base string) string {
 	return slug + "-copy"
 }
 
+// ApplyTemplateDefaults injects a resolved runtime_dir into starter YAML and adapts GPU/CPU flags for CPU-only hosts.
+func ApplyTemplateDefaults(rawYAML, runtimeDir string, gpuAvailable bool) string {
+	lines := strings.Split(strings.ReplaceAll(rawYAML, "\r\n", "\n"), "\n")
+
+	if trimmedDir := strings.TrimSpace(runtimeDir); trimmedDir != "" {
+		hasRuntimeDir := false
+		for _, line := range lines {
+			if strings.HasPrefix(line, "runtime_dir:") || strings.HasPrefix(line, "runtime_dir :") {
+				hasRuntimeDir = true
+				break
+			}
+		}
+		if !hasRuntimeDir {
+			if scalar, err := formatYAMLScalar(trimmedDir); err == nil {
+				insertLine := "runtime_dir: " + scalar
+				inserted := false
+				out := make([]string, 0, len(lines)+1)
+				for _, line := range lines {
+					out = append(out, line)
+					if !inserted && (strings.HasPrefix(line, "name:") || strings.HasPrefix(line, "name :")) {
+						out = append(out, insertLine)
+						inserted = true
+					}
+				}
+				if !inserted {
+					out = append([]string{insertLine}, out...)
+				}
+				lines = out
+			}
+		}
+	}
+
+	if !gpuAvailable {
+		for i, line := range lines {
+			switch {
+			case strings.HasPrefix(strings.TrimSpace(line), "n-gpu-layers:"):
+				indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+				lines[i] = indent + "n-gpu-layers: 0"
+			case strings.HasPrefix(strings.TrimSpace(line), "flash-attn:"):
+				indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+				lines[i] = indent + "flash-attn: off"
+			}
+		}
+	}
+
+	return strings.Join(lines, "\n")
+}
+
 // RenderTemplateYAML produces commented starter YAML prefilled with common engine flags.
 func RenderTemplateYAML(templateID, displayName, modelsDir string) (string, error) {
 	return RenderTemplateYAMLForEngine("", templateID, displayName, modelsDir)
