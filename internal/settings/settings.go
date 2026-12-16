@@ -14,13 +14,14 @@ import (
 
 // Settings persists user-level workspace paths and startup preferences in AppBaseDir/settings.json.
 type Settings struct {
-	ConfigsDir        string            `json:"configs_dir"`
-	RuntimesDir       string            `json:"runtimes_dir"`
-	EngineRuntimeDirs map[string]string `json:"engine_runtime_dirs,omitempty"`
-	ModelsDir         string            `json:"models_dir"`
-	SuitesDir         string            `json:"suites_dir"`
-	DefaultConfigID   string            `json:"default_config_id"`
-	AutoStartDefault  bool              `json:"auto_start_default"`
+	ConfigsDir          string            `json:"configs_dir"`
+	RuntimesDir         string            `json:"runtimes_dir"`
+	EngineRuntimeDirs   map[string]string `json:"engine_runtime_dirs,omitempty"`
+	ModelsDir           string            `json:"models_dir"`
+	SuitesDir           string            `json:"suites_dir"`
+	DefaultConfigID     string            `json:"default_config_id"`
+	AutoStartDefault    bool              `json:"auto_start_default"`
+	OnboardingCompleted bool              `json:"onboarding_completed"`
 }
 
 // AppBaseDir returns the OS-standard per-user config/data root for LlamaWatcher.

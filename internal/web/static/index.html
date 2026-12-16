@@ -1310,6 +1310,7 @@
               <div class="status-meta">Manage your LlamaWatcher admin password and active browser session</div>
             </div>
             <div class="pane-actions">
+              <button id="btnRunWizard" type="button" class="small">Run Setup Wizard</button>
               <button id="btnAccount" type="button" class="small">Change Password</button>
               <button id="btnLogout" type="button" class="danger small">Sign Out</button>
             </div>
@@ -1616,6 +1617,79 @@
         </div>
       </div>
     </form>
+  </div>
+
+  <div id="onboardingModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:620px;">
+      <div>
+        <h2>Zero-to-First-Chat Setup Wizard</h2>
+        <div id="wizSubtitle" class="status-meta" style="margin-top:4px;white-space:normal;">Step 1 of 3 — Confirm your local folders for configs, runtimes, and models.</div>
+      </div>
+      <div id="wizError" class="alert error" style="display:none;"></div>
+
+      <div id="wizStep1" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="form-field">
+          <label for="wizConfigsDir">Run Configs Directory</label>
+          <input id="wizConfigsDir" type="text" />
+        </div>
+        <div class="form-field">
+          <label for="wizRuntimesDir">Runtimes Directory</label>
+          <input id="wizRuntimesDir" type="text" />
+        </div>
+        <div class="form-field">
+          <label for="wizModelsDir">Models Directory</label>
+          <input id="wizModelsDir" type="text" />
+        </div>
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px;">
+          <button id="btnWizDismiss" type="button">Skip Wizard</button>
+          <button id="btnWizStep1Next" type="button" class="primary">Save Folders &amp; Continue →</button>
+        </div>
+      </div>
+
+      <div id="wizStep2" style="display:none;flex-direction:column;gap:10px;">
+        <div style="font-size:13px;line-height:1.5;">Walk through an example setup with a small starter model (<code>Qwen2.5 0.5B Instruct Q4_K_M</code>, ~400 MB) and host-matched <code>llama.cpp</code> build?</div>
+        <div id="wizHwNote" class="status-meta" style="white-space:normal;"></div>
+        <div style="display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--border);border-radius:8px;background:#0b1220;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:600;font-size:13px;">1. Pull Recommended llama.cpp Runtime</div>
+              <div id="wizRuntimeState" class="status-meta">Checking installed runtimes...</div>
+            </div>
+            <button id="btnWizPullRuntime" type="button" class="small primary">Pull Runtime</button>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:600;font-size:13px;">2. Download Small Starter Chat Model</div>
+              <div id="wizModelState" class="status-meta">Qwen/Qwen2.5-0.5B-Instruct-GGUF (Q4_K_M)</div>
+            </div>
+            <button id="btnWizPullModel" type="button" class="small primary">Download Starter</button>
+          </div>
+        </div>
+        <div id="wizProgressText" class="status-meta" style="color:var(--accent);display:none;"></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <button id="btnWizStep2Back" type="button">← Back</button>
+          <div style="display:flex;gap:8px;">
+            <button id="btnWizStep2Skip" type="button">Skip Example</button>
+            <button id="btnWizStep2Next" type="button" class="primary">Next: Create &amp; Launch →</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="wizStep3" style="display:none;flex-direction:column;gap:10px;">
+        <div style="font-size:13px;line-height:1.5;">Create a starter run config for your downloaded model (or open the Model Library to browse Hugging Face GGUF / Basalt models matched to your hardware).</div>
+        <div id="wizLaunchResult" class="status-meta" style="white-space:normal;"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btnWizCreateLaunch" type="button" class="primary">Create &amp; Launch Starter Config</button>
+          <button id="btnWizOpenModels" type="button">Open Model Library</button>
+          <button id="btnWizOpenBench" type="button">Go to Benchmarks</button>
+          <a id="wizChatLink" href="#" target="_blank" rel="noopener" style="display:none;align-items:center;padding:6px 10px;border:1px solid var(--border);border-radius:6px;color:var(--accent);text-decoration:none;font-size:12px;">Open Chat UI ↗</a>
+        </div>
+        <div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px;">
+          <button id="btnWizStep3Back" type="button">← Back</button>
+          <button id="btnWizFinish" type="button" class="primary">Done</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>
@@ -4303,6 +4377,192 @@ tasks:
       };
     }
 
+    let onboardingState = null;
+    function setWizardStep(step) {
+      el('wizStep1').style.display = step === 1 ? 'flex' : 'none';
+      el('wizStep2').style.display = step === 2 ? 'flex' : 'none';
+      el('wizStep3').style.display = step === 3 ? 'flex' : 'none';
+      const subtitles = {
+        1: 'Step 1 of 3 — Confirm your local folders for configs, runtimes, and models.',
+        2: 'Step 2 of 3 — Pull a host-matched runtime and an optional starter chat GGUF.',
+        3: 'Step 3 of 3 — Launch starter config, open Chat UI, or browse Hugging Face.',
+      };
+      el('wizSubtitle').textContent = subtitles[step] || '';
+    }
+
+    async function refreshWizardStatus() {
+      try {
+        onboardingState = await api('/api/onboarding/status');
+        const st = onboardingState.settings || {};
+        if (!el('wizConfigsDir').value) el('wizConfigsDir').value = st.configs_dir || '';
+        if (!el('wizRuntimesDir').value) el('wizRuntimesDir').value = st.runtimes_dir || '';
+        if (!el('wizModelsDir').value) el('wizModelsDir').value = st.models_dir || '';
+        const hw = onboardingState.hardware || {};
+        el('wizHwNote').textContent = `Detected hardware: ${hw.primary_gpu || hw.primary_vendor || 'CPU'} (${hw.os || ''}/${hw.arch || ''}${hw.cuda_version ? ', CUDA ' + hw.cuda_version : ''})`;
+        el('wizRuntimeState').textContent = onboardingState.has_runtimes ? 'Runtime already installed ✓' : 'No runtime installed yet';
+        el('wizModelState').textContent = onboardingState.has_models ? 'Local model(s) detected ✓' : (onboardingState.starter_model?.name || 'Starter GGUF');
+      } catch (_) {}
+    }
+
+    async function openSetupWizard() {
+      el('wizError').style.display = 'none';
+      await refreshWizardStatus();
+      setWizardStep(1);
+      el('onboardingModal').classList.add('open');
+    }
+
+    if (el('btnRunWizard')) el('btnRunWizard').onclick = openSetupWizard;
+    if (el('btnWizDismiss')) {
+      el('btnWizDismiss').onclick = async () => {
+        el('onboardingModal').classList.remove('open');
+        try { await api('/api/onboarding/complete', { method: 'POST' }); } catch (_) {}
+      };
+    }
+    if (el('btnWizFinish')) {
+      el('btnWizFinish').onclick = async () => {
+        el('onboardingModal').classList.remove('open');
+        try { await api('/api/onboarding/complete', { method: 'POST' }); } catch (_) {}
+      };
+    }
+    if (el('btnWizStep1Next')) {
+      el('btnWizStep1Next').onclick = async () => {
+        el('wizError').style.display = 'none';
+        try {
+          await api('/api/settings', {
+            method: 'PUT',
+            body: JSON.stringify({
+              configs_dir: el('wizConfigsDir').value.trim(),
+              runtimes_dir: el('wizRuntimesDir').value.trim(),
+              models_dir: el('wizModelsDir').value.trim(),
+            }),
+          });
+          await loadSettings();
+          await refreshWizardStatus();
+          setWizardStep(2);
+        } catch (e) {
+          el('wizError').textContent = e.message;
+          el('wizError').style.display = 'block';
+        }
+      };
+    }
+    if (el('btnWizStep2Back')) el('btnWizStep2Back').onclick = () => setWizardStep(1);
+    if (el('btnWizStep3Back')) el('btnWizStep3Back').onclick = () => setWizardStep(2);
+    if (el('btnWizStep2Skip') || el('btnWizStep2Next')) {
+      const go3 = () => setWizardStep(3);
+      if (el('btnWizStep2Skip')) el('btnWizStep2Skip').onclick = go3;
+      if (el('btnWizStep2Next')) el('btnWizStep2Next').onclick = go3;
+    }
+    if (el('btnWizPullRuntime')) {
+      el('btnWizPullRuntime').onclick = async () => {
+        el('wizError').style.display = 'none';
+        const prog = el('wizProgressText');
+        try {
+          await api('/api/runtimes/install', { method: 'POST', body: JSON.stringify({ engine: 'llama.cpp', variant_id: '' }) });
+          prog.style.display = 'block';
+          const poll = setInterval(async () => {
+            try {
+              const data = await api('/api/runtimes');
+              const j = data.job;
+              if (!j) return;
+              prog.textContent = `Runtime: ${j.phase || j.status} (${j.percent || 0}%)`;
+              if (j.status !== 'running') {
+                clearInterval(poll);
+                await loadRuntimesState(false);
+                await refreshWizardStatus();
+                if (j.status === 'failed') {
+                  el('wizError').textContent = j.error || 'Runtime install failed';
+                  el('wizError').style.display = 'block';
+                }
+              }
+            } catch (_) { clearInterval(poll); }
+          }, 600);
+        } catch (e) {
+          el('wizError').textContent = e.message;
+          el('wizError').style.display = 'block';
+        }
+      };
+    }
+    if (el('btnWizPullModel')) {
+      el('btnWizPullModel').onclick = async () => {
+        el('wizError').style.display = 'none';
+        const prog = el('wizProgressText');
+        const starter = onboardingState?.starter_model || { repo: 'Qwen/Qwen2.5-0.5B-Instruct-GGUF', file: 'qwen2.5-0.5b-instruct-q4_k_m.gguf' };
+        try {
+          await api('/api/models/download', {
+            method: 'POST',
+            body: JSON.stringify({ repo: starter.repo, files: [starter.file] }),
+          });
+          prog.style.display = 'block';
+          const poll = setInterval(async () => {
+            try {
+              const data = await api('/api/models');
+              const j = data.job;
+              if (!j) return;
+              prog.textContent = `Model: ${j.phase || j.status} (${j.percent || 0}%)`;
+              if (j.status !== 'running') {
+                clearInterval(poll);
+                await loadModelsState();
+                await refreshWizardStatus();
+                if (j.status === 'failed') {
+                  el('wizError').textContent = j.error || 'Model download failed';
+                  el('wizError').style.display = 'block';
+                }
+              }
+            } catch (_) { clearInterval(poll); }
+          }, 600);
+        } catch (e) {
+          el('wizError').textContent = e.message;
+          el('wizError').style.display = 'block';
+        }
+      };
+    }
+    if (el('btnWizCreateLaunch')) {
+      el('btnWizCreateLaunch').onclick = async () => {
+        el('wizError').style.display = 'none';
+        try {
+          const mdlData = await api('/api/models');
+          const first = (mdlData.local || [])[0];
+          let created;
+          if (first) {
+            created = await api('/api/models/create-config', {
+              method: 'POST',
+              body: JSON.stringify({ model_path: first.path, mmproj_path: first.paired_mmproj || '', engine: first.engine }),
+            });
+          } else {
+            created = await api('/api/configs', {
+              method: 'POST',
+              body: JSON.stringify({ engine: 'llama.cpp', template_id: 'generic', name: 'Starter Model' }),
+            });
+          }
+          await loadConfigs(false);
+          selectConfig(created.config.id);
+          await api('/api/runner/start', { method: 'POST', body: JSON.stringify({ id: created.config.id }) });
+          el('wizLaunchResult').textContent = `Started ${created.config.name}. Watch Status pill or Server Logs for /health ready!`;
+          if (created.preview?.endpoint_url) {
+            el('wizChatLink').href = created.preview.endpoint_url;
+            el('wizChatLink').style.display = 'inline-flex';
+          }
+        } catch (e) {
+          el('wizError').textContent = e.message;
+          el('wizError').style.display = 'block';
+        }
+      };
+    }
+    if (el('btnWizOpenModels')) {
+      el('btnWizOpenModels').onclick = async () => {
+        el('onboardingModal').classList.remove('open');
+        try { await api('/api/onboarding/complete', { method: 'POST' }); } catch (_) {}
+        switchTab('models');
+      };
+    }
+    if (el('btnWizOpenBench')) {
+      el('btnWizOpenBench').onclick = async () => {
+        el('onboardingModal').classList.remove('open');
+        try { await api('/api/onboarding/complete', { method: 'POST' }); } catch (_) {}
+        switchTab('bench');
+      };
+    }
+
     async function bootDashboard() {
       if (state.dashboardBooted) return;
       state.dashboardBooted = true;
@@ -4328,6 +4588,12 @@ tasks:
         if (!state.authenticated) return;
         try { renderStatus(await api('/api/status')); } catch (_) {}
       }, 3000);
+      try {
+        const ob = await api('/api/onboarding/status');
+        if (!ob.completed && !ob.has_configs) {
+          await openSetupWizard();
+        }
+      } catch (_) {}
     }
 
     async function checkAuthAndBoot() {

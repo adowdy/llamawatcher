@@ -197,6 +197,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/settings/open-folder", s.handleOpenFolder)
+	mux.HandleFunc("GET /api/onboarding/status", s.handleOnboardingStatus)
+	mux.HandleFunc("POST /api/onboarding/complete", s.handleOnboardingComplete)
+	mux.HandleFunc("POST /api/onboarding/reset", s.handleOnboardingReset)
 	mux.HandleFunc("GET /api/engines", s.handleListEngines)
 	mux.HandleFunc("GET /api/runtimes", s.handleListRuntimes)
 	mux.HandleFunc("GET /api/runtimes/catalog", s.handleRuntimeCatalog)
@@ -1715,4 +1718,70 @@ func (s *Server) handleCancelPower(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleOnboardingStatus(w http.ResponseWriter, r *http.Request) {
+	var st settings.Settings
+	if s.settingsStore != nil {
+		st = s.settingsStore.Load()
+	} else {
+		st = settings.DefaultSettings(settings.AppBaseDir())
+	}
+	st.ConfigsDir = s.currentConfigsDir()
+	cfgs, _ := config.LoadAllRunConfigs(st.ConfigsDir)
+
+	var installedRuntimes []runtimes.InstalledRuntime
+	var hw runtimes.HardwareProfile
+	if rm := s.runtimeMgr(); rm != nil {
+		installedRuntimes = rm.ListInstalled("")
+		hw = rm.Hardware(r.Context(), false)
+	}
+	var localModels []models.LocalModel
+	if mm := s.modelMgr(); mm != nil {
+		localModels = mm.ListLocal()
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"completed":    st.OnboardingCompleted,
+		"has_configs":  len(cfgs) > 0,
+		"has_runtimes": len(installedRuntimes) > 0,
+		"has_models":   len(localModels) > 0,
+		"settings":     st,
+		"hardware":     hw,
+		"starter_model": map[string]string{
+			"repo": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+			"file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+			"name": "Qwen2.5 0.5B Instruct (Q4_K_M, ~400 MB)",
+		},
+	})
+}
+
+func (s *Server) handleOnboardingComplete(w http.ResponseWriter, _ *http.Request) {
+	if s.settingsStore == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"completed": true})
+		return
+	}
+	st, err := s.settingsStore.Update(func(cur *settings.Settings) {
+		cur.OnboardingCompleted = true
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"completed": st.OnboardingCompleted})
+}
+
+func (s *Server) handleOnboardingReset(w http.ResponseWriter, _ *http.Request) {
+	if s.settingsStore == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"completed": false})
+		return
+	}
+	st, err := s.settingsStore.Update(func(cur *settings.Settings) {
+		cur.OnboardingCompleted = false
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"completed": st.OnboardingCompleted})
 }
