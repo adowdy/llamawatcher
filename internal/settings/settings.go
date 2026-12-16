@@ -24,6 +24,16 @@ type Settings struct {
 	OnboardingCompleted bool              `json:"onboarding_completed"`
 	WebhookURL          string            `json:"webhook_url,omitempty"`
 	CrashToastEnabled   *bool             `json:"crash_toast_enabled,omitempty"`
+	Router              RouterSettings    `json:"router,omitempty"`
+}
+
+// RouterSettings configures the built-in OpenAI-compatible /v1 model router proxy.
+type RouterSettings struct {
+	Enabled       bool              `json:"enabled"`
+	Routes        map[string]string `json:"routes,omitempty"` // model alias -> config ID
+	IdleUnloadSec int               `json:"idle_unload_sec"`
+	APIKey        string            `json:"api_key,omitempty"`
+	ModelsINIPath string            `json:"models_ini_path,omitempty"`
 }
 
 // ToastEnabled reports whether desktop crash/recovery toast notifications are enabled (defaults to true).

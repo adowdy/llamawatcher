@@ -19,6 +19,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/gpu"
 	"github.com/adowdy/llamawatcher/internal/models"
 	"github.com/adowdy/llamawatcher/internal/power"
+	"github.com/adowdy/llamawatcher/internal/router"
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/runtimes"
 	"github.com/adowdy/llamawatcher/internal/settings"
@@ -43,6 +44,7 @@ type Server struct {
 	runtimes          *runtimes.Manager
 	models            *models.Manager
 	forensicsStore    *forensics.Store
+	routerProxy       *router.Proxy
 	powerMgr          *power.Manager
 	onSettingsChanged func()
 	gpuNamesFn        func() []string
@@ -92,7 +94,26 @@ func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manag
 		}
 		return filepath.Join(filepath.Dir(configsDir), "models")
 	})
+	var rCfg router.Config
+	if s.settingsStore != nil {
+		rs := s.settingsStore.Load().Router
+		rCfg = router.Config{
+			Enabled:       rs.Enabled,
+			Routes:        rs.Routes,
+			IdleUnloadSec: rs.IdleUnloadSec,
+			APIKey:        rs.APIKey,
+			ModelsINIPath: rs.ModelsINIPath,
+		}
+	}
+	s.routerProxy = router.NewProxy(manager, s.findConfig, rCfg)
 	return s
+}
+
+// Router returns the OpenAI-compatible /v1 proxy handler.
+func (s *Server) Router() *router.Proxy {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.routerProxy
 }
 
 // SetModelManager overrides the model library manager (useful in tests).
@@ -262,13 +283,24 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/bench/run", s.handleBenchRun)
 	mux.HandleFunc("POST /api/bench/cancel", s.handleBenchCancel)
 	mux.HandleFunc("POST /api/bench/history/clear", s.handleBenchClearHistory)
+	mux.HandleFunc("GET /api/router", s.handleGetRouter)
+	mux.HandleFunc("PUT /api/router", s.handleUpdateRouter)
+	mux.HandleFunc("POST /api/router/import-ini", s.handleImportRouterINI)
 
 	sub, err := fs.Sub(staticFS, "static")
 	if err == nil {
 		mux.Handle("GET /", http.FileServer(http.FS(sub)))
 	}
 
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/v1" {
+			if rp := s.Router(); rp != nil {
+				rp.ServeHTTP(w, r)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
@@ -1863,4 +1895,90 @@ func (s *Server) handleTestWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleGetRouter(w http.ResponseWriter, _ *http.Request) {
+	rp := s.Router()
+	if rp == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"config": router.Config{},
+			"status": router.Status{},
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"config": rp.GetConfig(),
+		"status": rp.Status(),
+	})
+}
+
+func (s *Server) handleUpdateRouter(w http.ResponseWriter, r *http.Request) {
+	var body router.Config
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid router config")
+		return
+	}
+	if body.Routes == nil {
+		body.Routes = map[string]string{}
+	}
+	if s.settingsStore != nil {
+		if _, err := s.settingsStore.Update(func(st *settings.Settings) {
+			st.Router = settings.RouterSettings{
+				Enabled:       body.Enabled,
+				Routes:        body.Routes,
+				IdleUnloadSec: body.IdleUnloadSec,
+				APIKey:        strings.TrimSpace(body.APIKey),
+				ModelsINIPath: strings.TrimSpace(body.ModelsINIPath),
+			}
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if rp := s.Router(); rp != nil {
+		rp.UpdateConfig(body)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"config": rp.GetConfig(),
+			"status": rp.Status(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"config": body})
+}
+
+func (s *Server) handleImportRouterINI(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		RawINI string `json:"raw_ini"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	parsed := router.ParseModelsINI(body.RawINI)
+	if len(parsed) == 0 {
+		writeError(w, http.StatusBadRequest, "no [alias] sections found in models.ini text")
+		return
+	}
+	rp := s.Router()
+	if rp == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"routes": parsed})
+		return
+	}
+	cfg := rp.GetConfig()
+	if cfg.Routes == nil {
+		cfg.Routes = map[string]string{}
+	}
+	for k, v := range parsed {
+		cfg.Routes[k] = v
+	}
+	rp.UpdateConfig(cfg)
+	if s.settingsStore != nil {
+		_, _ = s.settingsStore.Update(func(st *settings.Settings) {
+			st.Router.Routes = cfg.Routes
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"config": rp.GetConfig(),
+		"status": rp.Status(),
+	})
 }

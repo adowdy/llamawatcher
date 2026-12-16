@@ -15,7 +15,9 @@ type SuiteInfo struct {
 	Category          string `json:"category"` // smoke | rigor | external
 	EstimatedDuration string `json:"estimated_duration"`
 	TaskCount         int    `json:"task_count"`
-	Kind              string `json:"kind"` // builtin | external
+	Kind              string `json:"kind"` // builtin | yaml | external
+	Available         *bool  `json:"available,omitempty"`
+	InstallHint       string `json:"install_hint,omitempty"`
 }
 
 // Target identifies the running inference server endpoint and active config snapshot.

@@ -37,7 +37,13 @@ type Manager struct {
 }
 
 func NewManager(historyPath, suitesDir string) *Manager {
-	builtins := []Suite{&SmokeSuite{}, &RigorSuite{}}
+	builtins := []Suite{
+		&SmokeSuite{},
+		&RigorSuite{},
+		&LlamaBenchySuite{},
+		&SACBSuite{},
+		&ToolerySuite{},
+	}
 	m := &Manager{
 		builtins:    builtins,
 		suiteByID:   make(map[string]Suite),
@@ -175,12 +181,16 @@ func (m *Manager) Start(suiteID string, st runner.Status, rc config.RunConfig, a
 	var suiteCategory string
 	var totalTasks int
 	if suiteID == "all" {
-		toRun = slices.Clone(m.suites)
+		for _, s := range m.suites {
+			info := s.Info()
+			if info.Kind == "external" && info.Available != nil && !*info.Available {
+				continue
+			}
+			toRun = append(toRun, s)
+			totalTasks += info.TaskCount
+		}
 		suiteName = "Full Benchmark Suite"
 		suiteCategory = "rigor"
-		for _, s := range toRun {
-			totalTasks += s.Info().TaskCount
-		}
 	} else {
 		s, ok := m.suiteByID[suiteID]
 		if !ok {

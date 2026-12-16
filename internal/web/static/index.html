@@ -1331,6 +1331,38 @@
         <div class="bench-card">
           <div class="pane-top">
             <div>
+              <div class="pane-title">OpenAI Model Router (<code>/v1</code>)</div>
+              <div id="routerStatusMeta" class="status-meta">Route multiple OpenAI model aliases (<code>fast</code>, <code>deep-coder</code>) through one endpoint with automatic hot-swap &amp; idle unload</div>
+            </div>
+            <div class="pane-actions">
+              <button id="btnCopyRouterURL" type="button" class="small">Copy Base URL</button>
+              <button id="btnImportRouterINI" type="button" class="small">Import models.ini</button>
+              <button id="btnSaveRouter" type="button" class="primary small">Save Router</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;padding-bottom:8px;">
+              <input id="routerEnabled" type="checkbox" />
+              Enable <code>/v1</code> router proxy
+            </label>
+            <div class="form-field" style="width:160px;">
+              <label for="routerIdleUnload">Idle Unload (sec, 0=off)</label>
+              <input id="routerIdleUnload" type="number" min="0" value="0" />
+            </div>
+            <div class="form-field" style="flex:1 1 220px;">
+              <label for="routerApiKey">Bearer API Key (empty = loopback only)</label>
+              <input id="routerApiKey" type="password" placeholder="Optional for LAN / MeshNet clients" />
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="routerRoutesText">Alias → Config ID Mappings (one per line: <code>alias = config-id</code>)</label>
+            <textarea id="routerRoutesText" rows="4" style="width:100%;font-family:var(--mono);font-size:12px;" placeholder="fast = gemma-4-e2b&#10;deep-coder = qwen4-35b-a3b"></textarea>
+          </div>
+        </div>
+
+        <div class="bench-card">
+          <div class="pane-top">
+            <div>
               <div class="pane-title">Account &amp; Security</div>
               <div class="status-meta">Manage your LlamaWatcher admin password and active browser session</div>
             </div>
@@ -3037,6 +3069,7 @@
         loadSettings();
         loadRuntimesState(false);
         loadCrashHistory();
+        loadRouterState();
         if (!state.runtimeCatalog) {
           loadRuntimeCatalog(false);
         }
@@ -3078,18 +3111,20 @@
       const grid = el('suiteGrid');
       grid.innerHTML = '';
       for (const s of state.benchSuites) {
+        const unavail = s.available === false;
         const card = document.createElement('div');
         card.className = 'suite-item';
+        const availBadge = unavail ? `<span class="pill warn" title="${escapeHtml(s.install_hint || '')}">CLI not found</span>` : '';
         card.innerHTML = `
           <div>
             <div class="suite-head">
-              <span>${escapeHtml(s.name)}</span>
+              <span>${escapeHtml(s.name)} ${availBadge}</span>
               <span class="pill">${escapeHtml(s.category)} · ${s.task_count} tasks · ${escapeHtml(s.estimated_duration)}</span>
             </div>
-            <div class="suite-desc" style="margin-top:6px;">${escapeHtml(s.description)}</div>
+            <div class="suite-desc" style="margin-top:6px;">${escapeHtml(s.description)}${unavail && s.install_hint ? `<div class="status-meta" style="margin-top:4px;white-space:normal;">${escapeHtml(s.install_hint)}</div>` : ''}</div>
           </div>
           <div style="display:flex;justify-content:flex-end;">
-            <button class="small primary" ${(!healthy || running) ? 'disabled' : ''}>Run Suite</button>
+            <button class="small primary" ${(!healthy || running || unavail) ? 'disabled' : ''}>Run Suite</button>
           </div>
         `;
         card.querySelector('button').onclick = () => startBench(s.id);
@@ -4658,6 +4693,74 @@ tasks:
           await api('/api/crashes/clear', { method: 'POST' });
           await loadCrashHistory();
           showToast('Crash history cleared');
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+
+    async function loadRouterState() {
+      try {
+        const data = await api('/api/router');
+        const cfg = data.config || {};
+        const st = data.status || {};
+        if (el('routerEnabled')) el('routerEnabled').checked = !!cfg.enabled;
+        if (el('routerIdleUnload')) el('routerIdleUnload').value = cfg.idle_unload_sec || 0;
+        if (el('routerApiKey')) el('routerApiKey').value = cfg.api_key || '';
+        if (el('routerRoutesText')) {
+          const lines = Object.entries(cfg.routes || {}).sort().map(([k, v]) => `${k} = ${v}`);
+          el('routerRoutesText').value = lines.join('\n');
+        }
+        if (el('routerStatusMeta')) {
+          el('routerStatusMeta').textContent = st.enabled
+            ? `Active alias: ${st.active_alias || 'none'} (${st.active_config_id || 'idle'}) · In-flight: ${st.in_flight || 0}`
+            : 'Router disabled — enable to serve /v1/models and auto-swap configs per model alias';
+        }
+      } catch (_) {}
+    }
+
+    if (el('btnCopyRouterURL')) {
+      el('btnCopyRouterURL').onclick = async () => {
+        const url = `${window.location.origin}/v1`;
+        const ok = await copyTextToClipboard(url);
+        showToast(ok ? `Copied ${url}` : url);
+      };
+    }
+    if (el('btnImportRouterINI')) {
+      el('btnImportRouterINI').onclick = async () => {
+        const ini = prompt('Paste models.ini sections (e.g. [fast]\\nconfig = gemma-4-e2b):');
+        if (!ini) return;
+        try {
+          await api('/api/router/import-ini', { method: 'POST', body: JSON.stringify({ raw_ini: ini }) });
+          await loadRouterState();
+          showToast('Imported routes from models.ini');
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+    if (el('btnSaveRouter')) {
+      el('btnSaveRouter').onclick = async () => {
+        const routes = {};
+        const lines = (el('routerRoutesText').value || '').split(/\r?\n/);
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line || line.startsWith('#')) continue;
+          const idx = line.indexOf('=');
+          if (idx > 0) {
+            const k = line.slice(0, idx).trim();
+            const v = line.slice(idx + 1).trim();
+            if (k && v) routes[k] = v;
+          }
+        }
+        try {
+          await api('/api/router', {
+            method: 'PUT',
+            body: JSON.stringify({
+              enabled: !!el('routerEnabled').checked,
+              idle_unload_sec: parseInt(el('routerIdleUnload').value || '0', 10) || 0,
+              api_key: el('routerApiKey').value.trim(),
+              routes,
+            }),
+          });
+          await loadRouterState();
+          showToast('OpenAI Model Router saved');
         } catch (e) { showToast(e.message, true); }
       };
     }
