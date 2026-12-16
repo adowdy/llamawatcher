@@ -185,8 +185,8 @@ tasks:
 
 	mgr := NewManager(filepath.Join(tmp, "history.jsonl"), suitesDir)
 	suites := mgr.ListSuites()
-	if len(suites) != 3 {
-		t.Fatalf("expected 3 suites (2 builtin + 1 yaml), got %d", len(suites))
+	if len(suites) < 3 {
+		t.Fatalf("expected >= 3 suites (builtin + external + yaml), got %d", len(suites))
 	}
 	res, err := mgr.suiteByID["my-yaml-eval"].Run(context.Background(), NewClient(), Target{EndpointURL: srv.URL}, nil)
 	if err != nil {

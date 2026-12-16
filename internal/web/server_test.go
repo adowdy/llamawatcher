@@ -734,3 +734,32 @@ func TestAPICrashForensicsAndWebhook(t *testing.T) {
 		t.Fatalf("POST /api/crashes/clear failed status=%d len=%d", clrRec.Code, len(cs.List()))
 	}
 }
+
+func TestAPIRouterConfigAndV1Models(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	if srv.Router() != nil {
+		defer srv.Router().Close()
+	}
+	h := srv.Handler()
+
+	putRec := doJSONReq(t, h, http.MethodPut, "/api/router", map[string]any{
+		"enabled":         true,
+		"idle_unload_sec": 120,
+		"routes":          map[string]string{"fast": "gemma-4-e2b"},
+	})
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/router status=%d body=%s", putRec.Code, putRec.Body.String())
+	}
+
+	iniRec := doJSONReq(t, h, http.MethodPost, "/api/router/import-ini", map[string]any{
+		"raw_ini": "[deep-coder]\nconfig = qwen4-35b-a3b\n",
+	})
+	if iniRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/router/import-ini status=%d body=%s", iniRec.Code, iniRec.Body.String())
+	}
+
+	v1Rec := doJSONReq(t, h, http.MethodGet, "/v1/models", nil)
+	if v1Rec.Code != http.StatusOK || !strings.Contains(v1Rec.Body.String(), "deep-coder") || !strings.Contains(v1Rec.Body.String(), "fast") {
+		t.Fatalf("GET /v1/models unexpected status=%d body=%s", v1Rec.Code, v1Rec.Body.String())
+	}
+}

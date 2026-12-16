@@ -53,6 +53,15 @@ type Manager struct {
 	creds         credentialsFile
 	sessions      map[string]sessionEntry // sha256(token) -> sessionEntry
 	attempts      map[string]*attemptBucket
+	v1Authorizer  func(*http.Request) bool
+}
+
+// SetV1Authorizer registers an optional authorizer for OpenAI router /v1/* requests.
+// Requests to /api/* still strictly require a logged-in browser session cookie.
+func (m *Manager) SetV1Authorizer(fn func(*http.Request) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.v1Authorizer = fn
 }
 
 // NewManager loads existing credentials or enters loopback-only setup_required mode.
@@ -394,6 +403,18 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 			}
 			m.handleChangePassword(w, r)
 			return
+		}
+
+		if strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/v1" {
+			if _, ok := m.validateRequest(r); !ok {
+				m.mu.Lock()
+				authFn := m.v1Authorizer
+				m.mu.Unlock()
+				if authFn == nil || !authFn(r) {
+					writeAuthError(w, http.StatusUnauthorized, "invalid or missing router authorization")
+					return
+				}
+			}
 		}
 
 		if strings.HasPrefix(r.URL.Path, "/api/") {

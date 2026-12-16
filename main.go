@@ -173,6 +173,10 @@ func main() {
 	webSrv.SetOnSettingsChanged(func() {
 		tray.NotifyRefresh()
 	})
+	if rp := webSrv.Router(); rp != nil {
+		authMgr.SetV1Authorizer(rp.AuthorizeRequest)
+		defer rp.Close()
+	}
 
 	srv := &http.Server{
 		Handler:           authMgr.Middleware(webSrv.Handler()),
