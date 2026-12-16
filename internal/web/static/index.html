@@ -956,7 +956,7 @@
       <div class="nav-tabs">
         <button id="tabConfig" class="nav-tab active">Config &amp; Logs</button>
         <button id="tabBench" class="nav-tab">Tests &amp; Benchmarks <span id="benchRunningDot" class="pill warn" style="display:none;">running</span></button>
-        <button id="tabModels" class="nav-tab">Models <span id="modelDlDot" class="pill warn" style="display:none;">dl</span></button>
+        <button id="tabModels" class="nav-tab">Models &amp; Engines <span id="modelDlDot" class="pill warn" style="display:none;">dl</span></button>
         <button id="tabSettings" class="nav-tab">Settings</button>
       </div>
       <span id="statusBadge" class="badge"><span class="dot"></span><span id="statusText">stopped</span></span>
@@ -1261,52 +1261,6 @@
           </div>
         </div>
 
-        <div id="runtimeManagerCard" class="bench-card">
-          <div class="pane-top">
-            <div>
-              <div class="pane-title">Runtime Manager</div>
-              <div id="rtHardwareMeta" class="status-meta">Detecting host GPUs and latest release builds...</div>
-            </div>
-            <div class="pane-actions">
-              <div id="rtEnginePills" style="display:flex;gap:6px;">
-                <button type="button" class="small active" data-rt-engine="llama.cpp">llama.cpp</button>
-                <button type="button" class="small" data-rt-engine="basalt">Basalt (RTX 50-series)</button>
-              </div>
-              <button id="btnRefreshRuntimeCatalog" type="button" class="small">Refresh Releases</button>
-            </div>
-          </div>
-
-          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
-            <div class="form-field" style="flex:1 1 320px;">
-              <label for="rtVariantSelect">Latest <code id="rtCatalogRepo">ggml-org/llama.cpp</code> Build <span id="rtCatalogTag" class="pill" style="display:none;"></span></label>
-              <select id="rtVariantSelect" class="ui-select" style="padding:8px 10px;font-size:13px;"></select>
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <button id="btnPullRuntime" type="button" class="primary">Pull &amp; Install Latest</button>
-              <button id="btnCancelRuntime" type="button" class="danger" style="display:none;">Cancel</button>
-            </div>
-          </div>
-          <div id="rtRecommendNote" class="status-meta" style="white-space:normal;"></div>
-
-          <div id="rtProgressWrap" style="display:none;">
-            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;">
-              <span id="rtProgressPhase" style="color:var(--accent);">Downloading...</span>
-              <span id="rtProgressPct" class="mono" style="color:var(--muted);">0%</span>
-            </div>
-            <div class="prog-track"><div id="rtProgressFill" class="prog-fill" style="width:0%"></div></div>
-          </div>
-
-          <div id="rtErrorBox" class="alert error" style="display:none;"></div>
-
-          <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);">Installed Runtimes</span>
-              <span id="rtInstalledRoot" class="mono" style="font-size:11px;color:var(--muted);"></span>
-            </div>
-            <div id="rtInstalledList" style="display:flex;flex-direction:column;gap:6px;"></div>
-          </div>
-        </div>
-
         <div class="bench-card">
           <div class="pane-top">
             <div>
@@ -1504,6 +1458,52 @@
             </div>
           </div>
           <div id="localModelsList" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+
+        <div id="runtimeManagerCard" class="bench-card">
+          <div class="pane-top">
+            <div>
+              <div class="pane-title">Engine Manager</div>
+              <div id="rtHardwareMeta" class="status-meta">Detecting host GPUs and latest release builds...</div>
+            </div>
+            <div class="pane-actions">
+              <div id="rtEnginePills" style="display:flex;gap:6px;">
+                <button type="button" class="small active" data-rt-engine="llama.cpp">llama.cpp</button>
+                <button type="button" class="small" data-rt-engine="basalt">Basalt (RTX 50-series)</button>
+              </div>
+              <button id="btnRefreshRuntimeCatalog" type="button" class="small">Refresh Releases</button>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
+            <div class="form-field" style="flex:1 1 320px;">
+              <label for="rtVariantSelect">Latest <code id="rtCatalogRepo">ggml-org/llama.cpp</code> Build <span id="rtCatalogTag" class="pill" style="display:none;"></span></label>
+              <select id="rtVariantSelect" class="ui-select" style="padding:8px 10px;font-size:13px;"></select>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button id="btnPullRuntime" type="button" class="primary">Pull &amp; Install Latest</button>
+              <button id="btnCancelRuntime" type="button" class="danger" style="display:none;">Cancel</button>
+            </div>
+          </div>
+          <div id="rtRecommendNote" class="status-meta" style="white-space:normal;"></div>
+
+          <div id="rtProgressWrap" style="display:none;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;">
+              <span id="rtProgressPhase" style="color:var(--accent);">Downloading...</span>
+              <span id="rtProgressPct" class="mono" style="color:var(--muted);">0%</span>
+            </div>
+            <div class="prog-track"><div id="rtProgressFill" class="prog-fill" style="width:0%"></div></div>
+          </div>
+
+          <div id="rtErrorBox" class="alert error" style="display:none;"></div>
+
+          <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);">Installed Engines</span>
+              <span id="rtInstalledRoot" class="mono" style="font-size:11px;color:var(--muted);"></span>
+            </div>
+            <div id="rtInstalledList" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
         </div>
       </div>
     </main>
@@ -2789,7 +2789,7 @@
           rtHint.style.color = '#7dd3fc';
           rtHint.style.display = 'block';
         } else {
-          rtHint.textContent = `No managed ${selectedEngineId} runtime installed yet — pull one in Settings → Runtime Manager to auto-fill runtime_dir.`;
+          rtHint.textContent = `No managed ${selectedEngineId} runtime installed yet — pull one in Models & Engines → Engine Manager to auto-fill runtime_dir.`;
           rtHint.style.color = 'var(--muted)';
           rtHint.style.display = 'block';
         }
@@ -3154,16 +3154,16 @@
         refreshBenchState();
       } else if (tab === 'models') {
         loadModelsState();
+        loadRuntimesState(false);
+        if (!state.runtimeCatalog) {
+          loadRuntimeCatalog(false);
+        }
       } else if (tab === 'settings') {
         loadSettings();
         loadSecrets();
         loadTokens();
-        loadRuntimesState(false);
         loadCrashHistory();
         loadRouterState();
-        if (!state.runtimeCatalog) {
-          loadRuntimeCatalog(false);
-        }
       }
     }
 
