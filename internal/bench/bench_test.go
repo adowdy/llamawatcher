@@ -242,3 +242,29 @@ func TestCustomSuiteWarningsDoNotBlockValidSiblingsAndCRUD(t *testing.T) {
 		t.Fatalf("expected 0 warnings after deleting broken.yaml, got %+v", mgr.SuiteWarnings())
 	}
 }
+
+func TestSeedSampleSuiteIfEmpty(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "suites")
+	if err := SeedSampleSuiteIfEmpty(dir); err != nil {
+		t.Fatalf("SeedSampleSuiteIfEmpty: %v", err)
+	}
+	samplePath := filepath.Join(dir, "example-custom.yaml.sample")
+	data, err := os.ReadFile(samplePath)
+	if err != nil {
+		t.Fatalf("expected sample file created: %v", err)
+	}
+	if len(data) == 0 {
+		t.Fatal("expected non-empty sample suite file")
+	}
+	// Should not overwrite or add if directory already has entries.
+	if err := os.WriteFile(samplePath, []byte("custom"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := SeedSampleSuiteIfEmpty(dir); err != nil {
+		t.Fatalf("second SeedSampleSuiteIfEmpty: %v", err)
+	}
+	after, _ := os.ReadFile(samplePath)
+	if string(after) != "custom" {
+		t.Fatalf("expected existing file preserved, got %q", string(after))
+	}
+}

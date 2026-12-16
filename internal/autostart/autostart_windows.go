@@ -32,6 +32,11 @@ func IsEnabled() bool {
 
 // SetEnabled adds or removes the HKCU Run startup entry for the current executable and configs dir.
 func SetEnabled(enabled bool, configsDir string) error {
+	return SetEnabledWithHome(enabled, configsDir, "")
+}
+
+// SetEnabledWithHome adds or removes the HKCU Run startup entry preserving optional --home and --configs overrides.
+func SetEnabledWithHome(enabled bool, configsDir, homeDir string) error {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
 	if err != nil {
 		return fmt.Errorf("open Windows Run key: %w", err)
@@ -62,7 +67,15 @@ func SetEnabled(enabled bool, configsDir string) error {
 		}
 		resolvedConfigs = absConfigs
 	}
+	var resolvedHome string
+	if trimmed := strings.TrimSpace(homeDir); trimmed != "" {
+		absHome, err := filepath.Abs(trimmed)
+		if err != nil {
+			absHome = trimmed
+		}
+		resolvedHome = absHome
+	}
 
-	cmdLine := BuildStartupCommand(exePath, resolvedConfigs)
+	cmdLine := BuildStartupCommandWithHome(exePath, resolvedConfigs, resolvedHome)
 	return k.SetStringValue(valueName, cmdLine)
 }

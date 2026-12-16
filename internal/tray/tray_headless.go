@@ -17,3 +17,6 @@ func NotifyStatus(_ runner.Status) {}
 
 // NotifyRefresh is a no-op in headless builds.
 func NotifyRefresh() {}
+
+// OpenBrowser is a no-op in headless builds.
+func OpenBrowser(_ string) {}

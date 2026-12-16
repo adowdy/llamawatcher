@@ -54,3 +54,26 @@ func TestSettingsStorePersistenceAndDefaults(t *testing.T) {
 		t.Fatalf("expected DefaultConfigID preserved across path reset, got %s", reset.DefaultConfigID)
 	}
 }
+
+func TestResolveBaseDirAndCustomHomeSelfContained(t *testing.T) {
+	envHome := filepath.Join(t.TempDir(), "env-home")
+	flagHome := filepath.Join(t.TempDir(), "flag-home")
+
+	t.Setenv(EnvHomeDir, envHome)
+	if !IsCustomHome("") {
+		t.Fatal("expected IsCustomHome=true when LLAMAWATCHER_HOME is set")
+	}
+	if got := ResolveBaseDir(""); got != envHome {
+		t.Fatalf("expected env home %q, got %q", envHome, got)
+	}
+	if got := ResolveBaseDir(flagHome); got != flagHome {
+		t.Fatalf("expected flag home %q to override env, got %q", flagHome, got)
+	}
+	if got := LocalDataDir(flagHome); got != flagHome {
+		t.Fatalf("expected LocalDataDir to stay inside custom home %q, got %q", flagHome, got)
+	}
+	def := DefaultSettings(flagHome)
+	if def.ModelsDir != filepath.Join(flagHome, "models") || def.RuntimesDir != filepath.Join(flagHome, "runtimes") {
+		t.Fatalf("expected self-contained dirs under custom home, got %+v", def)
+	}
+}

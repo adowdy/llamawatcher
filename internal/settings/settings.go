@@ -44,8 +44,10 @@ func (s Settings) ToastEnabled() bool {
 	return *s.CrashToastEnabled
 }
 
-// AppBaseDir returns the OS-standard per-user config/data root for LlamaWatcher.
-func AppBaseDir() string {
+// EnvHomeDir overrides the per-user LlamaWatcher home directory when set.
+const EnvHomeDir = "LLAMAWATCHER_HOME"
+
+func defaultOSBaseDir() string {
 	dirName := "LlamaWatcher"
 	if runtime.GOOS == "linux" {
 		dirName = "llamawatcher"
@@ -62,8 +64,50 @@ func AppBaseDir() string {
 	return "."
 }
 
-// LocalDataDir returns the OS-standard location for large binaries/weights (avoiding Windows Roaming profiles).
+func cleanAbsPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(trimmed); err == nil {
+		return abs
+	}
+	return filepath.Clean(trimmed)
+}
+
+// ResolveBaseDir returns the active LlamaWatcher home directory:
+// --home flag -> LLAMAWATCHER_HOME env var -> OS-standard per-user config root.
+func ResolveBaseDir(flagHome string) string {
+	if custom := cleanAbsPath(flagHome); custom != "" {
+		return custom
+	}
+	if envHome := cleanAbsPath(os.Getenv(EnvHomeDir)); envHome != "" {
+		return envHome
+	}
+	return defaultOSBaseDir()
+}
+
+// IsCustomHome reports whether a home directory override is active via flag or env.
+func IsCustomHome(flagHome string) bool {
+	return strings.TrimSpace(flagHome) != "" || strings.TrimSpace(os.Getenv(EnvHomeDir)) != ""
+}
+
+// AppBaseDir returns the OS-standard per-user config/data root for LlamaWatcher,
+// or LLAMAWATCHER_HOME when set.
+func AppBaseDir() string {
+	return ResolveBaseDir("")
+}
+
+// LocalDataDir returns the OS-standard location for large binaries/weights (avoiding Windows Roaming profiles),
+// or baseDir directly when a custom home override is in use so custom homes stay self-contained.
 func LocalDataDir(baseDir string) string {
+	cleanedBase := filepath.Clean(strings.TrimSpace(baseDir))
+	if cleanedBase == "" || cleanedBase == "." {
+		cleanedBase = filepath.Clean(AppBaseDir())
+	}
+	if IsCustomHome("") || cleanedBase != filepath.Clean(defaultOSBaseDir()) {
+		return cleanedBase
+	}
 	switch runtime.GOOS {
 	case "windows":
 		if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
@@ -77,7 +121,7 @@ func LocalDataDir(baseDir string) string {
 			return filepath.Join(home, ".local", "share", "llamawatcher")
 		}
 	}
-	return baseDir
+	return cleanedBase
 }
 
 // DefaultSettings builds OS-friendly default directory paths under baseDir and LocalDataDir.

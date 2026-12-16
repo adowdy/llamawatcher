@@ -1069,19 +1069,30 @@ func (s *Server) findConfig(id string) (config.RunConfig, error) {
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
+	exePath, _ := os.Executable()
 	if s.settingsStore == nil {
+		baseDir := settings.AppBaseDir()
 		writeJSON(w, http.StatusOK, map[string]any{
-			"settings": settings.Settings{ConfigsDir: s.currentConfigsDir()},
-			"defaults": settings.DefaultSettings(settings.AppBaseDir()),
+			"settings":       settings.Settings{ConfigsDir: s.currentConfigsDir()},
+			"defaults":       settings.DefaultSettings(baseDir),
+			"base_dir":       baseDir,
+			"local_data_dir": settings.LocalDataDir(baseDir),
+			"data_dir":       filepath.Join(baseDir, "data"),
+			"exe_path":       exePath,
 		})
 		return
 	}
+	baseDir := s.settingsStore.BaseDir()
 	st := s.settingsStore.Load()
 	st.ConfigsDir = s.currentConfigsDir()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"settings":      st,
-		"defaults":      settings.DefaultSettings(s.settingsStore.BaseDir()),
-		"settings_path": s.settingsStore.Path(),
+		"settings":       st,
+		"defaults":       settings.DefaultSettings(baseDir),
+		"settings_path":  s.settingsStore.Path(),
+		"base_dir":       baseDir,
+		"local_data_dir": settings.LocalDataDir(baseDir),
+		"data_dir":       filepath.Join(baseDir, "data"),
+		"exe_path":       exePath,
 	})
 }
 
