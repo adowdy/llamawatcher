@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
@@ -218,6 +219,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/configs/{id}", s.handleSaveConfig)
 	mux.HandleFunc("POST /api/configs/{id}/duplicate", s.handleDuplicateConfig)
 	mux.HandleFunc("POST /api/configs/{id}/rename", s.handleRenameConfig)
+	mux.HandleFunc("GET /api/configs/{id}/agent-context", s.handleAgentContext)
+	mux.HandleFunc("POST /api/configs/{id}/apply-and-test", s.handleApplyAndTest)
 	mux.HandleFunc("DELETE /api/configs/{id}", s.handleDeleteConfig)
 	mux.HandleFunc("POST /api/configs/preview", s.handlePreviewYAML)
 
@@ -715,6 +718,183 @@ func (s *Server) handleDeleteConfig(w http.ResponseWriter, r *http.Request) {
 		s.notifySettingsChanged()
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
+}
+
+func (s *Server) handleAgentContext(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	rc, err := s.findConfig(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	appCfg := s.currentAppCfg()
+	view := s.buildConfigView(appCfg, rc)
+	schema := config.LoadRuntimeSchemaForExecutableWithEngine(view.Preview.Engine, view.Preview.ExePath)
+	sysSnap := sysinfo.Query()
+	gpuSnap := gpu.Query(r.Context())
+
+	var b strings.Builder
+	b.WriteString("# LlamaWatcher AI Config Optimization Context\n\n")
+	fmt.Fprintf(&b, "- **Config ID**: `%s` (`%s`)\n", rc.ID, rc.Name)
+	fmt.Fprintf(&b, "- **Engine**: `%s`\n", view.Preview.Engine)
+	if schema != nil && schema.Version != "" {
+		fmt.Fprintf(&b, "- **Runtime Version**: `%s`\n", schema.Version)
+	}
+	fmt.Fprintf(&b, "- **Host CPU/RAM**: %d logical CPUs (%.1f%% load) · %.1f / %.1f GiB RAM\n",
+		sysSnap.CPUCount, sysSnap.CPUPercent, float64(sysSnap.MemUsedMiB)/1024.0, float64(sysSnap.MemTotalMiB)/1024.0)
+	if gpuSnap.Available && len(gpuSnap.GPUs) > 0 {
+		for _, g := range gpuSnap.GPUs {
+			fmt.Fprintf(&b, "- **GPU %d**: %s (%d / %d MiB VRAM, %d%% util, %d°C)\n",
+				g.Index, g.Name, g.MemoryUsedMiB, g.MemoryTotalMiB, g.UtilPercent, g.TempC)
+		}
+	} else if names := s.gpuNames(); len(names) > 0 {
+		fmt.Fprintf(&b, "- **GPUs**: %s\n", strings.Join(names, ", "))
+	}
+
+	b.WriteString("\n## Current YAML Config\n```yaml\n")
+	b.WriteString(strings.TrimRight(rc.RawYAML, "\n"))
+	b.WriteString("\n```\n")
+
+	fmt.Fprintf(&b, "\n## Resolved CLI Command\n```\n%s\n```\n", view.Preview.CommandLine)
+	if len(view.Preview.Warnings) > 0 {
+		b.WriteString("\n## Preflight / Schema Warnings\n")
+		for _, wmsg := range view.Preview.Warnings {
+			fmt.Fprintf(&b, "- %s\n", wmsg)
+		}
+	}
+	if len(view.Preview.LaunchErrors) > 0 {
+		b.WriteString("\n## Launch Errors\n")
+		for _, emsg := range view.Preview.LaunchErrors {
+			fmt.Fprintf(&b, "- %s\n", emsg)
+		}
+	}
+
+	if s.bench != nil {
+		_, history := s.bench.GetState()
+		var matching []bench.RunRecord
+		for _, rec := range history {
+			if rec.ConfigID == id {
+				matching = append(matching, rec)
+				if len(matching) >= 3 {
+					break
+				}
+			}
+		}
+		if len(matching) > 0 {
+			b.WriteString("\n## Recent Benchmarks for This Config\n")
+			for _, rec := range matching {
+				fmt.Fprintf(&b, "- `%s` (%s): Intelligence=%.1f, Speed=%.1f, Value=%.1f, AvgTTFT=%dms, Gen=%.1f tok/s, Flags=%v\n",
+					rec.SuiteName, rec.Status, rec.Summary.Intelligence, rec.Summary.SpeedScore,
+					rec.Summary.ValueScore, rec.Summary.AvgTTFTMs, rec.Summary.AvgGenTPS, rec.Summary.Flags)
+			}
+		}
+	}
+
+	logs := s.manager.GetLogs()
+	if len(logs) > 40 {
+		logs = logs[len(logs)-40:]
+	}
+	if len(logs) > 0 {
+		b.WriteString("\n## Recent Server Logs\n```\n")
+		for _, l := range logs {
+			fmt.Fprintf(&b, "[%s] %s\n", l.Stream, l.Message)
+		}
+		b.WriteString("```\n")
+	}
+
+	b.WriteString("\n## Request\nPlease tune this YAML config for higher throughput/context efficiency and fewer reasoning loops or warnings while keeping it runnable on the hardware above. Return a single updated ```yaml block ready to paste into LlamaWatcher.\n")
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"config_id": id,
+		"engine":    view.Preview.Engine,
+		"prompt":    b.String(),
+	})
+}
+
+func extractYAMLFromAgentPaste(raw string) string {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
+	if !strings.HasPrefix(trimmed, "```") {
+		return trimmed
+	}
+	lines := strings.Split(trimmed, "\n")
+	if len(lines) < 2 {
+		return trimmed
+	}
+	start := 1
+	end := len(lines)
+	for i := len(lines) - 1; i >= start; i-- {
+		if strings.TrimSpace(lines[i]) == "```" {
+			end = i
+			break
+		}
+	}
+	if end <= start {
+		return trimmed
+	}
+	return strings.TrimSpace(strings.Join(lines[start:end], "\n"))
+}
+
+func (s *Server) handleApplyAndTest(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		RawYAML string `json:"raw_yaml"`
+		Restart bool   `json:"restart"`
+		SuiteID string `json:"suite_id"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	cleanedYAML := extractYAMLFromAgentPaste(body.RawYAML)
+	rc, err := config.SaveRunConfigYAML(s.currentConfigsDir(), id, cleanedYAML)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	appCfg := s.currentAppCfg()
+	view := s.buildConfigView(appCfg, rc)
+
+	if body.Restart {
+		if err := s.manager.Start(rc); err != nil {
+			writeError(w, http.StatusBadRequest, "config saved, but restart failed: "+err.Error())
+			return
+		}
+	}
+
+	suiteID := strings.TrimSpace(body.SuiteID)
+	if suiteID != "" && s.bench != nil {
+		st := s.manager.GetStatus()
+		if st.State == runner.StateHealthy && st.ActiveConfigID == id {
+			_, _ = s.bench.Start(suiteID, st, rc, appCfg)
+		} else {
+			go func(targetID, sid string, cfg config.RunConfig, app config.AppConfig) {
+				deadline := time.Now().Add(180 * time.Second)
+				ticker := time.NewTicker(500 * time.Millisecond)
+				defer ticker.Stop()
+				for time.Now().Before(deadline) {
+					cur := s.manager.GetStatus()
+					if cur.ActiveConfigID != targetID {
+						return
+					}
+					if cur.State == runner.StateStopped || cur.State == runner.StateCrashed {
+						return
+					}
+					if cur.State == runner.StateHealthy {
+						_, _ = s.bench.Start(sid, cur, cfg, app)
+						return
+					}
+					<-ticker.C
+				}
+			}(id, suiteID, rc, appCfg)
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"config":           view.Config,
+		"preview":          view.Preview,
+		"status":           s.manager.GetStatus(),
+		"pending_suite_id": suiteID,
+	})
 }
 
 func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {

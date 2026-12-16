@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -554,5 +555,48 @@ func TestAPIModelsAndCreateConfig(t *testing.T) {
 	}
 	if view.Config.Model != modelPath || view.Config.MMProj != mmprojPath {
 		t.Fatalf("expected model and mmproj populated, got %+v", view.Config)
+	}
+}
+
+func TestAPIAgentContextAndApplyTest(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	cfgYAML := "name: Opt Target\nhost: 127.0.0.1\nport: 8089\nmodel: test.gguf\nargs:\n  ctx-size: 8192\n"
+	if err := os.WriteFile(filepath.Join(base, "configs", "opt-target.yaml"), []byte(cfgYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetGPUNamesFunc(func() []string { return []string{"NVIDIA GeForce RTX 5090"} })
+	h := srv.Handler()
+
+	ctxRec := doJSONReq(t, h, http.MethodGet, "/api/configs/opt-target/agent-context", nil)
+	if ctxRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/configs/opt-target/agent-context status=%d body=%s", ctxRec.Code, ctxRec.Body.String())
+	}
+	var ctxResp struct {
+		ConfigID string `json:"config_id"`
+		Engine   string `json:"engine"`
+		Prompt   string `json:"prompt"`
+	}
+	if err := json.Unmarshal(ctxRec.Body.Bytes(), &ctxResp); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ctxResp.Prompt, "ctx-size: 8192") || !strings.Contains(ctxResp.Prompt, "NVIDIA GeForce RTX 5090") {
+		t.Fatalf("expected config and hardware details in prompt:\n%s", ctxResp.Prompt)
+	}
+
+	fenced := "```yaml\nname: Opt Target Tuned\nhost: 127.0.0.1\nport: 8089\nmodel: test.gguf\nargs:\n  ctx-size: 16384\n```"
+	applyRec := doJSONReq(t, h, http.MethodPost, "/api/configs/opt-target/apply-and-test", map[string]any{
+		"raw_yaml": fenced,
+		"restart":  false,
+		"suite_id": "",
+	})
+	if applyRec.Code != http.StatusOK {
+		t.Fatalf("POST apply-and-test status=%d body=%s", applyRec.Code, applyRec.Body.String())
+	}
+	var applyResp ConfigView
+	if err := json.Unmarshal(applyRec.Body.Bytes(), &applyResp); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(applyResp.Config.Args["ctx-size"]) != "16384" || applyResp.Config.Name != "Opt Target Tuned" {
+		t.Fatalf("expected updated config args, got %+v", applyResp.Config)
 	}
 }
