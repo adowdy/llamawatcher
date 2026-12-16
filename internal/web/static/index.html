@@ -278,6 +278,37 @@
     }
     .pill.running { color: var(--green); border-color: rgba(34,197,94,0.45); background: var(--green-dim); }
     .pill.warn { color: var(--amber); border-color: rgba(245,158,11,0.45); background: var(--amber-dim); }
+    .pill.engine-basalt { color: #c084fc; border-color: rgba(192, 132, 252, 0.45); background: rgba(168, 85, 247, 0.14); }
+    .pill.engine-default { color: var(--muted); border-color: var(--border); background: var(--panel-2); }
+    .engine-picker {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      background: #0b101b;
+      padding: 4px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+    }
+    .engine-pill-btn {
+      flex: 1 1 auto;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .engine-pill-btn:hover:not(:disabled) { color: var(--text); background: var(--panel-2); border-color: transparent; }
+    .engine-pill-btn.active {
+      background: var(--accent-dim);
+      color: var(--accent);
+      border-color: rgba(56, 189, 248, 0.45);
+    }
 
     main {
       display: flex;
@@ -696,7 +727,7 @@
         <button id="tabSettings" class="nav-tab">Settings</button>
       </div>
       <span id="statusBadge" class="badge"><span class="dot"></span><span id="statusText">stopped</span></span>
-      <div id="statusMeta" class="status-meta">No active llama-server</div>
+      <div id="statusMeta" class="status-meta">No active server</div>
     </div>
     <div class="controls">
       <button id="btnStart" class="primary">Launch Selected</button>
@@ -911,6 +942,13 @@
               </div>
             </div>
             <div class="form-field">
+              <label for="setBasaltRuntimeDir">Basalt Runtime Directory (RTX 50-series)</label>
+              <div style="display:flex;gap:8px;">
+                <input id="setBasaltRuntimeDir" type="text" style="flex:1;font-family:var(--mono);" />
+                <button id="btnOpenBasaltDir" type="button" class="small">Open</button>
+              </div>
+            </div>
+            <div class="form-field">
               <label for="setModelsDir">Models Directory (GGUF weights)</label>
               <div style="display:flex;gap:8px;">
                 <input id="setModelsDir" type="text" style="flex:1;font-family:var(--mono);" />
@@ -1057,9 +1095,11 @@
     <form id="newConfigForm" class="modal-card" style="max-width:560px;">
       <div>
         <h2>Create New Run Config</h2>
-        <div class="status-meta" style="margin-top:4px;white-space:normal;">Pick a starter template prefilled with essential hardware flags and model-family defaults.</div>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;">Choose an inference engine and starter template prefilled with essential hardware flags.</div>
       </div>
       <div id="newConfigError" class="alert error" style="display:none;"></div>
+      <div id="newCfgEnginePicker" class="engine-picker"></div>
+      <div id="newCfgEngineNote" class="alert warn" style="display:none;"></div>
       <div id="templateGrid" class="template-grid"></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div class="form-field">
@@ -1121,8 +1161,8 @@
   <div id="importConfigModal" class="modal-backdrop">
     <form id="importConfigForm" class="modal-card" style="max-width:660px;">
       <div>
-        <h2>Import llama-server CLI Command</h2>
-        <div class="status-meta" style="margin-top:4px;white-space:normal;">Paste a Bash (<code>\</code>) or PowerShell (<code>`</code>) command. Quotes, <code>$env:</code>/env vars, and repeated flags are converted into YAML automatically.</div>
+        <h2>Import Inference Server CLI Command</h2>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;">Paste a Bash (<code>\</code>) or PowerShell (<code>`</code>) <code>llama-server</code> or <code>basalt serve</code> command. Engine, <code>$env:</code>/env vars, and repeated flags are converted into YAML automatically.</div>
       </div>
       <div id="importError" class="alert error" style="display:none;"></div>
       <div id="importWarnings" class="alerts"></div>
@@ -1158,6 +1198,7 @@
     const state = {
       configs: [],
       selectedId: null,
+      selectedFilePath: '',
       dirty: false,
       status: { state: 'stopped' },
       previewTimer: null,
@@ -1171,8 +1212,11 @@
       paretoFilter: 'workloads',
       defaultConfigId: '',
       autoStartDefault: false,
+      engines: [],
+      activeEngine: 'llama.cpp',
       runtimeSchemas: {},
-      activeExePath: '',
+      activeSchemaKey: '',
+      templatesByEngine: {},
       authenticated: false,
       mustChangePwd: false,
       dashboardBooted: false,
@@ -1216,6 +1260,48 @@
       return `${s}s`;
     }
 
+    function normalizeEngineId(eng) {
+      const s = String(eng || '').trim().toLowerCase();
+      if (!s || s === 'llamacpp' || s === 'llama-cpp' || s === 'llama_cpp' || s === 'llama.cpp' || s === 'llama-server') {
+        return 'llama.cpp';
+      }
+      if (s === 'basalt' || s === 'basalt-server' || s === 'basalt.exe') {
+        return 'basalt';
+      }
+      return s;
+    }
+
+    function engineInfoById(eng) {
+      const id = normalizeEngineId(eng);
+      return (state.engines || []).find((e) => e.id === id) || null;
+    }
+
+    function engineDisplayLabel(eng) {
+      const id = normalizeEngineId(eng);
+      const info = engineInfoById(id);
+      if (info && info.short_name) return info.short_name;
+      if (id === 'basalt') return 'Basalt';
+      return id;
+    }
+
+    function renderEngineBadge(eng, alwaysShow = false) {
+      const id = normalizeEngineId(eng);
+      if (!alwaysShow && id === 'llama.cpp') return '';
+      const cls = id === 'basalt' ? 'pill engine-basalt' : 'pill engine-default';
+      return `<span class="${cls}" title="Engine: ${escapeHtml(id)}">${escapeHtml(engineDisplayLabel(id))}</span>`;
+    }
+
+    async function loadEngines() {
+      try {
+        const data = await api('/api/engines');
+        state.engines = data.engines || [];
+      } catch (_) {
+        if (!state.engines || state.engines.length === 0) {
+          state.engines = [{ id: 'llama.cpp', name: 'llama.cpp', short_name: 'llama.cpp', is_default: true, default_template_id: 'gemma' }];
+        }
+      }
+    }
+
     function renderStatus(st) {
       state.status = st;
       const badge = el('statusBadge');
@@ -1241,12 +1327,13 @@
             ep = ` · <a href="${st.endpoint_url}" target="_blank">${st.endpoint_url}</a>`;
           }
         }
+        const engBadge = renderEngineBadge(st.engine);
         el('statusMeta').innerHTML =
-          `<b>${escapeHtml(st.active_config_name || st.active_config_id)}</b> · PID ${st.pid} · ${formatUptime(st.uptime_seconds)} · ${escapeHtml(st.health_detail || '')}${ep}`;
+          `<b>${escapeHtml(st.active_config_name || st.active_config_id)}</b>${engBadge ? ' ' + engBadge : ''} · PID ${st.pid} · ${formatUptime(st.uptime_seconds)} · ${escapeHtml(st.health_detail || '')}${ep}`;
       } else if (st.last_error) {
         el('statusMeta').textContent = `${st.health_detail || 'Error'}: ${st.last_error}`;
       } else {
-        el('statusMeta').textContent = st.health_detail || 'No active llama-server';
+        el('statusMeta').textContent = st.health_detail || 'No active server';
       }
       renderConfigList();
       renderBenchSuites();
@@ -1276,12 +1363,13 @@
         if (isActive) pill = `<span class="pill running">active</span>`;
         else if (hasErrors) pill = `<span class="pill warn">check</span>`;
         const defPill = cfg.id === state.defaultConfigId ? `<span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.45);">default</span>` : '';
+        const engPill = renderEngineBadge(cfg.engine);
 
         row.innerHTML = `
           <div class="config-item-title">
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cfg.name || cfg.id)}</span>
             <span style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-              ${defPill}${pill}
+              ${engPill}${defPill}${pill}
               <button type="button" class="icon-btn" data-rename="${escapeHtml(cfg.id)}" title="Rename config name and .yaml file">✎</button>
             </span>
           </div>
@@ -1305,6 +1393,12 @@
       }
     }
 
+    function setEditorSubtitle(filePath, engine) {
+      if (filePath) state.selectedFilePath = filePath;
+      const badge = renderEngineBadge(engine);
+      el('editorSubtitle').innerHTML = escapeHtml(filePath || state.selectedFilePath || '') + (badge ? ' ' + badge : '');
+    }
+
     function selectConfig(id) {
       if (state.dirty && id !== state.selectedId) {
         if (!confirm('You have unsaved YAML changes. Discard them?')) return;
@@ -1316,7 +1410,7 @@
       el('dirtyFlag').style.display = 'none';
       el('yamlEditor').value = found.config.raw_yaml;
       el('editorTitle').textContent = found.config.name || found.config.id;
-      el('editorSubtitle').textContent = found.config.file_path;
+      setEditorSubtitle(found.config.file_path, found.config.engine);
       el('btnStart').disabled = false;
       updateDefaultButton();
       renderPreview(found.preview);
@@ -1346,7 +1440,9 @@
 
     function renderPreview(preview) {
       if (preview && preview.exe_path) {
-        ensureRuntimeSchema(preview.exe_path);
+        ensureRuntimeSchema(preview.engine, preview.exe_path);
+      } else if (preview) {
+        state.activeEngine = normalizeEngineId(preview.engine);
       }
       el('previewCmd').textContent = preview.command_line || '';
       const envEntries = Object.entries(preview.env || {});
@@ -1392,6 +1488,7 @@
         if (found && !state.dirty) {
           el('yamlEditor').value = found.config.raw_yaml;
           el('editorTitle').textContent = found.config.name || found.config.id;
+          setEditorSubtitle(found.config.file_path, found.config.engine);
           renderPreview(found.preview);
         }
         renderConfigList();
@@ -1412,6 +1509,7 @@
       const idx = state.configs.findIndex((c) => c.config.id === state.selectedId);
       if (idx >= 0) state.configs[idx] = updated;
       el('editorTitle').textContent = updated.config.name || updated.config.id;
+      setEditorSubtitle(updated.config.file_path, updated.config.engine);
       renderPreview(updated.preview);
       renderConfigList();
       showToast(`Saved ${updated.config.file_name}`);
@@ -1424,28 +1522,34 @@
           method: 'POST',
           body: JSON.stringify({ id: state.selectedId, raw_yaml: el('yamlEditor').value }),
         });
+        if (data.config) {
+          setEditorSubtitle(data.config.file_path || state.selectedFilePath, data.config.engine);
+        }
         renderPreview(data.preview);
       } catch (e) {
         el('alerts').innerHTML = `<div class="alert error">${escapeHtml(e.message)}</div>`;
       }
     }
 
-    async function ensureRuntimeSchema(exePath) {
-      const key = (exePath || '').trim();
-      state.activeExePath = key;
-      if (!key || state.runtimeSchemas[key]) return;
-      state.runtimeSchemas[key] = { loading: true };
+    async function ensureRuntimeSchema(engine, exePath) {
+      const eng = normalizeEngineId(engine);
+      const exe = (exePath || '').trim();
+      const key = `${eng}|${exe}`;
+      state.activeEngine = eng;
+      state.activeSchemaKey = key;
+      if (!exe || state.runtimeSchemas[key]) return;
+      state.runtimeSchemas[key] = { loading: true, engine: eng };
       try {
-        const schema = await api(`/api/runtime/schema?exe=${encodeURIComponent(key)}`);
+        const schema = await api(`/api/runtime/schema?engine=${encodeURIComponent(eng)}&exe=${encodeURIComponent(exe)}`);
         state.runtimeSchemas[key] = schema;
       } catch (_) {
-        state.runtimeSchemas[key] = { available: false };
+        state.runtimeSchemas[key] = { available: false, engine: eng };
       }
     }
 
     function getActiveSchema() {
-      if (state.activeExePath && state.runtimeSchemas[state.activeExePath]) {
-        return state.runtimeSchemas[state.activeExePath];
+      if (state.activeSchemaKey && state.runtimeSchemas[state.activeSchemaKey]) {
+        return state.runtimeSchemas[state.activeSchemaKey];
       }
       const firstReady = Object.values(state.runtimeSchemas).find((s) => s && !s.loading);
       return firstReady || null;
@@ -1615,8 +1719,9 @@
           html += `<div class="status-meta" style="margin-top:3px;">Env: <code>${escapeHtml(info.doc.env_var)}</code></div>`;
         }
       } else {
+        const engLabel = engineDisplayLabel(info.schema?.engine || state.activeEngine);
         html += `<div class="yaml-tooltip-head"><span class="yaml-tooltip-flag">--${escapeHtml(parsed.key)}</span><span class="pill warn">not in --help</span></div>`;
-        html += `<div class="yaml-tooltip-warn">Flag <code>--${escapeHtml(parsed.key)}</code> was not reported by the configured <code>llama-server --help</code>.</div>`;
+        html += `<div class="yaml-tooltip-warn">Flag <code>--${escapeHtml(parsed.key)}</code> was not reported by the configured <code>${escapeHtml(engLabel)} --help</code>.</div>`;
       }
 
       if (info.enumDesc) {
@@ -1872,11 +1977,57 @@
       } catch (e) { showToast(e.message, true); }
     };
 
+    let selectedEngineId = 'llama.cpp';
     let selectedTemplateId = 'generic';
-    let cachedTemplates = null;
+    let cachedTemplates = [];
     function slugifyConfigId(s) {
       return String(s || '').toLowerCase().trim()
         .replace(/[^a-z0-9_-]+/g, '-').replace(/^[_-]+|[-]+$/g, '') || 'new-model';
+    }
+
+    function renderNewConfigEnginePicker() {
+      const picker = el('newCfgEnginePicker');
+      const note = el('newCfgEngineNote');
+      if (!picker) return;
+      const list = (state.engines && state.engines.length > 0)
+        ? state.engines
+        : [{ id: 'llama.cpp', name: 'llama.cpp', short_name: 'llama.cpp', is_default: true }];
+
+      picker.innerHTML = '';
+      for (const eng of list) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'engine-pill-btn' + (eng.id === selectedEngineId ? ' active' : '');
+        const tag = eng.is_default ? 'default' : (eng.model_extensions || []).join(', ');
+        btn.innerHTML = `<span>${escapeHtml(eng.name || eng.id)}</span>${tag ? `<span class="pill">${escapeHtml(tag)}</span>` : ''}`;
+        btn.onclick = () => selectNewConfigEngine(eng.id);
+        picker.appendChild(btn);
+      }
+
+      const activeInfo = list.find((e) => e.id === selectedEngineId);
+      if (note && activeInfo && activeInfo.hardware_note) {
+        note.textContent = activeInfo.hardware_note;
+        note.style.display = 'block';
+      } else if (note) {
+        note.style.display = 'none';
+      }
+    }
+
+    async function selectNewConfigEngine(engineId) {
+      selectedEngineId = normalizeEngineId(engineId);
+      renderNewConfigEnginePicker();
+      if (!state.templatesByEngine[selectedEngineId]) {
+        const data = await api(`/api/configs/templates?engine=${encodeURIComponent(selectedEngineId)}`);
+        state.templatesByEngine[selectedEngineId] = data.templates || [];
+      }
+      cachedTemplates = state.templatesByEngine[selectedEngineId] || [];
+      const engInfo = engineInfoById(selectedEngineId);
+      const preferred = engInfo?.default_template_id;
+      const picked = cachedTemplates.find((t) => t.id === preferred) || cachedTemplates[0] || {};
+      selectedTemplateId = picked.id || '';
+      el('newCfgName').value = picked.default_name || 'New Model Config';
+      el('newCfgId').value = '';
+      renderTemplateCards();
     }
 
     function renderTemplateCards() {
@@ -1906,15 +2057,10 @@
     el('btnNewConfig').onclick = async () => {
       el('newConfigError').style.display = 'none';
       try {
-        if (!cachedTemplates) {
-          const data = await api('/api/configs/templates');
-          cachedTemplates = data.templates || [];
+        if (!state.engines || state.engines.length === 0) {
+          await loadEngines();
         }
-        selectedTemplateId = cachedTemplates[0]?.id || 'generic';
-        const firstTpl = cachedTemplates.find((t) => t.id === selectedTemplateId) || {};
-        el('newCfgName').value = firstTpl.default_name || 'New Model Config';
-        el('newCfgId').value = '';
-        renderTemplateCards();
+        await selectNewConfigEngine('llama.cpp');
         el('newConfigModal').classList.add('open');
         el('newCfgName').focus();
       } catch (e) { showToast(e.message, true); }
@@ -1929,6 +2075,7 @@
         const created = await api('/api/configs', {
           method: 'POST',
           body: JSON.stringify({
+            engine: selectedEngineId,
             template_id: selectedTemplateId,
             name: el('newCfgName').value.trim(),
             id: el('newCfgId').value.trim(),
@@ -2243,7 +2390,8 @@
       const running = isBenchRunning();
       const banner = el('benchTargetBanner');
       if (healthy) {
-        banner.innerHTML = `Target ready: <b>${escapeHtml(state.status.active_config_name || state.status.active_config_id)}</b> (${escapeHtml(state.status.endpoint_url || '')})`;
+        const engBadge = renderEngineBadge(state.status.engine);
+        banner.innerHTML = `Target ready: <b>${escapeHtml(state.status.active_config_name || state.status.active_config_id)}</b>${engBadge ? ' ' + engBadge : ''} (${escapeHtml(state.status.endpoint_url || '')})`;
       } else {
         banner.textContent = 'Start a config and wait for healthy status before running tests.';
       }
@@ -2308,8 +2456,9 @@
       card.style.display = 'flex';
       const sum = run.summary || {};
       const when = run.started_at ? new Date(run.started_at).toLocaleString() : '';
-      el('runDetailTitle').textContent = `${run.suite_name || run.suite_id} — ${run.config_name || run.config_id} (${run.status})`;
-      el('runDetailMeta').textContent = `${when} · hash:${run.config_hash || '-'} · ${run.runtime_dir || ''} · ctx:${run.context_size || '-'}${run.model_reported ? ' · model:' + run.model_reported : ''}`;
+      const engBadge = renderEngineBadge(run.engine);
+      el('runDetailTitle').innerHTML = `${escapeHtml(run.suite_name || run.suite_id)} — ${escapeHtml(run.config_name || run.config_id)}${engBadge ? ' ' + engBadge : ''} (${escapeHtml(run.status)})`;
+      el('runDetailMeta').textContent = `${when} · engine:${normalizeEngineId(run.engine)} · hash:${run.config_hash || '-'} · ${run.runtime_dir || ''} · ctx:${run.context_size || '-'}${run.model_reported ? ' · model:' + run.model_reported : ''}`;
       el('runDetailFlags').innerHTML = renderFlags(sum.flags);
 
       const intelColor = (sum.intelligence || 0) >= 80 ? 'var(--green)' : (sum.intelligence || 0) >= 50 ? 'var(--amber)' : 'var(--red)';
@@ -2410,21 +2559,30 @@
         return;
       }
 
+      const enginesPresent = new Set(runs.map((r) => normalizeEngineId(r.engine)));
+      const hasMultiEngine = enginesPresent.size > 1;
+
       const W = 410, H = 250, padL = 38, padR = 16, padT = 16, padB = 32;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
       const palette = ['#38bdf8', '#22c55e', '#f59e0b', '#c084fc', '#fb7185', '#2dd4bf'];
       const configColors = {};
+      const legendMeta = {};
       let colorIdx = 0;
       for (const r of runs) {
-        if (!configColors[r.config_id]) {
-          configColors[r.config_id] = palette[colorIdx++ % palette.length];
+        const eng = normalizeEngineId(r.engine);
+        const seriesKey = `${r.config_id}|${eng}`;
+        if (!configColors[seriesKey]) {
+          configColors[seriesKey] = palette[colorIdx++ % palette.length];
+          legendMeta[seriesKey] = { configId: r.config_id, engine: eng };
         }
       }
 
       // Compute Pareto frontier (non-dominated in SpeedScore & Intelligence).
       const pts = runs.map((r) => ({
         run: r,
+        eng: normalizeEngineId(r.engine),
+        seriesKey: `${r.config_id}|${normalizeEngineId(r.engine)}`,
         sx: r.summary?.speed_score ?? 0,
         iy: r.summary?.intelligence ?? 0,
       }));
@@ -2453,17 +2611,32 @@
       const activeId = (getDisplayedRun() || {}).run_id;
       let dots = '';
       for (const p of pts) {
-        const cx = xPx(p.sx).toFixed(1);
-        const cy = yPx(p.iy).toFixed(1);
-        const col = configColors[p.run.config_id];
+        const cx = xPx(p.sx);
+        const cy = yPx(p.iy);
+        const col = configColors[p.seriesKey];
         const sel = p.run.run_id === activeId;
-        const label = `${p.run.config_name} (${p.run.suite_id}): Intel ${p.iy.toFixed(1)}, Speed ${p.sx.toFixed(1)}, Value ${(p.run.summary?.value_score ?? 0).toFixed(1)}, ${(p.run.summary?.total_wall_sec ?? 0).toFixed(1)}s`;
-        dots += `<circle cx="${cx}" cy="${cy}" r="${sel ? 6.5 : 4.5}" fill="${col}" stroke="${sel ? '#ffffff' : '#0b101b'}" stroke-width="${sel ? 2 : 1}" style="cursor:pointer;" onclick="window.__selectBenchRun('${p.run.run_id}')"><title>${escapeHtml(label)}</title></circle>`;
+        const engLabel = engineDisplayLabel(p.eng);
+        const label = `${p.run.config_name} [${engLabel}] (${p.run.suite_id}): Intel ${p.iy.toFixed(1)}, Speed ${p.sx.toFixed(1)}, Value ${(p.run.summary?.value_score ?? 0).toFixed(1)}, ${(p.run.summary?.total_wall_sec ?? 0).toFixed(1)}s`;
+        const stroke = sel ? '#ffffff' : '#0b101b';
+        const sw = sel ? 2 : 1;
+        if (p.eng === 'basalt') {
+          const r = sel ? 7.5 : 5.5;
+          const ptsAttr = `${cx.toFixed(1)},${(cy - r).toFixed(1)} ${(cx + r).toFixed(1)},${cy.toFixed(1)} ${cx.toFixed(1)},${(cy + r).toFixed(1)} ${(cx - r).toFixed(1)},${cy.toFixed(1)}`;
+          dots += `<polygon points="${ptsAttr}" fill="${col}" stroke="${stroke}" stroke-width="${sw}" style="cursor:pointer;" onclick="window.__selectBenchRun('${p.run.run_id}')"><title>${escapeHtml(label)}</title></polygon>`;
+        } else {
+          dots += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${sel ? 6.5 : 4.5}" fill="${col}" stroke="${stroke}" stroke-width="${sw}" style="cursor:pointer;" onclick="window.__selectBenchRun('${p.run.run_id}')"><title>${escapeHtml(label)}</title></circle>`;
+        }
       }
 
-      const legend = Object.entries(configColors).map(([cid, col]) =>
-        `<span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);margin-right:10px;"><span style="width:8px;height:8px;border-radius:50%;background:${col};display:inline-block;"></span>${escapeHtml(cid)}</span>`
-      ).join('');
+      const legend = Object.entries(configColors).map(([key, col]) => {
+        const meta = legendMeta[key];
+        const marker = meta.engine === 'basalt'
+          ? `<span style="width:8px;height:8px;background:${col};display:inline-block;transform:rotate(45deg);"></span>`
+          : `<span style="width:8px;height:8px;border-radius:50%;background:${col};display:inline-block;"></span>`;
+        const showEng = hasMultiEngine || meta.engine !== 'llama.cpp';
+        const engText = showEng ? ` [${escapeHtml(engineDisplayLabel(meta.engine))}]` : '';
+        return `<span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);margin-right:10px;">${marker}${escapeHtml(meta.configId)}${engText}</span>`;
+      }).join('');
 
       container.innerHTML = `
         <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:#080c15;border:1px solid var(--border);border-radius:6px;">
@@ -2493,6 +2666,7 @@
       }
 
       const selId = (getDisplayedRun() || {}).run_id;
+      const hasMultiEngine = new Set(state.benchHistory.map((r) => normalizeEngineId(r.engine))).size > 1;
       for (let i = 0; i < state.benchHistory.length; i++) {
         const r = state.benchHistory[i];
         const sum = r.summary || {};
@@ -2514,9 +2688,10 @@
         const tr = document.createElement('tr');
         tr.className = 'clickable' + (r.run_id === selId ? ' selected-row' : '');
         const dt = r.started_at ? new Date(r.started_at).toLocaleTimeString() : '';
+        const engBadge = renderEngineBadge(r.engine, hasMultiEngine);
         tr.innerHTML = `
           <td class="mono" style="white-space:nowrap;">${escapeHtml(dt)}</td>
-          <td><b>${escapeHtml(r.config_id)}</b><div class="mono" style="font-size:10px;color:var(--muted);">${escapeHtml(r.config_hash || '')}</div></td>
+          <td><div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;"><b>${escapeHtml(r.config_id)}</b>${engBadge}</div><div class="mono" style="font-size:10px;color:var(--muted);">${escapeHtml(r.config_hash || '')}</div></td>
           <td>${escapeHtml(r.suite_id)}</td>
           <td class="mono">${(sum.intelligence ?? 0).toFixed(1)}</td>
           <td class="mono">${(sum.speed_score ?? 0).toFixed(1)}</td>
@@ -2625,6 +2800,7 @@
         state.autoStartDefault = !!s.auto_start_default;
         el('setConfigsDir').value = s.configs_dir || '';
         el('setRuntimesDir').value = s.runtimes_dir || '';
+        el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
         el('setModelsDir').value = s.models_dir || '';
         el('setSuitesDir').value = s.suites_dir || '';
         if (data.settings_path) {
@@ -2667,6 +2843,9 @@
         const payload = resetPaths ? { reset_paths: true } : {
           configs_dir: el('setConfigsDir').value.trim(),
           runtimes_dir: el('setRuntimesDir').value.trim(),
+          engine_runtime_dirs: {
+            basalt: el('setBasaltRuntimeDir').value.trim(),
+          },
           models_dir: el('setModelsDir').value.trim(),
           suites_dir: el('setSuitesDir').value.trim(),
         };
@@ -2677,8 +2856,10 @@
         const s = data.settings || {};
         el('setConfigsDir').value = s.configs_dir || '';
         el('setRuntimesDir').value = s.runtimes_dir || '';
+        el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
         el('setModelsDir').value = s.models_dir || '';
         el('setSuitesDir').value = s.suites_dir || '';
+        state.runtimeSchemas = {};
         await loadConfigs(false);
         showToast('Workspace settings saved');
       } catch (e) { showToast(e.message, true); }
@@ -2697,12 +2878,14 @@
     el('btnResetSettingsPaths').onclick = () => saveWorkspaceSettings(true);
     el('btnOpenConfigsDir').onclick = () => openWorkspaceFolder('configs');
     el('btnOpenRuntimesDir').onclick = () => openWorkspaceFolder('runtimes');
+    el('btnOpenBasaltDir').onclick = () => openWorkspaceFolder('basalt');
     el('btnOpenModelsDir').onclick = () => openWorkspaceFolder('models');
     el('btnOpenSuitesDir').onclick = () => openWorkspaceFolder('suites');
 
     async function bootDashboard() {
       if (state.dashboardBooted) return;
       state.dashboardBooted = true;
+      await loadEngines();
       await loadSettings();
       await loadConfigs(false);
       const st = await api('/api/status');

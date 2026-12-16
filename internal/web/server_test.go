@@ -235,3 +235,85 @@ func TestAPIBasaltTemplatesSettingsAndPreflight(t *testing.T) {
 		t.Fatalf("expected Blackwell preflight warning for RTX 4090, got %v", view.Preview.Warnings)
 	}
 }
+
+func TestUIAssetsAndMultiEngineWorkflow(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	h := srv.Handler()
+
+	// Verify static index.html exposes multi-engine UI controls and schema cache keying.
+	idxRec := doJSONReq(t, h, http.MethodGet, "/", nil)
+	if idxRec.Code != http.StatusOK {
+		t.Fatalf("GET / status=%d", idxRec.Code)
+	}
+	html := idxRec.Body.String()
+	for _, marker := range []string{
+		"newCfgEnginePicker",
+		"newCfgEngineNote",
+		"setBasaltRuntimeDir",
+		"/api/engines",
+		"/api/configs/templates?engine=",
+		"${eng}|${exe}",
+		"engine-basalt",
+	} {
+		if !strings.Contains(html, marker) {
+			t.Errorf("expected index.html to contain %q", marker)
+		}
+	}
+
+	// Full multi-engine workflow: create Basalt config -> preview -> schema -> settings update.
+	basaltDir := filepath.Join(base, "basalt-runtime")
+	if err := os.MkdirAll(basaltDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	putRec := doJSONReq(t, h, http.MethodPut, "/api/settings", map[string]any{
+		"engine_runtime_dirs": map[string]string{
+			"basalt": basaltDir,
+		},
+	})
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings status=%d body=%s", putRec.Code, putRec.Body.String())
+	}
+
+	createRec := doJSONReq(t, h, http.MethodPost, "/api/configs", map[string]any{
+		"engine":      "basalt",
+		"template_id": "basalt-moe",
+		"name":        "Qwen3 MoE Blackwell",
+		"id":          "qwen3-basalt",
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/configs status=%d body=%s", createRec.Code, createRec.Body.String())
+	}
+	var created ConfigView
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Config.Engine != config.EngineBasalt || created.Preview.Engine != config.EngineBasalt {
+		t.Fatalf("expected basalt engine, got cfg=%q preview=%q", created.Config.Engine, created.Preview.Engine)
+	}
+	if created.Preview.WorkingDir != basaltDir {
+		t.Fatalf("expected WorkingDir=%q from settings, got %q", basaltDir, created.Preview.WorkingDir)
+	}
+
+	prevRec := doJSONReq(t, h, http.MethodPost, "/api/configs/preview", map[string]any{
+		"id":       "qwen3-basalt",
+		"raw_yaml": created.Config.RawYAML,
+	})
+	if prevRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/configs/preview status=%d body=%s", prevRec.Code, prevRec.Body.String())
+	}
+
+	schemaRec := doJSONReq(t, h, http.MethodGet, "/api/runtime/schema?engine=basalt", nil)
+	if schemaRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/runtime/schema?engine=basalt status=%d", schemaRec.Code)
+	}
+	var schema config.RuntimeSchema
+	if err := json.Unmarshal(schemaRec.Body.Bytes(), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if schema.Engine != config.EngineBasalt {
+		t.Fatalf("expected basalt schema engine, got %q", schema.Engine)
+	}
+	if schema.EnumDocs["gpu-mode"]["peer"] == "" {
+		t.Fatalf("expected basalt enum_docs populated even before binary install, got %+v", schema.EnumDocs)
+	}
+}
