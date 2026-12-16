@@ -1,0 +1,25 @@
+name: Cross-OS Build & Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-cross-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - name: Vet & Unit Tests
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      - name: Cross-compile Windows, Linux, and macOS (headless)
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H=windowsgui" -o dist/llamawatcher-windows-amd64.exe .
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dist/llamawatcher-linux-amd64 .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -tags headless -o dist/llamawatcher-darwin-arm64-headless .
