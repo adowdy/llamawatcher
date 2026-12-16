@@ -15,6 +15,7 @@ import (
 
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
+	"github.com/adowdy/llamawatcher/internal/forensics"
 	"github.com/adowdy/llamawatcher/internal/gpu"
 	"github.com/adowdy/llamawatcher/internal/models"
 	"github.com/adowdy/llamawatcher/internal/power"
@@ -41,6 +42,7 @@ type Server struct {
 	settingsStore     *settings.Store
 	runtimes          *runtimes.Manager
 	models            *models.Manager
+	forensicsStore    *forensics.Store
 	powerMgr          *power.Manager
 	onSettingsChanged func()
 	gpuNamesFn        func() []string
@@ -98,6 +100,19 @@ func (s *Server) SetModelManager(mm *models.Manager) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.models = mm
+}
+
+// SetForensicsStore attaches a crash history store for /api/crashes endpoints.
+func (s *Server) SetForensicsStore(fsStore *forensics.Store) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.forensicsStore = fsStore
+}
+
+func (s *Server) crashStore() *forensics.Store {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.forensicsStore
 }
 
 func (s *Server) modelMgr() *models.Manager {
@@ -197,6 +212,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/settings/open-folder", s.handleOpenFolder)
+	mux.HandleFunc("POST /api/settings/test-webhook", s.handleTestWebhook)
+	mux.HandleFunc("GET /api/crashes", s.handleListCrashes)
+	mux.HandleFunc("POST /api/crashes/clear", s.handleClearCrashes)
 	mux.HandleFunc("GET /api/onboarding/status", s.handleOnboardingStatus)
 	mux.HandleFunc("POST /api/onboarding/complete", s.handleOnboardingComplete)
 	mux.HandleFunc("POST /api/onboarding/reset", s.handleOnboardingReset)
@@ -1049,6 +1067,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		SuitesDir         *string           `json:"suites_dir"`
 		DefaultConfigID   *string           `json:"default_config_id"`
 		AutoStartDefault  *bool             `json:"auto_start_default"`
+		WebhookURL        *string           `json:"webhook_url"`
+		CrashToastEnabled *bool             `json:"crash_toast_enabled"`
 	}
 	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid settings payload")
@@ -1094,6 +1114,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			if body.AutoStartDefault != nil {
 				st.AutoStartDefault = *body.AutoStartDefault
+			}
+			if body.WebhookURL != nil {
+				st.WebhookURL = strings.TrimSpace(*body.WebhookURL)
+			}
+			if body.CrashToastEnabled != nil {
+				v := *body.CrashToastEnabled
+				st.CrashToastEnabled = &v
 			}
 		})
 	}
@@ -1784,4 +1811,56 @@ func (s *Server) handleOnboardingReset(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"completed": st.OnboardingCompleted})
+}
+
+func (s *Server) handleListCrashes(w http.ResponseWriter, _ *http.Request) {
+	cs := s.crashStore()
+	if cs == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"crashes": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"crashes": cs.List()})
+}
+
+func (s *Server) handleClearCrashes(w http.ResponseWriter, _ *http.Request) {
+	cs := s.crashStore()
+	if cs == nil {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	if err := cs.Clear(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleTestWebhook(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		WebhookURL string `json:"webhook_url"`
+	}
+	_ = decodeJSONBody(w, r, &body)
+	target := strings.TrimSpace(body.WebhookURL)
+	if target == "" && s.settingsStore != nil {
+		target = strings.TrimSpace(s.settingsStore.Load().WebhookURL)
+	}
+	if target == "" {
+		writeError(w, http.StatusBadRequest, "enter a webhook URL first")
+		return
+	}
+	testRec := forensics.CrashRecord{
+		EventType: "test",
+		ConfigID:  s.manager.GetStatus().ActiveConfigID,
+		Category:  "test",
+		Summary:   "Test notification from LlamaWatcher",
+		Timestamp: time.Now().UTC(),
+	}
+	if testRec.ConfigID == "" {
+		testRec.ConfigID = "llamawatcher"
+	}
+	if err := forensics.SendWebhook(r.Context(), nil, target, testRec); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

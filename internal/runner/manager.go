@@ -80,9 +80,28 @@ type Manager struct {
 	onStatusHook   func(Status)
 	onStartHook    func(configID string)
 	onStopHook     func()
+	onCrashHook    func(CrashEventInfo)
 	shuttingDown   bool
 	crashTimes     []time.Time
 	httpClient     *http.Client
+}
+
+// CrashEventInfo carries structured details for crash, circuit-breaker, and auto-recovery callbacks.
+type CrashEventInfo struct {
+	EventType      string // crash | circuit_breaker | recovered
+	ConfigID       string
+	ConfigName     string
+	Engine         string
+	ExitCode       int
+	RestartAttempt int
+	RecentLogLines []string
+}
+
+// SetCrashHook registers an optional callback invoked on unexpected exit, circuit breaker trip, or auto-recovery.
+func (m *Manager) SetCrashHook(fn func(CrashEventInfo)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onCrashHook = fn
 }
 
 // SetLifecycleHooks registers optional callbacks for explicit user Start/Stop (not app Shutdown).
@@ -380,11 +399,22 @@ func (m *Manager) pollHealth(ctx context.Context, proc *activeProc, appCfg confi
 		changed := false
 		switch resp.StatusCode {
 		case http.StatusOK:
+			var recoveredEv *CrashEventInfo
 			if m.status.State != StateHealthy {
 				m.status.State = StateHealthy
 				m.status.HealthDetail = "Ready (HTTP 200)"
 				changed = true
+				if m.status.RestartCount > 0 && m.onCrashHook != nil {
+					recoveredEv = &CrashEventInfo{
+						EventType:      "recovered",
+						ConfigID:       proc.cfg.ID,
+						ConfigName:     proc.cfg.Name,
+						Engine:         proc.preview.Engine,
+						RestartAttempt: m.status.RestartCount,
+					}
+				}
 			}
+			_ = recoveredEv
 		case http.StatusServiceUnavailable:
 			if m.status.HealthDetail != "Loading model (HTTP 503)" {
 				m.status.State = StateStarting
@@ -404,6 +434,20 @@ func (m *Manager) pollHealth(ctx context.Context, proc *activeProc, appCfg confi
 		if changed {
 			if st.State == StateHealthy {
 				m.appendLog("watcher", fmt.Sprintf("Server healthy at %s", proc.preview.EndpointURL))
+				if st.RestartCount > 0 {
+					m.mu.RLock()
+					chook := m.onCrashHook
+					m.mu.RUnlock()
+					if chook != nil {
+						go chook(CrashEventInfo{
+							EventType:      "recovered",
+							ConfigID:       proc.cfg.ID,
+							ConfigName:     proc.cfg.Name,
+							Engine:         proc.preview.Engine,
+							RestartAttempt: st.RestartCount,
+						})
+					}
+				}
 			}
 			m.notifyStatus(st)
 		}
@@ -474,7 +518,31 @@ func (m *Manager) waitProcess(proc *activeProc, pipeWG *sync.WaitGroup) {
 	}
 
 	m.appendLog("watcher", fmt.Sprintf("Process exited unexpectedly (code %d)", exitCode))
+
+	m.mu.RLock()
+	chook := m.onCrashHook
+	recentLogs := make([]string, 0, 30)
+	startIdx := 0
+	if len(m.logs) > 30 {
+		startIdx = len(m.logs) - 30
+	}
+	for _, entry := range m.logs[startIdx:] {
+		recentLogs = append(recentLogs, entry.Message)
+	}
+	m.mu.RUnlock()
+
 	if !cfg.AutoRestart {
+		if chook != nil {
+			go chook(CrashEventInfo{
+				EventType:      "crash",
+				ConfigID:       cfg.ID,
+				ConfigName:     cfg.Name,
+				Engine:         proc.preview.Engine,
+				ExitCode:       exitCode,
+				RestartAttempt: restartCount,
+				RecentLogLines: recentLogs,
+			})
+		}
 		return
 	}
 
@@ -491,6 +559,22 @@ func (m *Manager) waitProcess(proc *activeProc, pipeWG *sync.WaitGroup) {
 	m.crashTimes = recent
 	tripped := len(recent) > 3
 	m.mu.Unlock()
+
+	if chook != nil {
+		evType := "crash"
+		if tripped {
+			evType = "circuit_breaker"
+		}
+		go chook(CrashEventInfo{
+			EventType:      evType,
+			ConfigID:       cfg.ID,
+			ConfigName:     cfg.Name,
+			Engine:         proc.preview.Engine,
+			ExitCode:       exitCode,
+			RestartAttempt: restartCount,
+			RecentLogLines: recentLogs,
+		})
+	}
 
 	if tripped {
 		m.appendLog("watcher", "Auto-restart circuit breaker tripped (>3 crashes in 2m)")

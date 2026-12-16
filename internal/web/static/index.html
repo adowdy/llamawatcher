@@ -1306,6 +1306,31 @@
         <div class="bench-card">
           <div class="pane-top">
             <div>
+              <div class="pane-title">Crash Forensics &amp; Alerts</div>
+              <div class="status-meta">Desktop notifications, optional webhook alerts (Discord / Slack / JSON), and structured crash history</div>
+            </div>
+            <div class="pane-actions">
+              <button id="btnClearCrashes" type="button" class="small">Clear History</button>
+              <button id="btnTestWebhook" type="button" class="small">Test Webhook</button>
+              <button id="btnSaveAlerts" type="button" class="primary small">Save Alerts</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;">
+            <div class="form-field" style="flex:1 1 320px;">
+              <label for="setWebhookUrl">Webhook URL (optional)</label>
+              <input id="setWebhookUrl" type="url" placeholder="https://discord.com/api/webhooks/..." />
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;padding-bottom:8px;">
+              <input id="setCrashToast" type="checkbox" checked />
+              Show desktop toast on crash / recovery
+            </label>
+          </div>
+          <div id="crashHistoryList" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+
+        <div class="bench-card">
+          <div class="pane-top">
+            <div>
               <div class="pane-title">Account &amp; Security</div>
               <div class="status-meta">Manage your LlamaWatcher admin password and active browser session</div>
             </div>
@@ -3011,6 +3036,7 @@
       } else if (tab === 'settings') {
         loadSettings();
         loadRuntimesState(false);
+        loadCrashHistory();
         if (!state.runtimeCatalog) {
           loadRuntimeCatalog(false);
         }
@@ -3593,6 +3619,8 @@ tasks:
         el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
         el('setModelsDir').value = s.models_dir || '';
         el('setSuitesDir').value = s.suites_dir || '';
+        if (el('setWebhookUrl')) el('setWebhookUrl').value = s.webhook_url || '';
+        if (el('setCrashToast')) el('setCrashToast').checked = s.crash_toast_enabled !== false;
         if (data.settings_path) {
           el('settingsPathMeta').textContent = `Stored in ${data.settings_path}`;
         }
@@ -4562,6 +4590,75 @@ tasks:
         el('onboardingModal').classList.remove('open');
         try { await api('/api/onboarding/complete', { method: 'POST' }); } catch (_) {}
         switchTab('bench');
+      };
+    }
+
+    async function loadCrashHistory() {
+      const list = el('crashHistoryList');
+      if (!list) return;
+      try {
+        const data = await api('/api/crashes');
+        const items = data.crashes || [];
+        if (items.length === 0) {
+          list.innerHTML = '<div class="status-meta">No unexpected crashes recorded.</div>';
+          return;
+        }
+        list.innerHTML = '';
+        for (const c of items.slice(0, 15)) {
+          const card = document.createElement('div');
+          card.style.cssText = 'padding:8px 10px;border:1px solid var(--border);border-radius:7px;background:#0b1220;display:flex;flex-direction:column;gap:4px;';
+          const badgeCls = c.event_type === 'recovered' ? 'flag-pill' : 'flag-pill warn';
+          const ex = (c.excerpt || []).slice(-4).join('\n');
+          card.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="${badgeCls}">${escapeHtml(c.event_type)}</span>
+                <span class="pill">${escapeHtml(c.category || 'unknown')}</span>
+                <b>${escapeHtml(c.config_id || '')}</b>
+                <span class="status-meta">exit ${c.exit_code ?? '-'}</span>
+              </div>
+              <span class="status-meta">${new Date(c.timestamp).toLocaleString()}</span>
+            </div>
+            <div style="font-size:12px;color:var(--text);">${escapeHtml(c.summary || '')}</div>
+            ${ex ? `<pre class="mono" style="margin:2px 0 0;font-size:11px;color:var(--muted);white-space:pre-wrap;max-height:70px;overflow:auto;">${escapeHtml(ex)}</pre>` : ''}
+          `;
+          list.appendChild(card);
+        }
+      } catch (_) {}
+    }
+
+    if (el('btnSaveAlerts')) {
+      el('btnSaveAlerts').onclick = async () => {
+        try {
+          await api('/api/settings', {
+            method: 'PUT',
+            body: JSON.stringify({
+              webhook_url: el('setWebhookUrl').value.trim(),
+              crash_toast_enabled: !!el('setCrashToast').checked,
+            }),
+          });
+          showToast('Crash alert settings saved');
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+    if (el('btnTestWebhook')) {
+      el('btnTestWebhook').onclick = async () => {
+        try {
+          await api('/api/settings/test-webhook', {
+            method: 'POST',
+            body: JSON.stringify({ webhook_url: el('setWebhookUrl').value.trim() }),
+          });
+          showToast('Test webhook delivered');
+        } catch (e) { showToast(e.message, true); }
+      };
+    }
+    if (el('btnClearCrashes')) {
+      el('btnClearCrashes').onclick = async () => {
+        try {
+          await api('/api/crashes/clear', { method: 'POST' });
+          await loadCrashHistory();
+          showToast('Crash history cleared');
+        } catch (e) { showToast(e.message, true); }
       };
     }
 
