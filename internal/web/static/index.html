@@ -1084,12 +1084,18 @@
               <div id="benchTargetBanner" class="status-meta">Waiting for active server status...</div>
             </div>
             <div class="pane-actions">
+              <button id="btnNewCustomSuite" class="small" title="Create or edit custom YAML suites">+ New Suite</button>
               <button id="btnReloadSuites" class="small" title="Reload custom YAML suites from suites/">Reload Suites</button>
               <button id="btnRunAllBench" class="primary">Run Full Suite</button>
               <button id="btnCancelBench" class="danger" style="display:none;">Cancel Run</button>
             </div>
           </div>
+          <div id="suiteWarningsBox" class="alerts" style="display:none;"></div>
           <div id="suiteGrid" class="suite-grid"></div>
+          <div id="customSuiteFilesRow" style="display:none;flex-direction:column;gap:6px;border-top:1px solid var(--border);padding-top:10px;">
+            <span style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);">Custom YAML Suites</span>
+            <div id="customSuiteFilesList" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+          </div>
           <div id="benchProgressWrap" style="display:none;">
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;">
               <span id="benchProgressTask" style="color:var(--accent);">Running...</span>
@@ -1587,6 +1593,31 @@
     </form>
   </div>
 
+  <div id="suiteEditorModal" class="modal-backdrop">
+    <form id="suiteEditorForm" class="modal-card" style="max-width:680px;">
+      <div>
+        <h2 id="suiteEditorTitle">Custom YAML Benchmark Suite</h2>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;">Author or fix custom YAML benchmark suites in your <code>suites/</code> folder remotely.</div>
+      </div>
+      <div id="suiteEditorError" class="alert error" style="display:none;"></div>
+      <div class="form-field">
+        <label for="suiteEditorId">Suite ID (filename without .yaml)</label>
+        <input id="suiteEditorId" type="text" placeholder="my-coding-eval" required />
+      </div>
+      <div class="form-field">
+        <label for="suiteEditorYAML">Suite YAML</label>
+        <textarea id="suiteEditorYAML" rows="13" style="width:100%;font-family:var(--mono);font-size:12px;" required></textarea>
+      </div>
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <button id="btnDeleteCustomSuite" type="button" class="danger" style="display:none;">Delete Suite</button>
+        <div style="display:flex;gap:8px;margin-left:auto;">
+          <button id="btnCancelSuiteEditor" type="button">Cancel</button>
+          <button type="submit" class="primary">Save &amp; Reload</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
   <div id="toast" class="toast"></div>
 
   <script>
@@ -1599,6 +1630,8 @@
       previewTimer: null,
       activeTab: 'config',
       benchSuites: [],
+      benchWarnings: [],
+      customSuiteFiles: [],
       benchActive: null,
       benchHistory: [],
       selectedRunId: null,
@@ -2960,6 +2993,52 @@
         card.querySelector('button').onclick = () => startBench(s.id);
         grid.appendChild(card);
       }
+
+      const warnBox = el('suiteWarningsBox');
+      if (warnBox) {
+        const warns = state.benchWarnings || [];
+        if (warns.length === 0) {
+          warnBox.style.display = 'none';
+          warnBox.innerHTML = '';
+        } else {
+          warnBox.style.display = 'flex';
+          warnBox.innerHTML = '';
+          for (const w of warns) {
+            const div = document.createElement('div');
+            div.className = 'alert warn';
+            div.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
+            div.innerHTML = `<span style="flex:1;"><b>${escapeHtml(w.file || w.id)}</b>: ${escapeHtml(w.error)}</span>`;
+            const fixBtn = document.createElement('button');
+            fixBtn.type = 'button';
+            fixBtn.className = 'small';
+            fixBtn.textContent = 'Edit / Fix';
+            fixBtn.onclick = () => openSuiteEditor(w.id || '');
+            div.appendChild(fixBtn);
+            warnBox.appendChild(div);
+          }
+        }
+      }
+
+      const filesRow = el('customSuiteFilesRow');
+      const filesList = el('customSuiteFilesList');
+      if (filesRow && filesList) {
+        const files = state.customSuiteFiles || [];
+        if (files.length === 0) {
+          filesRow.style.display = 'none';
+          filesList.innerHTML = '';
+        } else {
+          filesRow.style.display = 'flex';
+          filesList.innerHTML = '';
+          for (const f of files) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'small' + (f.valid ? '' : ' danger');
+            btn.textContent = `${f.file}${f.valid ? '' : ' (error)'}`;
+            btn.onclick = () => openSuiteEditor(f.id);
+            filesList.appendChild(btn);
+          }
+        }
+      }
     }
 
     function renderBenchProgress() {
@@ -3283,10 +3362,105 @@
       state.paretoFilter = e.target.value;
       renderParetoChart();
     };
+    let suiteEditorMode = 'create';
+    const defaultCustomSuiteTemplate = `id: custom-check
+name: Custom Check Suite
+description: User-defined prompt and assertion suite
+category: custom
+tasks:
+  - id: json-math
+    name: JSON Math Check
+    prompt: 'Return JSON only: {"sum": 42, "ok": true}'
+    checks:
+      json: true
+      json_fields:
+        sum: 42
+        ok: true
+`;
+
+    function openSuiteEditor(existingId = '') {
+      const errBox = el('suiteEditorError');
+      if (errBox) errBox.style.display = 'none';
+      const existing = existingId
+        ? (state.customSuiteFiles || []).find((f) => f.id === existingId)
+        : null;
+      if (existing) {
+        suiteEditorMode = 'edit';
+        el('suiteEditorTitle').textContent = `Edit Custom Suite (${existing.file})`;
+        el('suiteEditorId').value = existing.id;
+        el('suiteEditorId').disabled = true;
+        el('suiteEditorYAML').value = existing.raw_yaml || '';
+        el('btnDeleteCustomSuite').style.display = 'inline-block';
+        if (!existing.valid && existing.error && errBox) {
+          errBox.textContent = existing.error;
+          errBox.style.display = 'block';
+        }
+      } else {
+        suiteEditorMode = 'create';
+        el('suiteEditorTitle').textContent = 'New Custom YAML Suite';
+        el('suiteEditorId').value = existingId || 'custom-check';
+        el('suiteEditorId').disabled = false;
+        el('suiteEditorYAML').value = defaultCustomSuiteTemplate;
+        el('btnDeleteCustomSuite').style.display = 'none';
+      }
+      el('suiteEditorModal').classList.add('open');
+    }
+
+    if (el('btnNewCustomSuite')) el('btnNewCustomSuite').onclick = () => openSuiteEditor('');
+    if (el('btnCancelSuiteEditor')) el('btnCancelSuiteEditor').onclick = () => el('suiteEditorModal').classList.remove('open');
+    if (el('suiteEditorForm')) {
+      el('suiteEditorForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const errBox = el('suiteEditorError');
+        errBox.style.display = 'none';
+        const id = el('suiteEditorId').value.trim();
+        const raw_yaml = el('suiteEditorYAML').value;
+        try {
+          const data = suiteEditorMode === 'edit'
+            ? await api(`/api/bench/suites/${encodeURIComponent(id)}`, {
+                method: 'PUT',
+                body: JSON.stringify({ raw_yaml }),
+              })
+            : await api('/api/bench/suites', {
+                method: 'POST',
+                body: JSON.stringify({ id, raw_yaml }),
+              });
+          state.benchSuites = data.suites || [];
+          state.benchWarnings = data.warnings || [];
+          state.customSuiteFiles = data.custom_files || [];
+          el('suiteEditorModal').classList.remove('open');
+          renderBenchSuites();
+          renderParetoChart();
+          showToast(`Saved custom suite ${id}`);
+        } catch (err) {
+          errBox.textContent = err.message;
+          errBox.style.display = 'block';
+        }
+      });
+    }
+    if (el('btnDeleteCustomSuite')) {
+      el('btnDeleteCustomSuite').onclick = async () => {
+        const id = el('suiteEditorId').value.trim();
+        if (!id || !confirm(`Delete custom suite "${id}"?`)) return;
+        try {
+          const data = await api(`/api/bench/suites/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          state.benchSuites = data.suites || [];
+          state.benchWarnings = data.warnings || [];
+          state.customSuiteFiles = data.custom_files || [];
+          el('suiteEditorModal').classList.remove('open');
+          renderBenchSuites();
+          renderParetoChart();
+          showToast(`Deleted custom suite ${id}`);
+        } catch (err) { showToast(err.message, true); }
+      };
+    }
+
     el('btnReloadSuites').onclick = async () => {
       try {
         const data = await api('/api/bench/suites/reload', { method: 'POST' });
         state.benchSuites = data.suites || [];
+        state.benchWarnings = data.warnings || [];
+        state.customSuiteFiles = data.custom_files || [];
         renderBenchSuites();
         renderParetoChart();
         showToast(`Loaded ${state.benchSuites.length} suite(s)`);
@@ -4143,6 +4317,8 @@
       for (const entry of (logData.logs || [])) appendLogEntry(entry);
       const suiteData = await api('/api/bench/suites');
       state.benchSuites = suiteData.suites || [];
+      state.benchWarnings = suiteData.warnings || [];
+      state.customSuiteFiles = suiteData.custom_files || [];
       await refreshBenchState();
       connectSSE();
       refreshSystem();

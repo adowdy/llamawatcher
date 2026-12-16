@@ -196,3 +196,49 @@ tasks:
 		t.Fatalf("expected passing 100 score, got %+v", res)
 	}
 }
+
+func TestCustomSuiteWarningsDoNotBlockValidSiblingsAndCRUD(t *testing.T) {
+	suitesDir := filepath.Join(t.TempDir(), "suites")
+	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(suitesDir, "broken.yaml"), []byte("id: broken\ntasks: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	validYAML := "id: valid-custom\nname: Valid Custom\ntasks:\n  - id: ping\n    prompt: Say hi\n    checks:\n      contains: [\"hi\"]\n"
+	if err := os.WriteFile(filepath.Join(suitesDir, "valid-custom.yaml"), []byte(validYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager("", suitesDir)
+	warnings := mgr.SuiteWarnings()
+	if len(warnings) != 1 || warnings[0].File != "broken.yaml" {
+		t.Fatalf("expected 1 warning for broken.yaml, got %+v", warnings)
+	}
+	foundValid := false
+	for _, s := range mgr.ListSuites() {
+		if s.ID == "valid-custom" {
+			foundValid = true
+		}
+	}
+	if !foundValid {
+		t.Fatal("expected valid-custom suite to still load despite broken sibling")
+	}
+
+	if _, err := SaveCustomSuiteYAML(suitesDir, "saved-custom", validYAML); err != nil {
+		t.Fatalf("SaveCustomSuiteYAML: %v", err)
+	}
+	files, err := ListCustomSuiteFiles(suitesDir)
+	if err != nil || len(files) != 3 {
+		t.Fatalf("expected 3 custom suite files, got len=%d err=%v", len(files), err)
+	}
+	if err := DeleteCustomSuiteFile(suitesDir, "broken"); err != nil {
+		t.Fatalf("DeleteCustomSuiteFile: %v", err)
+	}
+	if err := mgr.ReloadSuites(); err != nil {
+		t.Fatalf("ReloadSuites: %v", err)
+	}
+	if len(mgr.SuiteWarnings()) != 0 {
+		t.Fatalf("expected 0 warnings after deleting broken.yaml, got %+v", mgr.SuiteWarnings())
+	}
+}

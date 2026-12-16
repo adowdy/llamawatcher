@@ -600,3 +600,44 @@ func TestAPIAgentContextAndApplyTest(t *testing.T) {
 		t.Fatalf("expected updated config args, got %+v", applyResp.Config)
 	}
 }
+
+func TestAPICustomSuiteCRUDAndWarnings(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	suitesDir := filepath.Join(base, "suites")
+	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(suitesDir, "broken.yaml"), []byte("tasks: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = srv.bench.ReloadSuites()
+	h := srv.Handler()
+
+	rec := doJSONReq(t, h, http.MethodGet, "/api/bench/suites", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/bench/suites status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Warnings []bench.SuiteWarning `json:"warnings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Warnings) != 1 || resp.Warnings[0].File != "broken.yaml" {
+		t.Fatalf("expected broken.yaml warning, got %+v", resp.Warnings)
+	}
+
+	validYAML := "id: api-custom\nname: API Custom\ntasks:\n  - id: t1\n    prompt: Say ok\n"
+	createRec := doJSONReq(t, h, http.MethodPost, "/api/bench/suites", map[string]any{
+		"id":       "api-custom",
+		"raw_yaml": validYAML,
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/bench/suites status=%d body=%s", createRec.Code, createRec.Body.String())
+	}
+
+	delRec := doJSONReq(t, h, http.MethodDelete, "/api/bench/suites/broken", nil)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/bench/suites/broken status=%d body=%s", delRec.Code, delRec.Body.String())
+	}
+}

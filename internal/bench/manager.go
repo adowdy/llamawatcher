@@ -27,6 +27,7 @@ type Manager struct {
 	builtins    []Suite
 	suites      []Suite
 	suiteByID   map[string]Suite
+	warnings    []SuiteWarning
 	client      *Client
 	historyPath string
 	suitesDir   string
@@ -49,14 +50,18 @@ func NewManager(historyPath, suitesDir string) *Manager {
 	return m
 }
 
-// ReloadSuites resets to built-in suites and loads any *.yaml/*.yml files from suitesDir.
+// ReloadSuites resets to built-in suites and loads valid *.yaml/*.yml files from suitesDir, collecting any per-file warnings.
 func (m *Manager) ReloadSuites() error {
-	custom, err := LoadCustomSuitesFromDir(m.suitesDir)
+	m.mu.RLock()
+	dir := m.suitesDir
+	m.mu.RUnlock()
+	custom, warnings, err := LoadCustomSuitesFromDir(dir)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.suites = nil
 	m.suiteByID = make(map[string]Suite)
+	m.warnings = warnings
 	for _, s := range m.builtins {
 		m.registerLocked(s)
 	}
@@ -64,6 +69,30 @@ func (m *Manager) ReloadSuites() error {
 		m.registerLocked(s)
 	}
 	return err
+}
+
+// SuitesDir returns the configured custom YAML suites directory.
+func (m *Manager) SuitesDir() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.suitesDir
+}
+
+// SetSuitesDir updates the custom suites directory and reloads suites from disk.
+func (m *Manager) SetSuitesDir(dir string) error {
+	m.mu.Lock()
+	m.suitesDir = strings.TrimSpace(dir)
+	m.mu.Unlock()
+	return m.ReloadSuites()
+}
+
+// SuiteWarnings returns per-file parse/validation warnings from the most recent ReloadSuites call.
+func (m *Manager) SuiteWarnings() []SuiteWarning {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]SuiteWarning, len(m.warnings))
+	copy(out, m.warnings)
+	return out
 }
 
 // Register adds a benchmark suite (built-in or external wrapper) to the registry.
