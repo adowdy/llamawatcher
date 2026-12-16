@@ -1,0 +1,158 @@
+package models
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/adowdy/llamawatcher/internal/config"
+)
+
+func TestParseHFInput(t *testing.T) {
+	tests := []struct {
+		raw      string
+		wantRepo string
+		wantRev  string
+		wantFile string
+		wantErr  bool
+	}{
+		{"Qwen/Qwen2.5-0.5B-Instruct-GGUF", "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "main", "", false},
+		{"https://huggingface.co/unsloth/Qwen3-30B-A3B-GGUF", "unsloth/Qwen3-30B-A3B-GGUF", "main", "", false},
+		{"https://huggingface.co/unsloth/Qwen3-30B-A3B-GGUF/blob/main/Q4_K_M/model-00001-of-00002.gguf?download=true", "unsloth/Qwen3-30B-A3B-GGUF", "main", "Q4_K_M/model-00001-of-00002.gguf", false},
+		{"https://huggingface.co/org/repo/resolve/v1.0/weights.basalt", "org/repo", "v1.0", "weights.basalt", false},
+		{"invalid", "", "", "", true},
+	}
+	for _, tc := range tests {
+		repo, rev, file, err := ParseHFInput(tc.raw)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("ParseHFInput(%q) err=%v wantErr=%v", tc.raw, err, tc.wantErr)
+		}
+		if !tc.wantErr && (repo != tc.wantRepo || rev != tc.wantRev || file != tc.wantFile) {
+			t.Fatalf("ParseHFInput(%q) = (%q,%q,%q), want (%q,%q,%q)", tc.raw, repo, rev, file, tc.wantRepo, tc.wantRev, tc.wantFile)
+		}
+	}
+}
+
+func TestBrowseDownloadResumeAndDelete(t *testing.T) {
+	payload1 := "0123456789ABCDEF"
+	payload2 := "SHARD2_DATA"
+	mmprojData := "MMPROJ"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/models/org/qwen-test/tree/main":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"type": "file", "path": "README.md", "size": 100},
+				{"type": "file", "path": "Q4_K_M/qwen-Q4_K_M-00001-of-00002.gguf", "size": len(payload1)},
+				{"type": "file", "path": "Q4_K_M/qwen-Q4_K_M-00002-of-00002.gguf", "size": len(payload2)},
+				{"type": "file", "path": "mmproj-BF16.gguf", "size": len(mmprojData)},
+				{"type": "file", "path": "qwen.basalt", "size": 7},
+			})
+		case "/org/qwen-test/resolve/main/Q4_K_M/qwen-Q4_K_M-00001-of-00002.gguf":
+			if rng := r.Header.Get("Range"); strings.HasPrefix(rng, "bytes=") {
+				off, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(rng, "bytes="), "-"))
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write([]byte(payload1[off:]))
+				return
+			}
+			_, _ = w.Write([]byte(payload1))
+		case "/org/qwen-test/resolve/main/Q4_K_M/qwen-Q4_K_M-00002-of-00002.gguf":
+			_, _ = w.Write([]byte(payload2))
+		case "/org/qwen-test/resolve/main/mmproj-BF16.gguf":
+			_, _ = w.Write([]byte(mmprojData))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	modelsDir := filepath.Join(t.TempDir(), "models")
+	mgr := NewManager(func() string { return modelsDir })
+	mgr.APIBaseURL = srv.URL
+	mgr.DownloadBaseURL = srv.URL
+
+	listing, err := mgr.BrowseRepo(context.Background(), "org/qwen-test")
+	if err != nil {
+		t.Fatalf("BrowseRepo: %v", err)
+	}
+	if len(listing.Models) != 2 || len(listing.MMProjFiles) != 1 {
+		t.Fatalf("unexpected listing: models=%+v mmproj=%+v", listing.Models, listing.MMProjFiles)
+	}
+	var splitEntry *HFModelEntry
+	var basaltEntry *HFModelEntry
+	for i := range listing.Models {
+		if listing.Models[i].ShardCount == 2 {
+			splitEntry = &listing.Models[i]
+		}
+		if listing.Models[i].Engine == config.EngineBasalt {
+			basaltEntry = &listing.Models[i]
+		}
+	}
+	if splitEntry == nil || basaltEntry == nil {
+		t.Fatalf("expected split gguf and basalt entries, got %+v", listing.Models)
+	}
+
+	// Pre-seed a .part file to verify HTTP Range resume.
+	partFile := filepath.Join(modelsDir, "org__qwen-test", "Q4_K_M", "qwen-Q4_K_M-00001-of-00002.gguf.part")
+	if err := os.MkdirAll(filepath.Dir(partFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(partFile, []byte(payload1[:6]), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	files := make([]string, len(splitEntry.Files))
+	for i, f := range splitEntry.Files {
+		files[i] = f.Path
+	}
+	job, err := mgr.StartDownload(DownloadRequest{
+		Repo:       "org/qwen-test",
+		Files:      files,
+		MMProjFile: listing.MMProjFiles[0].Path,
+	})
+	if err != nil {
+		t.Fatalf("StartDownload: %v", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cur := mgr.GetJob()
+		if cur != nil && cur.Status != "running" {
+			job = cur
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if job.Status != "completed" || !job.Resumed {
+		t.Fatalf("expected completed resumed job, got %+v", job)
+	}
+
+	got1, err := os.ReadFile(job.PrimaryPath)
+	if err != nil || string(got1) != payload1 {
+		t.Fatalf("resumed shard content = %q err=%v, want %q", string(got1), err, payload1)
+	}
+
+	local := mgr.ListLocal()
+	if len(local) != 1 || local[0].ShardCount != 2 || local[0].SizeBytes != int64(len(payload1)+len(payload2)) {
+		t.Fatalf("unexpected ListLocal: %+v", local)
+	}
+
+	// Guard against path traversal deletion.
+	if err := mgr.DeleteLocal("../escape.gguf"); err == nil {
+		t.Fatal("expected traversal delete error")
+	}
+
+	if err := mgr.DeleteLocal(local[0].RelPath); err != nil {
+		t.Fatalf("DeleteLocal: %v", err)
+	}
+	if len(mgr.ListLocal()) != 0 {
+		t.Fatal("expected 0 local models after deleting split set")
+	}
+}

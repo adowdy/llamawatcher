@@ -15,6 +15,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
 	"github.com/adowdy/llamawatcher/internal/gpu"
+	"github.com/adowdy/llamawatcher/internal/models"
 	"github.com/adowdy/llamawatcher/internal/power"
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/runtimes"
@@ -38,6 +39,7 @@ type Server struct {
 	bench             *bench.Manager
 	settingsStore     *settings.Store
 	runtimes          *runtimes.Manager
+	models            *models.Manager
 	powerMgr          *power.Manager
 	onSettingsChanged func()
 	gpuNamesFn        func() []string
@@ -81,7 +83,26 @@ func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manag
 	} else {
 		s.powerMgr = power.NewManager(nil)
 	}
+	s.models = models.NewManager(func() string {
+		if s.settingsStore != nil {
+			return s.settingsStore.Load().ModelsDir
+		}
+		return filepath.Join(filepath.Dir(configsDir), "models")
+	})
 	return s
+}
+
+// SetModelManager overrides the model library manager (useful in tests).
+func (s *Server) SetModelManager(mm *models.Manager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.models = mm
+}
+
+func (s *Server) modelMgr() *models.Manager {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.models
 }
 
 // SetPowerManager overrides the host power manager (useful in tests).
@@ -181,6 +202,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/runtimes/install", s.handleRuntimeInstall)
 	mux.HandleFunc("POST /api/runtimes/install/cancel", s.handleRuntimeInstallCancel)
 	mux.HandleFunc("DELETE /api/runtimes/{id}", s.handleDeleteRuntime)
+	mux.HandleFunc("GET /api/models", s.handleListModels)
+	mux.HandleFunc("GET /api/models/hf", s.handleBrowseHF)
+	mux.HandleFunc("POST /api/models/download", s.handleDownloadModel)
+	mux.HandleFunc("POST /api/models/download/cancel", s.handleCancelModelDownload)
+	mux.HandleFunc("DELETE /api/models", s.handleDeleteModel)
+	mux.HandleFunc("POST /api/models/create-config", s.handleCreateConfigFromModel)
 	mux.HandleFunc("GET /api/runtime/schema", s.handleRuntimeSchema)
 	mux.HandleFunc("GET /api/app-config", s.handleAppConfig)
 	mux.HandleFunc("GET /api/configs", s.handleListConfigs)
@@ -1080,6 +1107,186 @@ func (s *Server) handleDeleteRuntime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
+}
+
+func (s *Server) handleListModels(w http.ResponseWriter, _ *http.Request) {
+	mm := s.modelMgr()
+	if mm == nil {
+		writeError(w, http.StatusServiceUnavailable, "model manager not initialized")
+		return
+	}
+	modelsDir := ""
+	if s.settingsStore != nil {
+		modelsDir = s.settingsStore.Load().ModelsDir
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models_dir": modelsDir,
+		"local":      mm.ListLocal(),
+		"job":        mm.GetJob(),
+	})
+}
+
+func (s *Server) handleBrowseHF(w http.ResponseWriter, r *http.Request) {
+	mm := s.modelMgr()
+	if mm == nil {
+		writeError(w, http.StatusServiceUnavailable, "model manager not initialized")
+		return
+	}
+	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
+	listing, err := mm.BrowseRepo(r.Context(), repo)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, listing)
+}
+
+func (s *Server) handleDownloadModel(w http.ResponseWriter, r *http.Request) {
+	mm := s.modelMgr()
+	if mm == nil {
+		writeError(w, http.StatusServiceUnavailable, "model manager not initialized")
+		return
+	}
+	var req models.DownloadRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid download request")
+		return
+	}
+	job, err := mm.StartDownload(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, job)
+}
+
+func (s *Server) handleCancelModelDownload(w http.ResponseWriter, _ *http.Request) {
+	mm := s.modelMgr()
+	if mm == nil {
+		writeError(w, http.StatusServiceUnavailable, "model manager not initialized")
+		return
+	}
+	if err := mm.CancelDownload(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": mm.GetJob()})
+}
+
+func (s *Server) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
+	mm := s.modelMgr()
+	if mm == nil {
+		writeError(w, http.StatusServiceUnavailable, "model manager not initialized")
+		return
+	}
+	var body struct {
+		RelPath string `json:"rel_path"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil || strings.TrimSpace(body.RelPath) == "" {
+		writeError(w, http.StatusBadRequest, "missing rel_path")
+		return
+	}
+	if err := mm.DeleteLocal(body.RelPath); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": body.RelPath})
+}
+
+func (s *Server) handleCreateConfigFromModel(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ModelPath  string `json:"model_path"`
+		MMProjPath string `json:"mmproj_path"`
+		Engine     string `json:"engine"`
+		Name       string `json:"name"`
+		ID         string `json:"id"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil || strings.TrimSpace(body.ModelPath) == "" {
+		writeError(w, http.StatusBadRequest, "missing model_path")
+		return
+	}
+	modelPath := strings.TrimSpace(body.ModelPath)
+	eng := config.NormalizeEngine(body.Engine)
+	if strings.TrimSpace(body.Engine) == "" && strings.HasSuffix(strings.ToLower(modelPath), ".basalt") {
+		eng = config.EngineBasalt
+	}
+	tplID := inferTemplateForModel(eng, filepath.Base(modelPath), strings.TrimSpace(body.MMProjPath) != "")
+	tpl, _, ok := config.FindTemplateForEngine(eng, tplID)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "no starter template available for engine "+eng)
+		return
+	}
+
+	displayName := strings.TrimSpace(body.Name)
+	if displayName == "" {
+		base := strings.TrimSuffix(filepath.Base(modelPath), filepath.Ext(modelPath))
+		base = strings.TrimSuffix(base, "-00001-of-00002")
+		displayName = base
+	}
+	configsDir := s.currentConfigsDir()
+	_ = os.MkdirAll(configsDir, 0o755)
+
+	newID := strings.TrimSpace(body.ID)
+	if newID == "" {
+		newID = config.NextAvailableID(configsDir, displayName)
+	} else if err := config.ValidateID(newID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var modelsDir string
+	if s.settingsStore != nil {
+		modelsDir = s.settingsStore.Load().ModelsDir
+	}
+	rawYAML, err := config.RenderTemplateYAMLForEngine(eng, tpl.ID, displayName, modelsDir)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	targetRuntimeDir := ""
+	hasGPU := len(s.gpuNames()) > 0
+	if rm := s.runtimeMgr(); rm != nil {
+		targetRuntimeDir = rm.PreferredRuntimeDir(eng)
+		if !hasGPU {
+			hw := rm.Hardware(r.Context(), false)
+			hasGPU = hw.PrimaryVendor != "" && hw.PrimaryVendor != "cpu"
+		}
+	}
+	rawYAML = config.ApplyTemplateDefaults(rawYAML, targetRuntimeDir, hasGPU)
+	rawYAML = config.ApplyModelPaths(rawYAML, modelPath, strings.TrimSpace(body.MMProjPath))
+	rc, err := config.SaveRunConfigYAML(configsDir, newID, rawYAML)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, s.buildConfigView(s.currentAppCfg(), rc))
+}
+
+func inferTemplateForModel(eng, filename string, hasMMProj bool) string {
+	low := strings.ToLower(filename)
+	if eng == config.EngineBasalt {
+		if hasMMProj || strings.Contains(low, "vl") || strings.Contains(low, "vision") {
+			return "basalt-vision"
+		}
+		if strings.Contains(low, "moe") || strings.Contains(low, "a3b") || strings.Contains(low, "qwen4") {
+			return "basalt-moe"
+		}
+		return "basalt-moe"
+	}
+	switch {
+	case strings.Contains(low, "gemma"):
+		return "gemma"
+	case strings.Contains(low, "qwen"):
+		return "qwen-moe"
+	case strings.Contains(low, "llama"):
+		return "llama"
+	case strings.Contains(low, "mistral") || strings.Contains(low, "devstral"):
+		return "mistral"
+	case strings.Contains(low, "r1") || strings.Contains(low, "qwq") || strings.Contains(low, "thinking"):
+		return "reasoning"
+	default:
+		return "generic"
+	}
 }
 
 func ptrStatus(st runner.Status) *runner.Status {
