@@ -2,7 +2,7 @@ engine: basalt
 name: Qwen4-35B-A3B (Basalt Blackwell)
 description: RTX 50-series / Blackwell starter config for Qwen4-35B-A3B MoE on Basalt
 
-# Point to a Basalt runtime pulled via Settings -> Runtime Manager (or leave commented to use Settings -> Basalt Runtime Dir).
+# Point to a Basalt runtime pulled via Models & Engines -> Engine Manager (or leave commented to use Settings -> Basalt Runtime Dir).
 # runtime_dir: C:\Users\<you>\AppData\Local\LlamaWatcher\runtimes\basalt\basalt-v0.8.0-windows-x64
 binary: basalt.exe
 
