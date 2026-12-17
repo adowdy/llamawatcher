@@ -292,7 +292,8 @@ func (s *Server) currentConfigsDir() string {
 
 func (s *Server) effectiveAppCfg(base config.AppConfig) config.AppConfig {
 	if s.settingsStore != nil {
-		return config.MergeEngineRuntimeDirs(base, s.settingsStore.Load().EngineRuntimeDirs)
+		st := s.settingsStore.Load()
+		return config.MergeWorkspaceDirs(base, st.RuntimesDir, st.ModelsDir, st.EngineRuntimeDirs)
 	}
 	return base
 }
@@ -545,9 +546,7 @@ func (s *Server) handleRuntimeSchema(w http.ResponseWriter, r *http.Request) {
 	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
 	bin := strings.TrimSpace(r.URL.Query().Get("binary"))
 	if adapter, err := config.ResolveEngine(eng); err == nil {
-		if dir == "" {
-			dir = adapter.ResolveRuntimeDir(appCfg, config.RunConfig{Engine: eng})
-		}
+		dir = adapter.ResolveRuntimeDir(appCfg, config.RunConfig{Engine: eng, RuntimeDir: dir})
 		if bin == "" {
 			if eng == config.EngineLlamaCpp && strings.TrimSpace(appCfg.Defaults.Binary) != "" {
 				bin = appCfg.Defaults.Binary
@@ -1456,11 +1455,11 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.configsDir = updated.ConfigsDir
 	if appCfg, appErr := config.LoadAppConfig(updated.ConfigsDir); appErr == nil {
-		appCfg = config.MergeEngineRuntimeDirs(appCfg, updated.EngineRuntimeDirs)
+		appCfg = config.MergeWorkspaceDirs(appCfg, updated.RuntimesDir, updated.ModelsDir, updated.EngineRuntimeDirs)
 		s.appCfg = appCfg
 		s.manager.UpdateAppConfig(appCfg)
 	} else {
-		s.appCfg = config.MergeEngineRuntimeDirs(s.appCfg, updated.EngineRuntimeDirs)
+		s.appCfg = config.MergeWorkspaceDirs(s.appCfg, updated.RuntimesDir, updated.ModelsDir, updated.EngineRuntimeDirs)
 		s.manager.UpdateAppConfig(s.appCfg)
 	}
 	s.mu.Unlock()

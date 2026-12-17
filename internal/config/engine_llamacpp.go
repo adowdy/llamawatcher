@@ -41,7 +41,7 @@ func (a *llamaCppAdapter) DefaultBinary() string {
 
 func (a *llamaCppAdapter) ResolveRuntimeDir(app AppConfig, rc RunConfig) string {
 	if dir := strings.TrimSpace(rc.RuntimeDir); dir != "" {
-		return dir
+		return ResolveRuntimeDirShorthand(app, EngineLlamaCpp, dir)
 	}
 	return strings.TrimSpace(app.Defaults.RuntimeDir)
 }
@@ -61,6 +61,9 @@ func (a *llamaCppAdapter) BuildCommand(app AppConfig, rc RunConfig) CommandPrevi
 		exePath = filepath.Join(runtimeDir, binary)
 	}
 
+	resolvedModel := ResolveModelPath(app, rc.Model)
+	resolvedMMProj := ResolveModelPath(app, rc.MMProj)
+
 	var args []string
 	if rc.Host != "" {
 		args = append(args, "--host", rc.Host)
@@ -68,26 +71,26 @@ func (a *llamaCppAdapter) BuildCommand(app AppConfig, rc RunConfig) CommandPrevi
 	if rc.Port > 0 {
 		args = append(args, "--port", fmt.Sprintf("%d", rc.Port))
 	}
-	if strings.TrimSpace(rc.Model) != "" {
-		args = append(args, "--model", rc.Model)
+	if resolvedModel != "" {
+		args = append(args, "--model", resolvedModel)
 	}
-	if strings.TrimSpace(rc.MMProj) != "" {
-		args = append(args, "--mmproj", rc.MMProj)
+	if resolvedMMProj != "" {
+		args = append(args, "--mmproj", resolvedMMProj)
 	}
 	args = appendMapArgs(args, rc.Args, rc.ExtraArgs)
 
 	var warnings []string
 	launchErrors := validateRuntimeAndBinary(runtimeDir, exePath)
 
-	if strings.TrimSpace(rc.Model) == "" {
+	if resolvedModel == "" {
 		launchErrors = append(launchErrors, "model path is empty")
-	} else if _, err := os.Stat(rc.Model); err != nil {
-		warnings = append(warnings, fmt.Sprintf("model file not found on disk: %s", rc.Model))
+	} else if _, err := os.Stat(resolvedModel); err != nil {
+		warnings = append(warnings, fmt.Sprintf("model file not found on disk: %s", resolvedModel))
 	}
 
-	if strings.TrimSpace(rc.MMProj) != "" {
-		if _, err := os.Stat(rc.MMProj); err != nil {
-			warnings = append(warnings, fmt.Sprintf("mmproj file not found on disk: %s", rc.MMProj))
+	if resolvedMMProj != "" {
+		if _, err := os.Stat(resolvedMMProj); err != nil {
+			warnings = append(warnings, fmt.Sprintf("mmproj file not found on disk: %s", resolvedMMProj))
 		}
 	}
 

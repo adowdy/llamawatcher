@@ -1,0 +1,230 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// ResolveModelPath resolves a run config model or mmproj path.
+// Absolute paths and already-valid relative paths are returned unchanged.
+// Shorthand filenames or relative paths (e.g. "Qwen4-35B-A3B-NVFP4.basalt") are searched inside
+// app.Defaults.ModelsDir (directly and up to 3 subdirectories deep for repo folders like org__model/).
+func ResolveModelPath(app AppConfig, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if filepath.IsAbs(trimmed) {
+		return trimmed
+	}
+	if info, err := os.Stat(trimmed); err == nil && !info.IsDir() {
+		return trimmed
+	}
+
+	modelsDir := strings.TrimSpace(app.Defaults.ModelsDir)
+	if modelsDir == "" {
+		return trimmed
+	}
+
+	wantNative := filepath.FromSlash(trimmed)
+	direct := filepath.Join(modelsDir, wantNative)
+	if info, err := os.Stat(direct); err == nil && !info.IsDir() {
+		return direct
+	}
+
+	wantSlash := filepath.ToSlash(trimmed)
+	wantLower := strings.ToLower(wantSlash)
+	hasSep := strings.Contains(wantSlash, "/")
+
+	var exactMatch string
+	var foldMatch string
+
+	var walk func(dir, relPrefix string, depth int)
+	walk = func(dir, relPrefix string, depth int) {
+		if exactMatch != "" || depth > 3 {
+			return
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") {
+				continue
+			}
+			full := filepath.Join(dir, name)
+			rel := name
+			if relPrefix != "" {
+				rel = relPrefix + "/" + name
+			}
+			if entry.IsDir() {
+				continue
+			}
+			if hasSep {
+				if rel == wantSlash || strings.HasSuffix(rel, "/"+wantSlash) {
+					exactMatch = full
+					return
+				}
+				relLow := strings.ToLower(rel)
+				if foldMatch == "" && (relLow == wantLower || strings.HasSuffix(relLow, "/"+wantLower)) {
+					foldMatch = full
+				}
+			} else {
+				if name == trimmed {
+					exactMatch = full
+					return
+				}
+				if foldMatch == "" && strings.EqualFold(name, trimmed) {
+					foldMatch = full
+				}
+			}
+		}
+		if depth == 3 {
+			return
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") {
+				continue
+			}
+			rel := name
+			if relPrefix != "" {
+				rel = relPrefix + "/" + name
+			}
+			walk(filepath.Join(dir, name), rel, depth+1)
+			if exactMatch != "" {
+				return
+			}
+		}
+	}
+
+	walk(modelsDir, "", 0)
+	if exactMatch != "" {
+		return exactMatch
+	}
+	if foldMatch != "" {
+		return foldMatch
+	}
+	return direct
+}
+
+// ResolveRuntimeDirShorthand resolves a run config runtime_dir value.
+// Absolute paths and existing directories are returned unchanged.
+// Shorthand folder names (e.g. "basalt-v0.8.0-windows-x64" or "llama-b13355") are searched across
+// the configured per-engine runtime directory, runtimes_dir, <runtimes_dir>/<engine>, and default runtime_dir.
+func ResolveRuntimeDirShorthand(app AppConfig, engineID, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if filepath.IsAbs(trimmed) {
+		return trimmed
+	}
+	if info, err := os.Stat(trimmed); err == nil && info.IsDir() {
+		return trimmed
+	}
+
+	eng := NormalizeEngine(engineID)
+	roots := runtimeSearchRoots(app, eng)
+	if len(roots) == 0 {
+		return trimmed
+	}
+
+	wantNative := filepath.FromSlash(trimmed)
+	hasSep := strings.Contains(filepath.ToSlash(trimmed), "/")
+
+	for _, root := range roots {
+		candidate := filepath.Join(root, wantNative)
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return candidate
+		}
+		if !hasSep && strings.EqualFold(filepath.Base(root), trimmed) {
+			if info, err := os.Stat(root); err == nil && info.IsDir() {
+				return root
+			}
+		}
+	}
+
+	if !hasSep {
+		// Case-insensitive immediate child directory scan across roots.
+		for _, root := range roots {
+			if match := findImmediateSubdirFold(root, trimmed); match != "" {
+				return match
+			}
+		}
+		// One subfolder deeper inside RuntimesDir (e.g. runtimes/<engine>/<name>).
+		if rDir := strings.TrimSpace(app.Defaults.RuntimesDir); rDir != "" {
+			if entries, err := os.ReadDir(rDir); err == nil {
+				for _, entry := range entries {
+					if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+						continue
+					}
+					sub := filepath.Join(rDir, entry.Name())
+					if candidate := filepath.Join(sub, wantNative); isExistingDir(candidate) {
+						return candidate
+					}
+					if match := findImmediateSubdirFold(sub, trimmed); match != "" {
+						return match
+					}
+				}
+			}
+		}
+	}
+
+	return filepath.Join(roots[0], wantNative)
+}
+
+func runtimeSearchRoots(app AppConfig, eng string) []string {
+	var roots []string
+	seen := make(map[string]struct{})
+	add := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			return
+		}
+		clean := filepath.Clean(dir)
+		key := strings.ToLower(clean)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		roots = append(roots, clean)
+	}
+
+	if eng != "" && app.Defaults.EngineRuntimeDirs != nil {
+		add(app.Defaults.EngineRuntimeDirs[eng])
+	}
+	if rDir := strings.TrimSpace(app.Defaults.RuntimesDir); rDir != "" {
+		if eng != "" {
+			add(filepath.Join(rDir, eng))
+		}
+		add(rDir)
+	}
+	if eng == EngineLlamaCpp || eng == "" {
+		add(app.Defaults.RuntimeDir)
+	}
+	return roots
+}
+
+func findImmediateSubdirFold(root, name string) string {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && strings.EqualFold(entry.Name(), name) {
+			return filepath.Join(root, entry.Name())
+		}
+	}
+	return ""
+}
+
+func isExistingDir(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
+}

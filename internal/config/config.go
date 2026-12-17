@@ -31,6 +31,8 @@ type ServerConfig struct {
 
 type DefaultsConfig struct {
 	RuntimeDir        string            `yaml:"runtime_dir" json:"runtime_dir"`
+	RuntimesDir       string            `yaml:"runtimes_dir,omitempty" json:"runtimes_dir,omitempty"`
+	ModelsDir         string            `yaml:"models_dir,omitempty" json:"models_dir,omitempty"`
 	EngineRuntimeDirs map[string]string `yaml:"engine_runtime_dirs,omitempty" json:"engine_runtime_dirs,omitempty"`
 	Binary            string            `yaml:"binary" json:"binary"`
 	HealthPath        string `yaml:"health_path" json:"health_path"`
@@ -163,6 +165,18 @@ func MergeEngineRuntimeDirs(app AppConfig, dirs map[string]string) AppConfig {
 		}
 	}
 	app.Defaults.EngineRuntimeDirs = merged
+	return app
+}
+
+// MergeWorkspaceDirs merges persisted runtimes_dir, models_dir, and per-engine runtime directories into AppConfig.Defaults.
+func MergeWorkspaceDirs(app AppConfig, runtimesDir, modelsDir string, engineRuntimeDirs map[string]string) AppConfig {
+	app = MergeEngineRuntimeDirs(app, engineRuntimeDirs)
+	if trimmed := strings.TrimSpace(runtimesDir); trimmed != "" {
+		app.Defaults.RuntimesDir = trimmed
+	}
+	if trimmed := strings.TrimSpace(modelsDir); trimmed != "" {
+		app.Defaults.ModelsDir = trimmed
+	}
 	return app
 }
 

@@ -2713,8 +2713,8 @@
         description: 'Optional notes describing hardware target, quantization, or tuning goals.',
       },
       runtime_dir: {
-        value_hint: '<folder path>',
-        description: 'Directory containing this config\'s engine binary (e.g. llama-server or basalt). Overrides the global Engine Manager default.',
+        value_hint: '<folder path or name>',
+        description: 'Directory containing this config\'s engine binary (e.g. llama-server or basalt). Accepts a full path or shorthand folder name resolved under Settings runtimes directories.',
       },
       binary: {
         value_hint: '<filename>',
@@ -2766,12 +2766,12 @@
         description: 'TCP port the inference server listens on for OpenAI/Anthropic-compatible API traffic.',
       },
       model: {
-        value_hint: '<file path>',
-        description: 'Path to the model weights file (.gguf for llama.cpp, or .basalt pack for Basalt). First shard path suffices for multi-part GGUFs.',
+        value_hint: '<file path or name>',
+        description: 'Model weights path or shorthand filename resolved inside Settings Models Directory (.gguf for llama.cpp, .basalt for Basalt). First shard suffices for multi-part GGUFs.',
       },
       mmproj: {
-        value_hint: '<file path>',
-        description: 'Multimodal vision projector GGUF path (e.g. mmproj-BF16.gguf) for llama.cpp image inputs. Unused by Basalt (.basalt packs embed vision).',
+        value_hint: '<file path or name>',
+        description: 'Multimodal vision projector GGUF path or shorthand filename inside Settings Models Directory (e.g. mmproj-BF16.gguf) for llama.cpp. Unused by Basalt.',
       },
       args: {
         value_hint: '<flag: value map>',

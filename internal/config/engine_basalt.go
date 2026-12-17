@@ -65,7 +65,7 @@ func (a *basaltAdapter) DefaultBinary() string {
 
 func (a *basaltAdapter) ResolveRuntimeDir(app AppConfig, rc RunConfig) string {
 	if dir := strings.TrimSpace(rc.RuntimeDir); dir != "" {
-		return dir
+		return ResolveRuntimeDirShorthand(app, EngineBasalt, dir)
 	}
 	if app.Defaults.EngineRuntimeDirs != nil {
 		if dir := strings.TrimSpace(app.Defaults.EngineRuntimeDirs[EngineBasalt]); dir != "" {
@@ -109,18 +109,18 @@ func (a *basaltAdapter) BuildCommand(app AppConfig, rc RunConfig) CommandPreview
 	var warnings []string
 	launchErrors := validateRuntimeAndBinary(runtimeDir, exePath)
 
-	modelTrimmed := strings.TrimSpace(rc.Model)
-	if modelTrimmed != "" {
-		args = append(args, "--model", rc.Model)
-		lowModel := strings.ToLower(modelTrimmed)
+	resolvedModel := ResolveModelPath(app, rc.Model)
+	if resolvedModel != "" {
+		args = append(args, "--model", resolvedModel)
+		lowModel := strings.ToLower(resolvedModel)
 		switch {
 		case strings.HasSuffix(lowModel, ".gguf"):
 			warnings = append(warnings, "Basalt does not run .gguf files directly; convert to a .basalt pack first or switch engine to llama.cpp")
 		case !strings.HasSuffix(lowModel, ".basalt"):
-			warnings = append(warnings, fmt.Sprintf("Basalt expects a .basalt model pack path (got %q)", filepath.Base(modelTrimmed)))
+			warnings = append(warnings, fmt.Sprintf("Basalt expects a .basalt model pack path (got %q)", filepath.Base(resolvedModel)))
 		}
-		if _, err := os.Stat(modelTrimmed); err != nil {
-			warnings = append(warnings, fmt.Sprintf("model pack not found on disk: %s", modelTrimmed))
+		if _, err := os.Stat(resolvedModel); err != nil {
+			warnings = append(warnings, fmt.Sprintf("model pack not found on disk: %s", resolvedModel))
 		}
 	} else if !hasConfigFile {
 		launchErrors = append(launchErrors, "model path (.basalt) or args.config (basalt_config.json) is required")
