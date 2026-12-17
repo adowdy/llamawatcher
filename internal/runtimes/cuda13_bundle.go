@@ -3,6 +3,7 @@ package runtimes
 import (
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -125,4 +126,29 @@ func findCUDA13CompanionFromCatalog(cat *ReleaseCatalog) (ReleaseAsset, string, 
 		}
 	}
 	return bestAsset, bestVer, found
+}
+
+func findUVExecutable() string {
+	if p, err := exec.LookPath("uv"); err == nil && p != "" {
+		return p
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		for _, cand := range []string{
+			filepath.Join(home, ".local", "bin", "uv.exe"),
+			filepath.Join(home, ".local", "bin", "uv"),
+			filepath.Join(home, ".cargo", "bin", "uv.exe"),
+			filepath.Join(home, ".cargo", "bin", "uv"),
+		} {
+			if fileExistsNonDir(cand) {
+				return cand
+			}
+		}
+	}
+	if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
+		cand := filepath.Join(local, "Microsoft", "WinGet", "Links", "uv.exe")
+		if fileExistsNonDir(cand) {
+			return cand
+		}
+	}
+	return ""
 }

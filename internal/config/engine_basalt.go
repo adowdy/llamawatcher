@@ -84,7 +84,15 @@ func (a *basaltAdapter) BuildCommand(app AppConfig, rc RunConfig) CommandPreview
 
 	exePath := binary
 	if runtimeDir != "" && !filepath.IsAbs(binary) {
-		exePath = filepath.Join(runtimeDir, binary)
+		direct := filepath.Join(runtimeDir, binary)
+		nested := filepath.Join(runtimeDir, "bin", binary)
+		if info, statErr := os.Stat(direct); statErr == nil && !info.IsDir() {
+			exePath = direct
+		} else if info, statErr := os.Stat(nested); statErr == nil && !info.IsDir() {
+			exePath = nested
+		} else {
+			exePath = direct
+		}
 	}
 
 	args := []string{"serve"}
@@ -643,26 +651,26 @@ func (a *basaltAdapter) RenderTemplateYAML(templateID, displayName, modelsDir st
 	switch tpl.ID {
 	case "basalt-dense":
 		modelFile = "dense-model.basalt"
+		argsBlock.WriteString("  # gpu: 0\n")
 		argsBlock.WriteString("  max-context: 65536\n")
 		argsBlock.WriteString("  kv: int8\n")
-		argsBlock.WriteString("  gpu-mode: none\n")
-		argsBlock.WriteString("  spec: auto\n")
+		argsBlock.WriteString("  # spec: 3\n")
 		argsBlock.WriteString("  # config: basalt_config.json\n")
 	case "basalt-vision":
 		modelFile = "vision-model.basalt"
+		argsBlock.WriteString("  # gpu: 0\n")
 		argsBlock.WriteString("  max-context: 65536\n")
 		argsBlock.WriteString("  kv: int8\n")
 		argsBlock.WriteString("  vision: dynamic\n")
 		argsBlock.WriteString("  expert-cache: auto\n")
-		argsBlock.WriteString("  gpu-mode: none\n")
 	default: // basalt-moe
 		modelFile = "moe-model.basalt"
+		argsBlock.WriteString("  # gpu: 0\n")
 		argsBlock.WriteString("  max-context: 65536\n")
 		argsBlock.WriteString("  kv: int8\n")
 		argsBlock.WriteString("  expert-cache: auto\n")
-		argsBlock.WriteString("  gpu-mode: none\n")
 		argsBlock.WriteString("  ple-io: direct\n")
-		argsBlock.WriteString("  # spec: auto\n")
+		argsBlock.WriteString("  # spec: 3\n")
 		argsBlock.WriteString("  # config: basalt_config.json\n")
 	}
 

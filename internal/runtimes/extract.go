@@ -182,6 +182,19 @@ func computeStripPrefix(names []string, expectedBinary string, isCompanion bool)
 				if dir == "." {
 					return ""
 				}
+				// Full package archives (e.g. Basalt) place the binary in <root>/bin/<exe>
+				// alongside sibling runtime files like <root>/serve/ and <root>/pyproject.toml.
+				// Strip only <root>/ so bin/, serve/, pyproject.toml, and uv.lock stay intact.
+				if path.Base(dir) == "bin" {
+					parent := path.Dir(dir)
+					parentPrefix := ""
+					if parent != "." {
+						parentPrefix = parent + "/"
+					}
+					if hasSiblingAppFiles(names, parentPrefix) {
+						return parentPrefix
+					}
+				}
 				return dir + "/"
 			}
 		}
@@ -210,6 +223,25 @@ func computeStripPrefix(names []string, expectedBinary string, isCompanion bool)
 		}
 	}
 	return ""
+}
+
+func hasSiblingAppFiles(names []string, parentPrefix string) bool {
+	for _, raw := range names {
+		norm := cleanArchivePath(raw)
+		if norm == "" {
+			continue
+		}
+		if parentPrefix != "" {
+			if !strings.HasPrefix(norm, parentPrefix) {
+				continue
+			}
+			norm = strings.TrimPrefix(norm, parentPrefix)
+		}
+		if norm == "pyproject.toml" || norm == "uv.lock" || strings.HasPrefix(norm, "serve/") {
+			return true
+		}
+	}
+	return false
 }
 
 func mapArchiveRelPath(rawName, prefix, expectedBinary string, isCompanion bool) (string, bool) {

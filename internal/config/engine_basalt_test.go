@@ -286,3 +286,32 @@ func TestBasaltTemplatesAndCLIImporter(t *testing.T) {
 		t.Fatalf("expected config arg, got %+v", bashRes.Config.Args)
 	}
 }
+
+func TestBasaltBuildCommandNestedBinSubdir(t *testing.T) {
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe := createStubBasaltBinary(t, binDir)
+	packPath := filepath.Join(dir, "gemma4.basalt")
+	if err := os.WriteFile(packPath, []byte("pack"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	app := DefaultAppConfig()
+	rc := RunConfig{
+		Engine:     EngineBasalt,
+		RuntimeDir: dir,
+		Host:       "127.0.0.1",
+		Port:       8080,
+		Model:      packPath,
+	}
+	preview := BuildCommand(app, rc)
+	if len(preview.LaunchErrors) != 0 {
+		t.Fatalf("expected 0 launch errors, got %v", preview.LaunchErrors)
+	}
+	if preview.ExePath != exe || preview.WorkingDir != dir {
+		t.Fatalf("expected ExePath=%q WorkingDir=%q, got ExePath=%q WorkingDir=%q", exe, dir, preview.ExePath, preview.WorkingDir)
+	}
+}
