@@ -419,3 +419,98 @@ func TestBasaltInstallDownloadsCUDA13Companion(t *testing.T) {
 		}
 	}
 }
+
+func TestBasaltInstallPreservesServeTreeAndBundlesDLLsInBin(t *testing.T) {
+	baseRoot := t.TempDir()
+	basaltRoot := filepath.Join(baseRoot, "basalt")
+	llamaDir := filepath.Join(baseRoot, "llama-b13385-win-cuda-13.5-x64")
+	if err := os.MkdirAll(llamaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	llamaAdapter, _ := config.ResolveEngine(config.EngineLlamaCpp)
+	if err := os.WriteFile(filepath.Join(llamaDir, llamaAdapter.DefaultBinary()), []byte("llama"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dll := range requiredCUDA13DLLs {
+		if err := os.WriteFile(filepath.Join(llamaDir, dll), []byte("dll-"+dll), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	basaltAdapter, _ := config.ResolveEngine(config.EngineBasalt)
+	basaltBin := basaltAdapter.DefaultBinary()
+	basaltZip := buildTestZip(t, map[string]string{
+		"basalt-v0.8.0-windows-x64/bin/" + basaltBin:  "basalt-exe",
+		"basalt-v0.8.0-windows-x64/serve/doctor.py":  "print('ok')",
+		"basalt-v0.8.0-windows-x64/pyproject.toml":   "[project]\nname='basalt'",
+		"basalt-v0.8.0-windows-x64/uv.lock":          "version = 1",
+	})
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/jesdga95/basalt/releases":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name": "v0.8.0",
+					"draft":    false,
+					"assets": []map[string]any{
+						{"name": "basalt-v0.8.0-windows-x64.zip", "browser_download_url": srv.URL + "/dl/basalt", "size": len(basaltZip)},
+					},
+				},
+			})
+		case "/dl/basalt":
+			_, _ = w.Write(basaltZip)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	mgr := NewManager(func() string { return baseRoot })
+	mgr.SetEngineRuntimesDirFunc(func(eng string) string {
+		if eng == config.EngineBasalt {
+			return basaltRoot
+		}
+		return baseRoot
+	})
+	mgr.RegisterProvider(&BasaltProvider{APIBaseURL: srv.URL})
+	mgr.mu.Lock()
+	mgr.hwCached = HardwareProfile{OS: "windows", Arch: "amd64", PrimaryVendor: "nvidia", HasBlackwell: true}
+	mgr.hwCachedAt = time.Now()
+	mgr.mu.Unlock()
+
+	job, err := mgr.StartInstall(config.EngineBasalt, "")
+	if err != nil {
+		t.Fatalf("StartInstall: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cur := mgr.GetJob()
+		if cur != nil && cur.Status != "running" {
+			job = cur
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if job.Status != "completed" {
+		t.Fatalf("expected completed job, got %+v", job)
+	}
+	for _, rel := range []string{
+		filepath.Join("bin", basaltBin),
+		filepath.Join("serve", "doctor.py"),
+		"pyproject.toml",
+		"uv.lock",
+		filepath.Join("bin", "cublas64_13.dll"),
+		filepath.Join("bin", "cublasLt64_13.dll"),
+		filepath.Join("bin", "cudart64_13.dll"),
+	} {
+		if !fileExistsNonDir(filepath.Join(job.InstalledPath, rel)) {
+			t.Fatalf("expected %s inside %s", rel, job.InstalledPath)
+		}
+	}
+	installed := mgr.ListInstalled(config.EngineBasalt)
+	if len(installed) != 1 || installed[0].Path != job.InstalledPath {
+		t.Fatalf("expected ListInstalled to discover nested bin basalt runtime, got %+v", installed)
+	}
+}

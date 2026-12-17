@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -231,20 +233,24 @@ func inspectInstalledDir(dir, baseDir, hintEngine string) (InstalledRuntime, boo
 	}
 
 	var eng, binName, binPath string
+	findBin := func(candidate string) string {
+		for _, p := range []string{filepath.Join(dir, candidate), filepath.Join(dir, "bin", candidate)} {
+			if info, statErr := os.Stat(p); statErr == nil && !info.IsDir() {
+				return p
+			}
+		}
+		return ""
+	}
 	if hasManifest {
 		eng = config.NormalizeEngine(man.Engine)
 		if adapter, err := config.ResolveEngine(eng); err == nil {
 			binName = adapter.DefaultBinary()
-			p := filepath.Join(dir, binName)
-			if info, statErr := os.Stat(p); statErr == nil && !info.IsDir() {
-				binPath = p
-			}
+			binPath = findBin(binName)
 		}
 	} else {
 		for _, adapter := range config.AllEngineAdapters() {
 			candBin := adapter.DefaultBinary()
-			p := filepath.Join(dir, candBin)
-			if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			if p := findBin(candBin); p != "" {
 				eng = adapter.Info().ID
 				binName = candBin
 				binPath = p
@@ -268,15 +274,15 @@ func inspectInstalledDir(dir, baseDir, hintEngine string) (InstalledRuntime, boo
 	}
 
 	var sizeBytes int64
-	if entries, err := os.ReadDir(dir); err == nil {
-		for _, e := range entries {
-			if !e.IsDir() {
-				if info, ierr := e.Info(); ierr == nil {
-					sizeBytes += info.Size()
-				}
-			}
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() {
+			return nil
 		}
-	}
+		if info, ierr := d.Info(); ierr == nil {
+			sizeBytes += info.Size()
+		}
+		return nil
+	})
 
 	return InstalledRuntime{
 		ID:          id,
@@ -566,26 +572,45 @@ func (m *Manager) runInstall(ctx context.Context, cancel context.CancelFunc, _ *
 		downloadedPaths = append(downloadedPaths, dstFile)
 	}
 
-	for idx, archivePath := range downloadedPaths {
+	if len(downloadedPaths) == 0 {
+		finishErr(errors.New("no runtime archives downloaded"))
+		return
+	}
+
+	m.updateJob(func(j *InstallJob) {
+		j.Phase = fmt.Sprintf("Extracting %s (1/%d)...", filepath.Base(downloadedPaths[0]), len(downloadedPaths))
+		j.CurrentFile = filepath.Base(downloadedPaths[0])
+	})
+	if err := extractArchive(downloadedPaths[0], stageExtract, expectedBin, false); err != nil {
+		finishErr(err)
+		return
+	}
+
+	binDir := ""
+	for _, candDir := range []string{stageExtract, filepath.Join(stageExtract, "bin")} {
+		if info, statErr := os.Stat(filepath.Join(candDir, expectedBin)); statErr == nil && !info.IsDir() {
+			binDir = candDir
+			break
+		}
+	}
+	if binDir == "" {
+		finishErr(fmt.Errorf("extracted archive did not contain %s", expectedBin))
+		return
+	}
+
+	for idx, archivePath := range downloadedPaths[1:] {
 		if ctx.Err() != nil {
 			finishErr(ctx.Err())
 			return
 		}
-		isComp := idx > 0
 		m.updateJob(func(j *InstallJob) {
-			j.Phase = fmt.Sprintf("Extracting %s (%d/%d)...", filepath.Base(archivePath), idx+1, len(downloadedPaths))
+			j.Phase = fmt.Sprintf("Extracting %s (%d/%d)...", filepath.Base(archivePath), idx+2, len(downloadedPaths))
 			j.CurrentFile = filepath.Base(archivePath)
 		})
-		if err := extractArchive(archivePath, stageExtract, expectedBin, isComp); err != nil {
+		if err := extractArchive(archivePath, binDir, expectedBin, true); err != nil {
 			finishErr(err)
 			return
 		}
-	}
-
-	expectedPath := filepath.Join(stageExtract, expectedBin)
-	if info, err := os.Stat(expectedPath); err != nil || info.IsDir() {
-		finishErr(fmt.Errorf("extracted archive did not contain %s", expectedBin))
-		return
 	}
 
 	companions := make([]string, 0, len(variant.CompanionAssets)+1)
@@ -593,12 +618,12 @@ func (m *Manager) runInstall(ctx context.Context, cancel context.CancelFunc, _ *
 		companions = append(companions, c.Name)
 	}
 	cudaVer := variant.CUDAVersion
-	if variant.Engine == config.EngineBasalt && isWindowsZipAsset(variant.PrimaryAsset.Name) && !hasAllCUDA13DLLs(stageExtract) {
+	if variant.Engine == config.EngineBasalt && isWindowsZipAsset(variant.PrimaryAsset.Name) && !hasAllCUDA13DLLs(binDir) {
 		if srcDir := m.findLocalCUDA13SourceDir(); srcDir != "" {
 			m.updateJob(func(j *InstallJob) {
 				j.Phase = "Bundling local CUDA 13 DLLs..."
 			})
-			if copied, cerr := copyCUDA13DLLs(srcDir, stageExtract); cerr == nil && len(copied) > 0 {
+			if copied, cerr := copyCUDA13DLLs(srcDir, binDir); cerr == nil && len(copied) > 0 {
 				companions = append(companions, "local-cuda-13-dlls")
 				if cudaVer == "" {
 					cudaVer = "13"
@@ -636,6 +661,27 @@ func (m *Manager) runInstall(ctx context.Context, cancel context.CancelFunc, _ *
 		}
 		finishErr(fmt.Errorf("finalize runtime at %s: %w", destDir, err))
 		return
+	}
+
+	if fileExistsNonDir(filepath.Join(destDir, "uv.lock")) {
+		if uvBin := findUVExecutable(); uvBin != "" {
+			m.updateJob(func(j *InstallJob) {
+				j.Phase = "Syncing Python environment (uv sync)..."
+			})
+			uvCmd := exec.CommandContext(ctx, uvBin, "sync", "--frozen")
+			uvCmd.Dir = destDir
+			hideWindow(uvCmd)
+			if out, uerr := uvCmd.CombinedOutput(); uerr != nil {
+				// Fallback to unlocked uv sync if frozen fails; keep binary install successful either way.
+				uvCmd2 := exec.CommandContext(ctx, uvBin, "sync")
+				uvCmd2.Dir = destDir
+				hideWindow(uvCmd2)
+				if out2, uerr2 := uvCmd2.CombinedOutput(); uerr2 != nil {
+					_ = out
+					_ = out2
+				}
+			}
+		}
 	}
 
 	m.updateJob(func(j *InstallJob) {
