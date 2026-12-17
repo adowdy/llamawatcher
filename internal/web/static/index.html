@@ -2182,7 +2182,7 @@
           avg_gen_tps: r.summary.avg_gen_tps ?? 0,
           suite_id: r.suite_id || '',
           suite_name: r.suite_name || '',
-          is_full_suite: r.suite_id === 'all' || r.suite_id === 'practical-rigor' || r.suite_id === 'frontier-hard' || r.suite_id === 'deep-context' || r.suite_category === 'rigor' || r.suite_category === 'frontier' || r.suite_category === 'stress',
+          is_full_suite: r.suite_id === 'all' || r.suite_id === 'practical-rigor' || r.suite_id === 'frontier-hard' || r.suite_id === 'deep-context' || r.suite_id === 'concurrent-dual' || r.suite_category === 'rigor' || r.suite_category === 'frontier' || r.suite_category === 'stress' || r.suite_category === 'concurrency',
         };
         if (isBetterPerfSummary(cand, best)) best = cand;
       }

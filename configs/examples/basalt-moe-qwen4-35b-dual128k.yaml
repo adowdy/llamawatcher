@@ -1,0 +1,37 @@
+# Multi-client RTX 5090 / Blackwell Basalt MoE config (2 concurrent 128K+ sessions or 262K single-slot burst)
+engine: basalt
+name: Qwen4-35B-A3B (Basalt Dual-128K INT8)
+description: Optimal multi-client RTX 5090 config — 2 concurrent slots with 262K locked INT8 KV pool (2x 128K non-queueing or 262K single-slot burst), MTP drafting, and dynamic vision
+
+# Point to a Basalt runtime pulled via Models & Engines -> Engine Manager (or leave commented to use Settings -> Basalt Runtime Dir).
+# runtime_dir: C:\Users\<you>\AppData\Local\LlamaWatcher\runtimes\basalt\basalt-v0.8.0-windows-x64
+binary: basalt.exe
+
+# Process behavior
+priority: below_normal   # normal | below_normal | high
+auto_restart: true
+
+# Pin strictly to GPU 0 by PCI bus order (useful on multi-GPU hosts to isolate a Blackwell card)
+env:
+  CUDA_DEVICE_ORDER: "PCI_BUS_ID"
+  CUDA_VISIBLE_DEVICES: "0"
+
+# Server bind & .basalt model pack path (download Qwen4-35B-A3B-NVFP4.basalt via Models & Engines)
+host: 0.0.0.0
+port: 8082
+model: C:\weights\Qwen4-35B-A3B-NVFP4.basalt
+
+# Basalt flags (`basalt serve <flags>`):
+args:
+  gpu: 0
+  max-context: 262144
+  max-running: 2
+  kv-pool: 262144         # Locks 262K INT8 KV tokens in VRAM (2x 131K concurrent without eviction)
+  kv: int8                # Near-lossless INT8 KV prevents 100K+ concurrent repetition loops
+  drafter: mtp
+  expert-cache: auto
+  ple-io: direct
+  vision: dynamic
+  health-loading: "503"
+  cors-origin: "*"
+  api-key-file: ${secret_file:engine_api_key}

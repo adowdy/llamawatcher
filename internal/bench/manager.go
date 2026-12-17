@@ -51,6 +51,7 @@ func NewManager(historyPath, suitesDir string) *Manager {
 		&RigorSuite{},
 		&FrontierSuite{},
 		&DeepContextSuite{},
+		&ConcurrentDualSuite{},
 		&LlamaBenchySuite{},
 		&SACBSuite{},
 		&ToolerySuite{},
@@ -196,6 +197,9 @@ func (m *Manager) Start(suiteID string, st runner.Status, rc config.RunConfig, a
 		for _, s := range m.suites {
 			info := s.Info()
 			if info.Kind == "external" && info.Available != nil && !*info.Available {
+				continue
+			}
+			if info.Category == "concurrency" {
 				continue
 			}
 			toRun = append(toRun, s)
