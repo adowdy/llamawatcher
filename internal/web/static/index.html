@@ -274,6 +274,58 @@
       border-color: var(--border);
       background: rgba(148, 163, 184, 0.14);
     }
+    .config-menu-btn {
+      font-size: 14px;
+      font-weight: 700;
+      padding: 1px 6px;
+      letter-spacing: 0.04em;
+    }
+    .config-action-menu {
+      position: fixed;
+      z-index: 140;
+      min-width: 175px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 5px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .config-action-menu.open { display: flex; }
+    .config-action-item {
+      width: 100%;
+      text-align: left;
+      padding: 7px 10px;
+      font-size: 12.5px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .config-action-item:hover:not(:disabled) {
+      background: var(--panel-2);
+      border-color: var(--border);
+    }
+    .config-action-item:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    .config-action-item.danger { color: #f87171; }
+    .config-action-item.danger:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+    .config-action-sep {
+      height: 1px;
+      background: var(--border);
+      margin: 3px 4px;
+    }
     .config-sort-wrap {
       position: relative;
       flex-shrink: 0;
@@ -1123,15 +1175,8 @@
           </div>
           <div class="pane-actions">
             <span id="dirtyFlag" class="pill" style="display:none;">unsaved</span>
-            <label id="remoteApproveLabel" style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;margin-right:4px;" title="Allow remote Runner tokens to start/stop/restart this config without editing files">
-              <input id="chkAllowRemoteRun" type="checkbox" disabled />
-              Allow remote run
-            </label>
             <button id="btnCopyAIContext" class="small" title="Bundle YAML, command, hardware telemetry, benchmarks, and logs for an AI agent">Copy AI Context</button>
-            <button id="btnPasteApplyTest" class="small" title="Paste AI-tuned YAML to save, restart, and run a benchmark">Paste &amp; Test</button>
-            <button id="btnSetDefault" class="small" title="Set this config as the Default Model">Set Default</button>
             <button id="btnSave" class="primary small">Save (Ctrl+S)</button>
-            <button id="btnDelete" class="danger small">Delete</button>
           </div>
         </div>
 
@@ -1792,37 +1837,7 @@
     </div>
   </div>
 
-  <div id="agentPasteModal" class="modal-backdrop">
-    <form id="agentPasteForm" class="modal-card" style="max-width:680px;">
-      <div>
-        <h2>Paste AI-Optimized YAML &amp; Test</h2>
-        <div class="status-meta" style="margin-top:4px;white-space:normal;">Paste raw YAML or a fenced <code>```yaml</code> block from an AI agent. LlamaWatcher saves it, optionally restarts the server, and triggers a benchmark run once healthy.</div>
-      </div>
-      <div id="agentPasteError" class="alert error" style="display:none;"></div>
-      <div class="form-field">
-        <label for="agentPasteYAML">Optimized Run Config YAML</label>
-        <textarea id="agentPasteYAML" rows="12" style="width:100%;font-family:var(--mono);font-size:12px;" placeholder="Paste YAML or ```yaml ... ``` block here..." required></textarea>
-      </div>
-      <div class="form-row-2">
-        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
-          <input id="agentPasteRestart" type="checkbox" checked />
-          Restart inference server immediately
-        </label>
-        <div class="form-field">
-          <label for="agentPasteSuite">Benchmark Suite (optional)</label>
-          <select id="agentPasteSuite" class="ui-select">
-            <option value="">None (save/restart only)</option>
-            <option value="smoke-fast" selected>Quick Sanity Smoke</option>
-            <option value="practical-rigor">Practical Coding &amp; Agent Rigor</option>
-          </select>
-        </div>
-      </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button id="btnCancelAgentPaste" type="button">Cancel</button>
-        <button type="submit" class="primary">Apply &amp; Run</button>
-      </div>
-    </form>
-  </div>
+  <div id="configActionMenu" class="config-action-menu" role="menu"></div>
 
   <div id="suiteEditorModal" class="modal-backdrop">
     <form id="suiteEditorForm" class="modal-card" style="max-width:680px;">
@@ -2331,7 +2346,7 @@
         row.innerHTML = `
           <div class="config-item-title">
             <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cfg.name || cfg.id)}</span>
-            <button type="button" class="icon-btn" data-rename="${escapeHtml(cfg.id)}" title="Rename config name and .yaml file">✎</button>
+            <button type="button" class="icon-btn config-menu-btn" data-config-menu="${escapeHtml(cfg.id)}" aria-haspopup="menu" aria-expanded="false" title="Config actions">⋯</button>
           </div>
           <div class="config-item-tags">
             ${engPill}${pill}${defPill}${remotePill}${scorePill}${timeTag}
@@ -2344,15 +2359,145 @@
             selectConfig(cfg.id);
           }
         };
-        const renBtn = row.querySelector('[data-rename]');
-        if (renBtn) {
-          renBtn.onclick = (ev) => {
+        const menuBtn = row.querySelector('[data-config-menu]');
+        if (menuBtn) {
+          menuBtn.onkeydown = (ev) => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.stopPropagation();
+            }
+          };
+          menuBtn.onclick = (ev) => {
             ev.stopPropagation();
-            openRenameModal(cfg);
+            toggleConfigActionMenu(cfg, menuBtn);
           };
         }
         list.appendChild(row);
       }
+    }
+
+    let activeActionMenuId = null;
+    let activeActionAnchor = null;
+
+    function closeConfigActionMenu() {
+      const menu = el('configActionMenu');
+      if (menu) {
+        menu.classList.remove('open');
+        menu.innerHTML = '';
+      }
+      if (activeActionAnchor) {
+        activeActionAnchor.setAttribute('aria-expanded', 'false');
+        activeActionAnchor = null;
+      }
+      activeActionMenuId = null;
+    }
+
+    async function deleteConfigById(id) {
+      if (!id) return;
+      if (!confirm(`Delete config "${id}" from disk?`)) return;
+      try {
+        await api(`/api/configs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (id === state.selectedId) {
+          state.dirty = false;
+        }
+        await loadConfigs(false);
+        showToast('Config deleted');
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    function openConfigActionMenu(cfg, anchorBtn) {
+      const menu = el('configActionMenu');
+      if (!menu || !cfg || !anchorBtn) return;
+      closeConfigActionMenu();
+      const isDef = cfg.id === state.defaultConfigId;
+
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'config-action-item';
+      renameBtn.setAttribute('role', 'menuitem');
+      renameBtn.textContent = '✎ Rename';
+      renameBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        closeConfigActionMenu();
+        openRenameModal(cfg);
+      };
+
+      const defBtn = document.createElement('button');
+      defBtn.type = 'button';
+      defBtn.className = 'config-action-item';
+      defBtn.setAttribute('role', 'menuitem');
+      defBtn.disabled = isDef;
+      defBtn.textContent = isDef ? '✓ Default Model' : '★ Make Default';
+      defBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        closeConfigActionMenu();
+        if (!isDef) {
+          saveStartupSettings(cfg.id, state.autoStartDefault);
+        }
+      };
+
+      const sep = document.createElement('div');
+      sep.className = 'config-action-sep';
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'config-action-item danger';
+      delBtn.setAttribute('role', 'menuitem');
+      delBtn.textContent = '🗑 Delete';
+      delBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        closeConfigActionMenu();
+        deleteConfigById(cfg.id);
+      };
+
+      menu.appendChild(renameBtn);
+      menu.appendChild(defBtn);
+      menu.appendChild(sep);
+      menu.appendChild(delBtn);
+
+      menu.classList.add('open');
+      const rect = anchorBtn.getBoundingClientRect();
+      const mw = menu.offsetWidth || 175;
+      const mh = menu.offsetHeight || 120;
+      const left = Math.max(8, Math.min(rect.right - mw, window.innerWidth - mw - 8));
+      let top = rect.bottom + 4;
+      if (top + mh > window.innerHeight - 8) {
+        top = Math.max(8, rect.top - mh - 4);
+      }
+      menu.style.left = `${Math.round(left)}px`;
+      menu.style.top = `${Math.round(top)}px`;
+
+      anchorBtn.setAttribute('aria-expanded', 'true');
+      activeActionMenuId = cfg.id;
+      activeActionAnchor = anchorBtn;
+    }
+
+    function toggleConfigActionMenu(cfg, anchorBtn) {
+      if (activeActionMenuId === cfg.id) {
+        closeConfigActionMenu();
+        return;
+      }
+      openConfigActionMenu(cfg, anchorBtn);
+    }
+
+    document.addEventListener('click', (ev) => {
+      if (!activeActionMenuId) return;
+      const menu = el('configActionMenu');
+      if (menu && menu.contains(ev.target)) return;
+      if (ev.target && ev.target.closest && ev.target.closest('[data-config-menu]')) return;
+      closeConfigActionMenu();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && activeActionMenuId) {
+        closeConfigActionMenu();
+      }
+    });
+    window.addEventListener('resize', () => {
+      if (activeActionMenuId) closeConfigActionMenu();
+    });
+    if (el('configList')) {
+      el('configList').addEventListener('scroll', () => {
+        if (activeActionMenuId) closeConfigActionMenu();
+      }, { passive: true });
     }
 
     function setEditorSubtitle(filePath, engine) {
@@ -2373,10 +2518,6 @@
       el('yamlEditor').value = found.config.raw_yaml;
       el('editorTitle').textContent = found.config.name || found.config.id;
       setEditorSubtitle(found.config.file_path, found.config.engine);
-      if (el('chkAllowRemoteRun')) {
-        el('chkAllowRemoteRun').disabled = false;
-        el('chkAllowRemoteRun').checked = !!found.config.allow_remote_run;
-      }
       el('btnStart').disabled = false;
       updateDefaultButton();
       renderPreview(found.preview);
@@ -2390,13 +2531,7 @@
       }
     }
 
-    function updateDefaultButton() {
-      const btn = el('btnSetDefault');
-      if (!btn) return;
-      const isDef = !!state.selectedId && state.selectedId === state.defaultConfigId;
-      btn.disabled = !state.selectedId || isDef;
-      btn.textContent = isDef ? 'Default ✓' : 'Set Default';
-    }
+    function updateDefaultButton() {}
 
     function syncDefaultConfigOptions() {
       const sel = el('setDefaultConfig');
@@ -3453,17 +3588,6 @@
       } catch (e) { showToast(e.message, true); }
     };
 
-    el('btnDelete').onclick = async () => {
-      if (!state.selectedId) return;
-      if (!confirm(`Delete config "${state.selectedId}" from disk?`)) return;
-      try {
-        await api(`/api/configs/${encodeURIComponent(state.selectedId)}`, { method: 'DELETE' });
-        state.dirty = false;
-        await loadConfigs(false);
-        showToast('Config deleted');
-      } catch (e) { showToast(e.message, true); }
-    };
-
     el('btnStart').onclick = async () => {
       if (!state.selectedId) return;
       try {
@@ -4200,10 +4324,6 @@ tasks:
     }
 
     el('btnSaveStartup').onclick = () => saveStartupSettings();
-    el('btnSetDefault').onclick = () => {
-      if (!state.selectedId) return;
-      saveStartupSettings(state.selectedId, state.autoStartDefault);
-    };
 
     async function saveWorkspaceSettings(resetPaths = false) {
       try {
@@ -4780,60 +4900,6 @@ tasks:
           showToast(ok ? 'Copied full AI optimization context' : 'Context prepared (clipboard restricted)');
         } catch (e) { showToast(e.message, true); }
       };
-    }
-
-    if (el('btnPasteApplyTest')) {
-      el('btnPasteApplyTest').onclick = async () => {
-        if (!state.selectedId) return showToast('Select a config first', true);
-        el('agentPasteError').style.display = 'none';
-        el('agentPasteYAML').value = '';
-        const sel = el('agentPasteSuite');
-        if (sel && state.benchSuites && state.benchSuites.length > 0) {
-          const prev = sel.value || 'smoke-fast';
-          sel.innerHTML = '<option value="">None (save/restart only)</option>';
-          for (const s of state.benchSuites) {
-            const opt = document.createElement('option');
-            opt.value = s.id;
-            opt.textContent = s.name;
-            sel.appendChild(opt);
-          }
-          if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
-        }
-        el('agentPasteModal').classList.add('open');
-        el('agentPasteYAML').focus();
-      };
-    }
-    if (el('btnCancelAgentPaste')) el('btnCancelAgentPaste').onclick = () => el('agentPasteModal').classList.remove('open');
-    if (el('agentPasteForm')) {
-      el('agentPasteForm').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        if (!state.selectedId) return;
-        const errBox = el('agentPasteError');
-        errBox.style.display = 'none';
-        try {
-          const suiteId = el('agentPasteSuite').value;
-          const res = await api(`/api/configs/${encodeURIComponent(state.selectedId)}/apply-and-test`, {
-            method: 'POST',
-            body: JSON.stringify({
-              raw_yaml: el('agentPasteYAML').value,
-              restart: !!el('agentPasteRestart').checked,
-              suite_id: suiteId,
-            }),
-          });
-          el('agentPasteModal').classList.remove('open');
-          state.dirty = false;
-          await loadConfigs(false);
-          selectConfig(res.config.id);
-          if (suiteId) {
-            showToast(`Applied config; queued ${suiteId} once server is healthy`);
-          } else {
-            showToast('Applied updated YAML config');
-          }
-        } catch (err) {
-          errBox.textContent = err.message;
-          errBox.style.display = 'block';
-        }
-      });
     }
 
     function closeMoreActionsMenu() {
@@ -5599,31 +5665,6 @@ tasks:
           await loadSecrets();
           showToast(`Saved secret ${name}`);
         } catch (e) { showToast(e.message, true); }
-      };
-    }
-
-    if (el('chkAllowRemoteRun')) {
-      el('chkAllowRemoteRun').onchange = async () => {
-        if (!state.selectedId) return;
-        const allow = !!el('chkAllowRemoteRun').checked;
-        try {
-          const updated = await api(`/api/configs/${encodeURIComponent(state.selectedId)}/remote-approval`, {
-            method: 'POST',
-            body: JSON.stringify({ allow_remote_run: allow }),
-          });
-          const idx = state.configs.findIndex((c) => c.config.id === state.selectedId);
-          if (idx >= 0) {
-            state.configs[idx] = updated;
-          }
-          if (!state.dirty && updated.config) {
-            el('yamlEditor').value = updated.config.raw_yaml || '';
-          }
-          renderConfigList();
-          showToast(allow ? `Approved ${state.selectedId} for remote run` : `Revoked remote run approval for ${state.selectedId}`);
-        } catch (e) {
-          el('chkAllowRemoteRun').checked = !allow;
-          showToast(e.message, true);
-        }
       };
     }
 
