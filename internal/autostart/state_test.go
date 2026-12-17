@@ -17,13 +17,22 @@ func TestStateStoreStartStopPersistence(t *testing.T) {
 	if !st.WasRunning || st.LastRunningConfigID != "gemma-4-e2b" {
 		t.Fatalf("expected WasRunning=true gemma-4-e2b, got %+v", st)
 	}
+	if st.LastRunAt["gemma-4-e2b"].IsZero() {
+		t.Fatalf("expected LastRunAt for gemma-4-e2b, got %+v", st.LastRunAt)
+	}
 
+	if err := store.MarkStarted("qwen4-35b-a3b"); err != nil {
+		t.Fatalf("MarkStarted second config: %v", err)
+	}
 	if err := store.MarkStopped(); err != nil {
 		t.Fatalf("MarkStopped: %v", err)
 	}
 	st = store.Load()
-	if st.WasRunning || st.LastRunningConfigID != "gemma-4-e2b" {
+	if st.WasRunning || st.LastRunningConfigID != "qwen4-35b-a3b" {
 		t.Fatalf("expected WasRunning=false with preserved LastRunningConfigID, got %+v", st)
+	}
+	if st.LastRunAt["gemma-4-e2b"].IsZero() || st.LastRunAt["qwen4-35b-a3b"].IsZero() {
+		t.Fatalf("expected both LastRunAt entries preserved across reloads, got %+v", st.LastRunAt)
 	}
 }
 

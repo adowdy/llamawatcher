@@ -3,6 +3,7 @@ package bench
 import (
 	"math"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -142,6 +143,10 @@ func ComputeSummary(tasks []TaskResult) ScoreSummary {
 	var (
 		weightedScoreSum float64
 		weightSum        float64
+		baseScoreSum     float64
+		baseWeightSum    float64
+		higherScoreSum   = make(map[int]float64)
+		higherWeightSum  = make(map[int]float64)
 		speedScoreSum    float64
 		totalWallMs      int64
 		ttftSum          int64
@@ -166,6 +171,13 @@ func ComputeSummary(tasks []TaskResult) ScoreSummary {
 		}
 		weightedScoreSum += t.Score * w
 		weightSum += w
+		if t.Tier <= 2 {
+			baseScoreSum += t.Score * w
+			baseWeightSum += w
+		} else {
+			higherScoreSum[t.Tier] += t.Score * w
+			higherWeightSum[t.Tier] += w
+		}
 
 		if t.Passed {
 			passedCount++
@@ -220,6 +232,21 @@ func ComputeSummary(tasks []TaskResult) ScoreSummary {
 	}
 
 	intel := weightedScoreSum / weightSum
+	maxIntel := 100.0
+	if baseWeightSum > 0 && len(higherWeightSum) > 0 {
+		intel = baseScoreSum / baseWeightSum
+		tiers := make([]int, 0, len(higherWeightSum))
+		for tier := range higherWeightSum {
+			tiers = append(tiers, tier)
+		}
+		sort.Ints(tiers)
+		for _, tier := range tiers {
+			if hw := higherWeightSum[tier]; hw > 0 {
+				intel += (higherScoreSum[tier] / hw) * 0.50
+				maxIntel += 50.0
+			}
+		}
+	}
 	speed := speedScoreSum / weightSum
 
 	eff := 1.0 - float64(overthinkTasks)*0.05 - float64(truncatedTasks)*0.08 - float64(loopTasks)*0.15
@@ -252,6 +279,7 @@ func ComputeSummary(tasks []TaskResult) ScoreSummary {
 
 	return ScoreSummary{
 		Intelligence:         round1(intel),
+		MaxIntelligence:      round1(maxIntel),
 		SpeedScore:           round1(speed),
 		Efficiency:           round3(eff),
 		ValueScore:           round1(value),

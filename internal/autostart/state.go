@@ -13,9 +13,10 @@ import (
 
 // AppState remembers which model config was running before LlamaWatcher exited.
 type AppState struct {
-	LastRunningConfigID string    `json:"last_running_config_id"`
-	WasRunning          bool      `json:"was_running"`
-	UpdatedAt           time.Time `json:"updated_at"`
+	LastRunningConfigID string               `json:"last_running_config_id"`
+	WasRunning          bool                 `json:"was_running"`
+	UpdatedAt           time.Time            `json:"updated_at"`
+	LastRunAt           map[string]time.Time `json:"last_run_at,omitempty"`
 }
 
 // StateStore persists AppState safely under data/state.json.
@@ -47,10 +48,19 @@ func (s *StateStore) Load() AppState {
 func (s *StateStore) MarkStarted(configID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := AppState{
-		LastRunningConfigID: configID,
-		WasRunning:          true,
-		UpdatedAt:           time.Now().UTC(),
+	var st AppState
+	if data, err := os.ReadFile(s.path); err == nil {
+		_ = json.Unmarshal(data, &st)
+	}
+	now := time.Now().UTC()
+	if st.LastRunAt == nil {
+		st.LastRunAt = make(map[string]time.Time)
+	}
+	st.LastRunningConfigID = configID
+	st.WasRunning = true
+	st.UpdatedAt = now
+	if configID != "" {
+		st.LastRunAt[configID] = now
 	}
 	return s.saveLocked(st)
 }

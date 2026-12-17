@@ -45,6 +45,7 @@ type RunConfig struct {
 	FileName    string            `yaml:"-" json:"file_name"`
 	FilePath    string            `yaml:"-" json:"file_path"`
 	RawYAML     string            `yaml:"-" json:"raw_yaml"`
+	UpdatedAt   time.Time         `yaml:"-" json:"updated_at,omitempty"`
 	Engine      string            `yaml:"engine,omitempty" json:"engine"`
 	Name        string            `yaml:"name" json:"name"`
 	Description string            `yaml:"description" json:"description"`
@@ -210,8 +211,7 @@ func LoadRunConfigFile(path, id string) (RunConfig, error) {
 	if err != nil {
 		return RunConfig{}, fmt.Errorf("parse %s: %w", path, err)
 	}
-	rc.FileName = filepath.Base(path)
-	rc.FilePath = path
+	populateRunConfigFileMeta(&rc, path)
 	return rc, nil
 }
 
@@ -267,9 +267,16 @@ func SaveRunConfigYAML(configsDir, id, rawYAML string) (RunConfig, error) {
 	if err := os.WriteFile(target, []byte(rawYAML), 0o644); err != nil {
 		return RunConfig{}, fmt.Errorf("write %s: %w", target, err)
 	}
-	rc.FileName = filepath.Base(target)
-	rc.FilePath = target
+	populateRunConfigFileMeta(&rc, target)
 	return rc, nil
+}
+
+func populateRunConfigFileMeta(rc *RunConfig, path string) {
+	rc.FileName = filepath.Base(path)
+	rc.FilePath = path
+	if info, err := os.Stat(path); err == nil {
+		rc.UpdatedAt = info.ModTime().UTC()
+	}
 }
 
 // SetAllowRemoteRunYAML toggles allow_remote_run in configsDir/<id>.yaml while preserving YAML comments.

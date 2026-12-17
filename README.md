@@ -112,11 +112,11 @@ tasks:
 
 ### 3. How Scoring Works
 Every run tracks three primary numbers plus diagnostic flags:
-- **Intelligence (`0–100`):** Weighted pass rate across deterministic checks (`json`, `json_fields`, `contains`, `not_contains`, `regex`, or compiled Go unit tests in the built-in suite).
+- **Intelligence (`0–100` baseline, up to `200` on Full Suite):** Weighted pass rate across deterministic checks (`json`, `json_fields`, `contains`, `not_contains`, `regex`, or compiled Go unit tests). Baseline suites (Tier 1 Smoke + Tier 2 Agentic Rigor) score `0–100`; combining them with Tier 3 (`Frontier Hard`) adds up to `+50`, and Tier 4 (`Deep Context 48K / 112K`) adds another `+50` (`200` max) so high-performing models can differentiate above `100`.
 - **Speed Score (`0–100`):** Computed from real wall-clock **Time-to-Answer** (including `<think>` tokens and TTFT), not raw decode tok/s alone.
 - **Thinking Efficiency (`40%–100%`):** Flags and penalizes `TRUNCATED` responses, `OVERTHINK` token burn, and `LOOP` repetition spirals (which are aborted automatically during streaming).
-- **Value Score (`0–100`):** `Intelligence * (0.75 + 0.25 * SpeedScore/100) * Efficiency` — accuracy gates speed so a fast-but-wrong model never beats a smart one.
-- **Pareto Chart:** Plots **Speed vs. Intelligence** for real workloads (`smoke` suites are excluded by default so they don't skew the chart).
+- **Value Score (`0–200`):** `Intelligence * (0.75 + 0.25 * SpeedScore/100) * Efficiency` — accuracy gates speed so a fast-but-wrong model never beats a smart one.
+- **Pareto Chart:** Plots **Speed vs. Intelligence** for real workloads (`smoke` suites are excluded by default), dynamically scaling its Y-axis above `100` when Tier 3/4 runs are present.
 
 ### 4. Plugging In External Benchmark Tools (Developers)
 Built-in and YAML suites implement the `Suite` interface in `internal/bench/types.go` (`Info()` + `Run()`). External harnesses such as `llama-benchy` or `llama-eval.py` can be integrated as a thin Go adapter in `internal/bench/` that runs the CLI and maps its output into `[]bench.TaskResult`.

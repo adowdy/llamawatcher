@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/adowdy/llamawatcher/internal/auth"
+	"github.com/adowdy/llamawatcher/internal/autostart"
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
 	"github.com/adowdy/llamawatcher/internal/forensics"
@@ -31,9 +32,24 @@ import (
 //go:embed static/*
 var staticFS embed.FS
 
+// ConfigPerfSummary captures the strongest benchmark summary observed for a RunConfig.
+type ConfigPerfSummary struct {
+	ValueScore      float64 `json:"value_score"`
+	Intelligence    float64 `json:"intelligence"`
+	MaxIntelligence float64 `json:"max_intelligence,omitempty"`
+	SpeedScore      float64 `json:"speed_score"`
+	AvgTTFTMs       int64   `json:"avg_ttft_ms,omitempty"`
+	AvgGenTPS       float64 `json:"avg_gen_tps"`
+	SuiteID         string  `json:"suite_id,omitempty"`
+	SuiteName       string  `json:"suite_name,omitempty"`
+	IsFullSuite     bool    `json:"is_full_suite,omitempty"`
+}
+
 type ConfigView struct {
-	Config  config.RunConfig      `json:"config"`
-	Preview config.CommandPreview `json:"preview"`
+	Config    config.RunConfig      `json:"config"`
+	Preview   config.CommandPreview `json:"preview"`
+	LastRunAt *time.Time            `json:"last_run_at,omitempty"`
+	BestPerf  *ConfigPerfSummary    `json:"best_perf,omitempty"`
 }
 
 type Server struct {
@@ -43,6 +59,7 @@ type Server struct {
 	manager           *runner.Manager
 	bench             *bench.Manager
 	settingsStore     *settings.Store
+	stateStore        *autostart.StateStore
 	runtimes          *runtimes.Manager
 	models            *models.Manager
 	forensicsStore    *forensics.Store
@@ -131,6 +148,19 @@ func (s *Server) SetForensicsStore(fsStore *forensics.Store) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.forensicsStore = fsStore
+}
+
+// SetStateStore attaches the autostart/runner state store for per-config last-run tracking.
+func (s *Server) SetStateStore(store *autostart.StateStore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stateStore = store
+}
+
+func (s *Server) appStateStore() *autostart.StateStore {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.stateStore
 }
 
 func (s *Server) crashStore() *forensics.Store {
@@ -377,7 +407,92 @@ func (s *Server) handleGPUs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, gpu.Query(r.Context()))
 }
 
+func isBetterConfigPerf(cand, cur ConfigPerfSummary) bool {
+	if cand.IsFullSuite != cur.IsFullSuite {
+		return cand.IsFullSuite
+	}
+	if cand.ValueScore != cur.ValueScore {
+		return cand.ValueScore > cur.ValueScore
+	}
+	if cand.Intelligence != cur.Intelligence {
+		return cand.Intelligence > cur.Intelligence
+	}
+	return cand.AvgGenTPS > cur.AvgGenTPS
+}
+
+func updateMaxTime(dst map[string]time.Time, configID string, ts time.Time) {
+	if configID == "" || ts.IsZero() {
+		return
+	}
+	utc := ts.UTC()
+	if prev, ok := dst[configID]; !ok || utc.After(prev) {
+		dst[configID] = utc
+	}
+}
+
+func (s *Server) configActivitySnapshot() (map[string]time.Time, map[string]ConfigPerfSummary) {
+	lastRun := make(map[string]time.Time)
+	bestPerf := make(map[string]ConfigPerfSummary)
+
+	if stStore := s.appStateStore(); stStore != nil {
+		st := stStore.Load()
+		for id, ts := range st.LastRunAt {
+			updateMaxTime(lastRun, id, ts)
+		}
+		if st.LastRunningConfigID != "" && !st.UpdatedAt.IsZero() {
+			if _, ok := lastRun[st.LastRunningConfigID]; !ok {
+				updateMaxTime(lastRun, st.LastRunningConfigID, st.UpdatedAt)
+			}
+		}
+	}
+
+	if s.manager != nil {
+		st := s.manager.GetStatus()
+		if st.ActiveConfigID != "" && !st.StartedAt.IsZero() {
+			updateMaxTime(lastRun, st.ActiveConfigID, st.StartedAt)
+		}
+	}
+
+	if s.bench != nil {
+		_, history := s.bench.GetState()
+		for _, r := range history {
+			if r.ConfigID == "" {
+				continue
+			}
+			ts := r.CompletedAt
+			if ts.IsZero() {
+				ts = r.StartedAt
+			}
+			updateMaxTime(lastRun, r.ConfigID, ts)
+			if r.Status != "completed" {
+				continue
+			}
+			cand := ConfigPerfSummary{
+				ValueScore:      r.Summary.ValueScore,
+				Intelligence:    r.Summary.Intelligence,
+				MaxIntelligence: r.Summary.MaxIntelligence,
+				SpeedScore:      r.Summary.SpeedScore,
+				AvgTTFTMs:       r.Summary.AvgTTFTMs,
+				AvgGenTPS:       r.Summary.AvgGenTPS,
+				SuiteID:         r.SuiteID,
+				SuiteName:       r.SuiteName,
+				IsFullSuite:     r.SuiteID == "all" || r.SuiteID == "practical-rigor" || r.SuiteID == "frontier-hard" || r.SuiteID == "deep-context" || r.SuiteCategory == "rigor" || r.SuiteCategory == "frontier" || r.SuiteCategory == "stress",
+			}
+			if cur, exists := bestPerf[r.ConfigID]; !exists || isBetterConfigPerf(cand, cur) {
+				bestPerf[r.ConfigID] = cand
+			}
+		}
+	}
+
+	return lastRun, bestPerf
+}
+
 func (s *Server) buildConfigView(appCfg config.AppConfig, rc config.RunConfig) ConfigView {
+	lastRun, bestPerf := s.configActivitySnapshot()
+	return s.buildConfigViewWithMeta(appCfg, rc, lastRun, bestPerf)
+}
+
+func (s *Server) buildConfigViewWithMeta(appCfg config.AppConfig, rc config.RunConfig, lastRun map[string]time.Time, bestPerf map[string]ConfigPerfSummary) ConfigView {
 	preview := config.BuildCommand(appCfg, rc)
 	st := s.manager.GetStatus()
 	sameActive := s.manager.IsRunning() && st.ActiveConfigID == rc.ID && st.Port == rc.Port
@@ -391,10 +506,19 @@ func (s *Server) buildConfigView(appCfg config.AppConfig, rc config.RunConfig) C
 		preview.Warnings = append(preview.Warnings, adapter.PreflightWarnings(rc, s.gpuNames())...)
 	}
 	preview.Warnings = append(preview.Warnings, secrets.DetectInlineCredentialWarnings(rc)...)
-	return ConfigView{
+	view := ConfigView{
 		Config:  rc,
 		Preview: preview,
 	}
+	if ts, ok := lastRun[rc.ID]; ok && !ts.IsZero() {
+		tCopy := ts
+		view.LastRunAt = &tCopy
+	}
+	if perf, ok := bestPerf[rc.ID]; ok {
+		pCopy := perf
+		view.BestPerf = &pCopy
+	}
+	return view
 }
 
 func (s *Server) handleListEngines(w http.ResponseWriter, _ *http.Request) {
@@ -480,9 +604,10 @@ func (s *Server) handleListConfigs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	isAdmin := callerPrincipal(r).Role == auth.RoleAdmin
+	lastRun, bestPerf := s.configActivitySnapshot()
 	views := make([]ConfigView, 0, len(configs))
 	for _, rc := range configs {
-		view := s.buildConfigView(appCfg, rc)
+		view := s.buildConfigViewWithMeta(appCfg, rc, lastRun, bestPerf)
 		if !isAdmin {
 			view = redactConfigView(view)
 		}

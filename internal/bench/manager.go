@@ -49,6 +49,8 @@ func NewManager(historyPath, suitesDir string) *Manager {
 	builtins := []Suite{
 		&SmokeSuite{},
 		&RigorSuite{},
+		&FrontierSuite{},
+		&DeepContextSuite{},
 		&LlamaBenchySuite{},
 		&SACBSuite{},
 		&ToolerySuite{},

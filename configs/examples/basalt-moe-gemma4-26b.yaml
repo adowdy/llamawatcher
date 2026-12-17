@@ -1,0 +1,31 @@
+# Basalt MoE on RTX 5090 (Blackwell)
+engine: basalt
+name: Basalt MoE Gemma 4 26B-A4B
+description: Gemma 4 26B-A4B NVFP4/FP8 MoE pack pinned to RTX 5090 (GPU 0)
+
+# Point to a Basalt runtime pulled via Models & Engines -> Engine Manager (or leave commented to use Settings -> Basalt Runtime Dir).
+# runtime_dir: C:\Users\<you>\AppData\Local\LlamaWatcher\runtimes\basalt\basalt-v0.8.0-windows-x64
+binary: basalt.exe
+
+# Process behavior
+priority: normal   # normal | below_normal | high
+auto_restart: false
+
+# Pin strictly to GPU 0 by PCI bus order (useful on multi-GPU hosts to isolate a Blackwell card)
+env:
+  CUDA_DEVICE_ORDER: "PCI_BUS_ID"
+  CUDA_VISIBLE_DEVICES: "0"
+
+# Server bind & .basalt model pack path (download from https://huggingface.co/jesdga/Gemma-4-Basalt)
+host: 0.0.0.0
+port: 8084
+model: C:\weights\Gemma-4-26B-A4B-it-NVFP4-F8.basalt
+
+# Basalt flags (`basalt serve <flags>`):
+args:
+  gpu: 0
+  max-context: 131072
+  kv: fp8
+  expert-cache: auto
+  health-loading: "503"
+  api-key-file: ${secret_file:engine_api_key}

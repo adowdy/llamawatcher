@@ -121,6 +121,9 @@ func TestSetAllowRemoteRunYAML(t *testing.T) {
 	if rc.AllowRemoteRun {
 		t.Fatal("expected AllowRemoteRun default false")
 	}
+	if rc.UpdatedAt.IsZero() {
+		t.Fatal("expected UpdatedAt populated from file mod time")
+	}
 	updated, err := SetAllowRemoteRunYAML(dir, "test-model", true)
 	if err != nil {
 		t.Fatalf("SetAllowRemoteRunYAML(true): %v", err)

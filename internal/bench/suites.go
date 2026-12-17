@@ -26,6 +26,7 @@ func (s *SmokeSuite) Info() SuiteInfo {
 		Name:              "Smoke Test (Fast)",
 		Description:       "Fast streaming SSE, JSON arithmetic, and single-turn tool-call check (~5-15s).",
 		Category:          "smoke",
+		Tier:              1,
 		EstimatedDuration: "~10s",
 		TaskCount:         2,
 		Kind:              "builtin",
@@ -40,6 +41,7 @@ func (s *SmokeSuite) Run(ctx context.Context, client *Client, target Target, pro
 		progress(0, 2, "Streaming JSON & Arithmetic", nil)
 	}
 	t1 := s.runSmokeJSON(ctx, client, target)
+	t1.Tier = 1
 	results = append(results, t1)
 	if progress != nil {
 		progress(1, 2, "Tool-Call Schema Ping", &t1)
@@ -50,6 +52,7 @@ func (s *SmokeSuite) Run(ctx context.Context, client *Client, target Target, pro
 
 	// Task 2: Single-Turn Tool Call Ping
 	t2 := s.runSmokeTool(ctx, client, target)
+	t2.Tier = 1
 	results = append(results, t2)
 	if progress != nil {
 		progress(2, 2, "Completed", &t2)
@@ -190,6 +193,7 @@ func (r *RigorSuite) Info() SuiteInfo {
 		Name:              "Practical Rigor Suite",
 		Description:       "5 hard deterministic evals: multi-turn tool bugfix, ops schema trap, messy data math, Go code execution, and long-context synthesis.",
 		Category:          "rigor",
+		Tier:              2,
 		EstimatedDuration: "1-5m",
 		TaskCount:         5,
 		Kind:              "builtin",
@@ -218,6 +222,7 @@ func (r *RigorSuite) Run(ctx context.Context, client *Client, target Target, pro
 			progress(i, len(tasks), spec.label, nil)
 		}
 		res := spec.fn(ctx, client, target)
+		res.Tier = 2
 		results = append(results, res)
 		if progress != nil {
 			progress(i+1, len(tasks), spec.label, &res)
@@ -1184,11 +1189,16 @@ func extractJSONObject(s string) string {
 }
 
 func extractGoCode(s string) string {
+	return extractGoPackageCode(s, "ratelimit")
+}
+
+func extractGoPackageCode(s, pkgName string) string {
 	trimmed := strings.TrimSpace(s)
 	if m := goBlockRe.FindStringSubmatch(trimmed); len(m) == 2 {
 		return strings.TrimSpace(m[1])
 	}
-	if idx := strings.Index(trimmed, "package ratelimit"); idx >= 0 {
+	needle := "package " + pkgName
+	if idx := strings.Index(trimmed, needle); idx >= 0 {
 		return strings.TrimSpace(trimmed[idx:])
 	}
 	return ""

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/adowdy/llamawatcher/internal/auth"
+	"github.com/adowdy/llamawatcher/internal/autostart"
 	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
 	"github.com/adowdy/llamawatcher/internal/forensics"
@@ -950,5 +951,102 @@ func TestRemoteRolesApprovalAndLLMsTxt(t *testing.T) {
 	nowAppStart := doAuthReq(http.MethodPost, "/api/runner/start", runBenchTok, nil, `{"id":"private-cfg"}`)
 	if nowAppStart.Code == http.StatusForbidden {
 		t.Fatalf("expected newly approved private-cfg to pass approval gate, got 403: %s", nowAppStart.Body.String())
+	}
+}
+
+func TestListConfigsIncludesUpdatedLastRunAndBestPerf(t *testing.T) {
+	base := t.TempDir()
+	configsDir := filepath.Join(base, "configs")
+	if err := os.MkdirAll(configsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.SaveRunConfigYAML(configsDir, "alpha", "name: Alpha\nmodel: a.gguf\nport: 8081\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.SaveRunConfigYAML(configsDir, "beta", "name: Beta\nmodel: b.gguf\nport: 8082\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	histPath := filepath.Join(base, "history.jsonl")
+	smokeRec, _ := json.Marshal(bench.RunRecord{
+		RunID:         "run-smoke",
+		StartedAt:     time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC),
+		CompletedAt:   time.Date(2026, 12, 17, 9, 0, 5, 0, time.UTC),
+		Status:        "completed",
+		SuiteID:       "smoke-fast",
+		SuiteName:     "Smoke Test (Fast)",
+		SuiteCategory: "smoke",
+		ConfigID:      "alpha",
+		Summary: bench.ScoreSummary{
+			Intelligence: 100,
+			SpeedScore:   100,
+			ValueScore:   99.9,
+			AvgGenTPS:    700,
+		},
+	})
+	fullRec, _ := json.Marshal(bench.RunRecord{
+		RunID:       "run-full",
+		StartedAt:   time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC),
+		CompletedAt: time.Date(2026, 12, 17, 10, 0, 15, 0, time.UTC),
+		Status:      "completed",
+		SuiteID:     "all",
+		SuiteName:   "Full Benchmark Suite",
+		ConfigID:    "alpha",
+		Summary: bench.ScoreSummary{
+			Intelligence: 100,
+			SpeedScore:   95,
+			ValueScore:   96.5,
+			AvgGenTPS:    680,
+		},
+	})
+	if err := os.WriteFile(histPath, []byte(string(smokeRec)+"\n"+string(fullRec)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := settings.NewStore(base)
+	_, _ = store.Update(func(st *settings.Settings) { st.ConfigsDir = configsDir })
+	stateStore := autostart.NewStateStore(base)
+	if err := stateStore.MarkStarted("beta"); err != nil {
+		t.Fatal(err)
+	}
+
+	appCfg := config.DefaultAppConfig()
+	mgr := runner.NewManager(appCfg, nil)
+	benchMgr := bench.NewManager(histPath, filepath.Join(base, "suites"))
+	srv := NewServer(configsDir, appCfg, mgr, benchMgr, store)
+	srv.SetStateStore(stateStore)
+
+	rec := doJSONReq(t, srv.Handler(), http.MethodGet, "/api/configs", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/configs status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Configs []ConfigView `json:"configs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	byID := map[string]ConfigView{}
+	for _, v := range payload.Configs {
+		byID[v.Config.ID] = v
+	}
+
+	alpha := byID["alpha"]
+	if alpha.Config.UpdatedAt.IsZero() {
+		t.Fatal("expected alpha UpdatedAt to be non-zero")
+	}
+	if alpha.LastRunAt == nil || !alpha.LastRunAt.Equal(time.Date(2026, 12, 17, 10, 0, 15, 0, time.UTC)) {
+		t.Fatalf("expected alpha LastRunAt from latest bench run, got %v", alpha.LastRunAt)
+	}
+	if alpha.BestPerf == nil || !alpha.BestPerf.IsFullSuite || alpha.BestPerf.SuiteID != "all" || alpha.BestPerf.ValueScore != 96.5 {
+		t.Fatalf("expected full suite to outrank smoke suite for alpha BestPerf, got %+v", alpha.BestPerf)
+	}
+
+	beta := byID["beta"]
+	if beta.LastRunAt == nil || beta.LastRunAt.IsZero() {
+		t.Fatalf("expected beta LastRunAt populated from stateStore, got %v", beta.LastRunAt)
+	}
+	if beta.BestPerf != nil {
+		t.Fatalf("expected beta BestPerf nil when unbenchmarked, got %+v", beta.BestPerf)
 	}
 }

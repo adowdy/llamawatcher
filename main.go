@@ -161,6 +161,7 @@ func main() {
 	}
 
 	webSrv := web.NewServer(configsDir, appCfg, mgr, benchMgr, settingsStore)
+	webSrv.SetStateStore(stateStore)
 	webSrv.SetSecretStore(secretStore)
 	crashStore := forensics.NewStore(filepath.Join(dataDir, "crashes.jsonl"))
 	webSrv.SetForensicsStore(crashStore)

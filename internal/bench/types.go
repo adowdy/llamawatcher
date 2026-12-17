@@ -12,7 +12,8 @@ type SuiteInfo struct {
 	ID                string `json:"id"`
 	Name              string `json:"name"`
 	Description       string `json:"description"`
-	Category          string `json:"category"` // smoke | rigor | external
+	Category          string `json:"category"` // smoke | rigor | frontier | stress | external
+	Tier              int    `json:"tier,omitempty"`
 	EstimatedDuration string `json:"estimated_duration"`
 	TaskCount         int    `json:"task_count"`
 	Kind              string `json:"kind"` // builtin | yaml | external
@@ -46,6 +47,7 @@ type TaskResult struct {
 	ID              string   `json:"id"`
 	Name            string   `json:"name"`
 	Category        string   `json:"category"`
+	Tier            int      `json:"tier,omitempty"`
 	Passed          bool     `json:"passed"`
 	Score           float64  `json:"score"`
 	Weight          float64  `json:"weight"`
@@ -65,7 +67,8 @@ type TaskResult struct {
 
 // ScoreSummary aggregates Speed vs. Intelligence and anti-overthinking metrics for a run.
 type ScoreSummary struct {
-	Intelligence         float64  `json:"intelligence"`           // 0-100 quality/correctness
+	Intelligence         float64  `json:"intelligence"`           // 0-100 baseline + up to 50 per higher tier
+	MaxIntelligence      float64  `json:"max_intelligence,omitempty"`
 	SpeedScore           float64  `json:"speed_score"`            // 0-100 responsiveness from wall time + TTFT
 	Efficiency           float64  `json:"efficiency"`             // 0.40-1.00 overthinking/loop/truncation multiplier
 	ValueScore           float64  `json:"value_score"`            // 0-100 Intelligence * (0.75 + 0.25*Speed/100) * Efficiency

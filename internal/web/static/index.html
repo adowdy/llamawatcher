@@ -274,6 +274,53 @@
       border-color: var(--border);
       background: rgba(148, 163, 184, 0.14);
     }
+    .config-sort-wrap {
+      position: relative;
+      flex-shrink: 0;
+    }
+    .config-sort-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      font-size: 11px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.55);
+      color: var(--muted);
+      line-height: 1.3;
+      cursor: pointer;
+    }
+    .config-sort-btn:hover:not(:disabled) {
+      color: var(--text);
+      border-color: rgba(56, 189, 248, 0.45);
+      background: var(--panel-2);
+    }
+    .config-sort-menu {
+      min-width: 224px;
+      right: 0;
+      left: auto;
+    }
+    .config-sort-item-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+    }
+    .config-sort-check {
+      opacity: 0;
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .dropdown-item.active {
+      background: var(--accent-dim);
+      border-color: rgba(56, 189, 248, 0.4);
+    }
+    .dropdown-item.active .config-sort-check {
+      opacity: 1;
+    }
     .template-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -294,45 +341,50 @@
     .config-list {
       flex: 1;
       overflow-y: auto;
-      padding: 8px;
+      padding: 10px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 8px;
     }
     .config-item {
-      padding: 9px 10px;
-      border-radius: 7px;
-      border: 1px solid transparent;
-      background: transparent;
+      padding: 12px 12px;
+      border-radius: 9px;
+      border: 1px solid rgba(36, 50, 77, 0.7);
+      background: rgba(15, 23, 42, 0.45);
       cursor: pointer;
       text-align: left;
       width: 100%;
       transition: background 0.12s, border-color 0.12s;
     }
-    .config-item:hover { background: var(--panel-2); }
-    .config-item.selected { background: var(--accent-dim); border-color: rgba(56, 189, 248, 0.45); }
+    .config-item:hover { background: var(--panel-2); border-color: #33486e; }
+    .config-item.selected { background: var(--accent-dim); border-color: rgba(56, 189, 248, 0.55); }
     .config-item-title {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
       gap: 6px;
       font-weight: 600;
-      font-size: 13px;
+      font-size: 13.5px;
+      line-height: 1.3;
       color: var(--text);
     }
-    .config-item-sub {
-      margin-top: 3px;
+    .config-item-tags {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .config-item-time {
+      margin-left: auto;
+      font-size: 10.5px;
       font-family: var(--mono);
-      font-size: 11px;
       color: var(--muted);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
     }
     .pill {
-      font-size: 10px;
-      padding: 1px 6px;
-      border-radius: 4px;
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border-radius: 5px;
       font-family: var(--mono);
       background: var(--panel-2);
       color: var(--muted);
@@ -340,8 +392,11 @@
     }
     .pill.running { color: var(--green); border-color: rgba(34,197,94,0.45); background: var(--green-dim); }
     .pill.warn { color: var(--amber); border-color: rgba(245,158,11,0.45); background: var(--amber-dim); }
-    .pill.engine-basalt { color: #c084fc; border-color: rgba(192, 132, 252, 0.45); background: rgba(168, 85, 247, 0.14); }
+    .pill.engine-basalt { color: #a78bfa; border-color: rgba(167, 139, 250, 0.45); background: rgba(139, 92, 246, 0.15); }
+    .pill.engine-llamacpp { color: #f472b6; border-color: rgba(244, 114, 182, 0.45); background: rgba(236, 72, 153, 0.15); }
     .pill.engine-default { color: var(--muted); border-color: var(--border); background: var(--panel-2); }
+    .pill.score { color: #fde047; border-color: rgba(253, 224, 71, 0.45); background: rgba(234, 179, 8, 0.14); }
+    .pill.remote { color: #2dd4bf; border-color: rgba(45, 212, 191, 0.45); background: rgba(20, 184, 166, 0.14); }
     .engine-picker {
       display: flex;
       flex-wrap: wrap;
@@ -847,6 +902,11 @@
         right: auto;
         min-width: min(260px, calc(100vw - 24px));
       }
+      .config-sort-menu {
+        left: auto;
+        right: 0;
+        min-width: 224px;
+      }
       .power-banner { padding: 8px 12px; }
       .controls button {
         min-height: 38px;
@@ -1020,6 +1080,35 @@
       <div class="aside-path-row">
         <div id="configsDirLabel" class="aside-path" title="Active Run Configs directory">configs/</div>
         <button id="btnEditConfigsDir" type="button" class="icon-btn" title="Change Run Configs folder">✎</button>
+        <div class="config-sort-wrap">
+          <button id="btnConfigSort" type="button" class="config-sort-btn" aria-haspopup="menu" aria-expanded="false" title="Sort Run Configs">
+            <span id="configSortLabel">Recent</span>
+            <span aria-hidden="true">▾</span>
+          </button>
+          <div id="configSortMenu" class="dropdown-menu config-sort-menu" role="menu">
+            <div class="dropdown-section-label">Sort Configs</div>
+            <button type="button" class="dropdown-item" data-config-sort="recent" role="menuitemradio">
+              <span class="config-sort-item-row"><span>Last Updated / Run</span><span class="config-sort-check">✓</span></span>
+              <span class="dropdown-sub">Most recently edited, started, or benchmarked</span>
+            </button>
+            <button type="button" class="dropdown-item" data-config-sort="alpha" role="menuitemradio">
+              <span class="config-sort-item-row"><span>Alphabetical (A–Z)</span><span class="config-sort-check">✓</span></span>
+              <span class="dropdown-sub">Order by display name</span>
+            </button>
+            <button type="button" class="dropdown-item" data-config-sort="perf" role="menuitemradio">
+              <span class="config-sort-item-row"><span>Best Performers</span><span class="config-sort-check">✓</span></span>
+              <span class="dropdown-sub">Highest benchmark Value score first</span>
+            </button>
+            <button type="button" class="dropdown-item" data-config-sort="smart" role="menuitemradio">
+              <span class="config-sort-item-row"><span>Smartest (Intelligence)</span><span class="config-sort-check">✓</span></span>
+              <span class="dropdown-sub">Highest benchmark Intelligence score first</span>
+            </button>
+            <button type="button" class="dropdown-item" data-config-sort="speed" role="menuitemradio">
+              <span class="config-sort-item-row"><span>Fastest (Raw Speed)</span><span class="config-sort-check">✓</span></span>
+              <span class="dropdown-sub">Highest raw decode speed (tok/s) first</span>
+            </button>
+          </div>
+        </div>
       </div>
       <div id="configList" class="config-list"></div>
     </aside>
@@ -1838,6 +1927,8 @@
   <script>
     const state = {
       configs: [],
+      configSort: ['recent', 'alpha', 'perf', 'smart', 'speed'].includes(localStorage.getItem('lw_config_sort')) ? localStorage.getItem('lw_config_sort') : 'recent',
+      lastRunCache: {},
       selectedId: null,
       selectedFilePath: '',
       dirty: false,
@@ -1971,7 +2062,9 @@
     function renderEngineBadge(eng, alwaysShow = false) {
       const id = normalizeEngineId(eng);
       if (!alwaysShow && id === 'llama.cpp') return '';
-      const cls = id === 'basalt' ? 'pill engine-basalt' : 'pill engine-default';
+      let cls = 'pill engine-default';
+      if (id === 'basalt') cls = 'pill engine-basalt';
+      else if (id === 'llama.cpp') cls = 'pill engine-llamacpp';
       return `<span class="${cls}" title="Engine: ${escapeHtml(id)}">${escapeHtml(engineDisplayLabel(id))}</span>`;
     }
 
@@ -1988,6 +2081,12 @@
 
     function renderStatus(st) {
       state.status = st;
+      if (st && st.active_config_id && st.started_at) {
+        const ms = Date.parse(st.started_at);
+        if (Number.isFinite(ms) && ms > (state.lastRunCache[st.active_config_id] || 0)) {
+          state.lastRunCache[st.active_config_id] = ms;
+        }
+      }
       const badge = el('statusBadge');
       badge.className = 'badge ' + (st.state || 'stopped');
       el('statusText').textContent = st.state || 'stopped';
@@ -2029,10 +2128,172 @@
       }[c]));
     }
 
+    const CONFIG_SORT_LABELS = {
+      recent: 'Recent',
+      alpha: 'A–Z',
+      perf: 'Best',
+      smart: 'Smartest',
+      speed: 'Fastest',
+    };
+
+    function normalizeConfigSort(mode) {
+      return ['alpha', 'perf', 'smart', 'speed'].includes(mode) ? mode : 'recent';
+    }
+
+    function parseTimestampMs(iso) {
+      if (!iso) return 0;
+      const ms = Date.parse(iso);
+      return Number.isFinite(ms) ? ms : 0;
+    }
+
+    function formatRelativeTime(ms) {
+      if (!ms || ms <= 0) return '';
+      const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+      if (diffSec < 60) return 'just now';
+      const diffMin = Math.floor(diffSec / 60);
+      if (diffMin < 60) return `${diffMin}m ago`;
+      const diffHr = Math.floor(diffMin / 60);
+      if (diffHr < 24) return `${diffHr}h ago`;
+      const diffDay = Math.floor(diffHr / 24);
+      if (diffDay < 30) return `${diffDay}d ago`;
+      return new Date(ms).toLocaleDateString();
+    }
+
+    function isBetterPerfSummary(cand, cur) {
+      if (!cand) return false;
+      if (!cur) return true;
+      if (!!cand.is_full_suite !== !!cur.is_full_suite) return !!cand.is_full_suite;
+      if ((cand.value_score || 0) !== (cur.value_score || 0)) return (cand.value_score || 0) > (cur.value_score || 0);
+      if ((cand.intelligence || 0) !== (cur.intelligence || 0)) return (cand.intelligence || 0) > (cur.intelligence || 0);
+      return (cand.avg_gen_tps || 0) > (cur.avg_gen_tps || 0);
+    }
+
+    function getConfigBestPerf(item) {
+      const cfgId = item?.config?.id || '';
+      let best = item?.best_perf || null;
+      for (const r of (state.benchHistory || [])) {
+        if (r.config_id !== cfgId || r.status !== 'completed' || !r.summary) continue;
+        const cand = {
+          value_score: r.summary.value_score ?? 0,
+          intelligence: r.summary.intelligence ?? 0,
+          max_intelligence: r.summary.max_intelligence ?? 100,
+          speed_score: r.summary.speed_score ?? 0,
+          avg_ttft_ms: r.summary.avg_ttft_ms ?? 0,
+          avg_gen_tps: r.summary.avg_gen_tps ?? 0,
+          suite_id: r.suite_id || '',
+          suite_name: r.suite_name || '',
+          is_full_suite: r.suite_id === 'all' || r.suite_id === 'practical-rigor' || r.suite_id === 'frontier-hard' || r.suite_id === 'deep-context' || r.suite_category === 'rigor' || r.suite_category === 'frontier' || r.suite_category === 'stress',
+        };
+        if (isBetterPerfSummary(cand, best)) best = cand;
+      }
+      return best;
+    }
+
+    function getConfigRecentMs(item) {
+      const cfg = item?.config || {};
+      const cfgId = cfg.id || '';
+      let best = Math.max(
+        parseTimestampMs(cfg.updated_at),
+        parseTimestampMs(item?.last_run_at),
+        state.lastRunCache[cfgId] || 0
+      );
+      if (state.status?.active_config_id === cfgId && state.status?.started_at) {
+        best = Math.max(best, parseTimestampMs(state.status.started_at));
+      }
+      for (const r of (state.benchHistory || [])) {
+        if (r.config_id !== cfgId) continue;
+        best = Math.max(best, parseTimestampMs(r.completed_at || r.started_at));
+      }
+      return best;
+    }
+
+    function compareConfigAlpha(a, b) {
+      const nameA = (a.config.name || a.config.id || '').trim();
+      const nameB = (b.config.name || b.config.id || '').trim();
+      const cmp = nameA.localeCompare(nameB, undefined, { sensitivity: 'base' });
+      if (cmp !== 0) return cmp;
+      return (a.config.id || '').localeCompare(b.config.id || '');
+    }
+
+    function getSortedConfigs() {
+      const mode = normalizeConfigSort(state.configSort);
+      const list = [...(state.configs || [])];
+      if (mode === 'alpha') {
+        return list.sort(compareConfigAlpha);
+      }
+      if (mode === 'perf') {
+        return list.sort((a, b) => {
+          const perfA = getConfigBestPerf(a);
+          const perfB = getConfigBestPerf(b);
+          if (!!perfA !== !!perfB) return perfB ? 1 : -1;
+          if (perfA && perfB) {
+            if (!!perfA.is_full_suite !== !!perfB.is_full_suite) return perfB.is_full_suite ? 1 : -1;
+            if ((perfB.value_score || 0) !== (perfA.value_score || 0)) return (perfB.value_score || 0) - (perfA.value_score || 0);
+            if ((perfB.intelligence || 0) !== (perfA.intelligence || 0)) return (perfB.intelligence || 0) - (perfA.intelligence || 0);
+            if ((perfB.avg_gen_tps || 0) !== (perfA.avg_gen_tps || 0)) return (perfB.avg_gen_tps || 0) - (perfA.avg_gen_tps || 0);
+          }
+          const recDiff = getConfigRecentMs(b) - getConfigRecentMs(a);
+          if (recDiff !== 0) return recDiff;
+          return compareConfigAlpha(a, b);
+        });
+      }
+      if (mode === 'smart') {
+        return list.sort((a, b) => {
+          const perfA = getConfigBestPerf(a);
+          const perfB = getConfigBestPerf(b);
+          if (!!perfA !== !!perfB) return perfB ? 1 : -1;
+          if (perfA && perfB) {
+            if (!!perfA.is_full_suite !== !!perfB.is_full_suite) return perfB.is_full_suite ? 1 : -1;
+            if ((perfB.intelligence || 0) !== (perfA.intelligence || 0)) return (perfB.intelligence || 0) - (perfA.intelligence || 0);
+            if ((perfB.value_score || 0) !== (perfA.value_score || 0)) return (perfB.value_score || 0) - (perfA.value_score || 0);
+            if ((perfB.avg_gen_tps || 0) !== (perfA.avg_gen_tps || 0)) return (perfB.avg_gen_tps || 0) - (perfA.avg_gen_tps || 0);
+          }
+          const recDiff = getConfigRecentMs(b) - getConfigRecentMs(a);
+          if (recDiff !== 0) return recDiff;
+          return compareConfigAlpha(a, b);
+        });
+      }
+      if (mode === 'speed') {
+        return list.sort((a, b) => {
+          const perfA = getConfigBestPerf(a);
+          const perfB = getConfigBestPerf(b);
+          if (!!perfA !== !!perfB) return perfB ? 1 : -1;
+          if (perfA && perfB) {
+            if ((perfB.avg_gen_tps || 0) !== (perfA.avg_gen_tps || 0)) return (perfB.avg_gen_tps || 0) - (perfA.avg_gen_tps || 0);
+            const ttftA = perfA.avg_ttft_ms || 0;
+            const ttftB = perfB.avg_ttft_ms || 0;
+            if (ttftA > 0 && ttftB > 0 && ttftA !== ttftB) return ttftA - ttftB;
+            if ((perfB.speed_score || 0) !== (perfA.speed_score || 0)) return (perfB.speed_score || 0) - (perfA.speed_score || 0);
+            if ((perfB.intelligence || 0) !== (perfA.intelligence || 0)) return (perfB.intelligence || 0) - (perfA.intelligence || 0);
+          }
+          const recDiff = getConfigRecentMs(b) - getConfigRecentMs(a);
+          if (recDiff !== 0) return recDiff;
+          return compareConfigAlpha(a, b);
+        });
+      }
+      return list.sort((a, b) => {
+        const diff = getConfigRecentMs(b) - getConfigRecentMs(a);
+        if (diff !== 0) return diff;
+        return compareConfigAlpha(a, b);
+      });
+    }
+
+    function updateConfigSortUI() {
+      const mode = normalizeConfigSort(state.configSort);
+      state.configSort = mode;
+      if (el('configSortLabel')) el('configSortLabel').textContent = CONFIG_SORT_LABELS[mode] || 'Recent';
+      document.querySelectorAll('#configSortMenu [data-config-sort]').forEach((btn) => {
+        const active = btn.getAttribute('data-config-sort') === mode;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-checked', active ? 'true' : 'false');
+      });
+    }
+
     function renderConfigList() {
       const list = el('configList');
       list.innerHTML = '';
-      for (const item of state.configs) {
+      const mode = normalizeConfigSort(state.configSort);
+      for (const item of getSortedConfigs()) {
         const cfg = item.config;
         const preview = item.preview;
         const row = document.createElement('div');
@@ -2043,22 +2304,38 @@
           (state.status.state === 'starting' || state.status.state === 'healthy' || state.status.state === 'stopping');
         const hasErrors = (preview.launch_errors || []).length > 0;
 
-        let pill = `<span class="pill">:${cfg.port}</span>`;
+        let pill = '';
         if (isActive) pill = `<span class="pill running">active</span>`;
         else if (hasErrors) pill = `<span class="pill warn">check</span>`;
         const defPill = cfg.id === state.defaultConfigId ? `<span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.45);">default</span>` : '';
-        const remotePill = cfg.allow_remote_run ? `<span class="pill" style="color:#4ade80;border-color:rgba(74,222,128,0.45);" title="Approved for remote Runner tokens">remote</span>` : '';
-        const engPill = renderEngineBadge(cfg.engine);
+        const remotePill = cfg.allow_remote_run ? `<span class="pill remote" title="Approved for remote Runner tokens">remote</span>` : '';
+        const engPill = renderEngineBadge(cfg.engine, true);
+        const bestPerf = (mode === 'perf' || mode === 'smart' || mode === 'speed') ? getConfigBestPerf(item) : null;
+        let scorePill = '';
+        if (bestPerf) {
+          const ttftInfo = bestPerf.avg_ttft_ms ? ` · TTFT ${bestPerf.avg_ttft_ms}ms` : '';
+          const maxI = (bestPerf.max_intelligence || 100) > 100 ? `/${bestPerf.max_intelligence}` : '';
+          const tip = `Intel ${(bestPerf.intelligence ?? 0).toFixed(1)}${maxI} · Value ${(bestPerf.value_score ?? 0).toFixed(1)} · ${(bestPerf.avg_gen_tps ?? 0).toFixed(1)} tok/s${ttftInfo} (${escapeHtml(bestPerf.suite_name || bestPerf.suite_id || 'bench')})`;
+          let metricLabel = `★ ${(bestPerf.value_score ?? 0).toFixed(1)}`;
+          if (mode === 'smart') metricLabel = `IQ ${(bestPerf.intelligence ?? 0).toFixed(1)}${maxI}`;
+          else if (mode === 'speed') metricLabel = `⚡ ${Math.round(bestPerf.avg_gen_tps ?? 0)} t/s`;
+          scorePill = `<span class="pill score" title="${tip}">${metricLabel}</span>`;
+        }
+        const recentMs = getConfigRecentMs(item);
+        const relTime = mode === 'recent' ? formatRelativeTime(recentMs) : '';
+        const timeTag = relTime ? `<span class="config-item-time">${escapeHtml(relTime)}</span>` : '';
+        if (recentMs) {
+          row.title = `Last updated/run: ${new Date(recentMs).toLocaleString()}`;
+        }
 
         row.innerHTML = `
           <div class="config-item-title">
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cfg.name || cfg.id)}</span>
-            <span style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-              ${engPill}${remotePill}${defPill}${pill}
-              <button type="button" class="icon-btn" data-rename="${escapeHtml(cfg.id)}" title="Rename config name and .yaml file">✎</button>
-            </span>
+            <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cfg.name || cfg.id)}</span>
+            <button type="button" class="icon-btn" data-rename="${escapeHtml(cfg.id)}" title="Rename config name and .yaml file">✎</button>
           </div>
-          <div class="config-item-sub">${escapeHtml(cfg.file_name)} · ${escapeHtml(preview.working_dir || '')}</div>
+          <div class="config-item-tags">
+            ${engPill}${pill}${defPill}${remotePill}${scorePill}${timeTag}
+          </div>
         `;
         row.onclick = () => selectConfig(cfg.id);
         row.onkeydown = (ev) => {
@@ -2178,7 +2455,8 @@
         return;
       }
       if (!keepSelected || !state.configs.some((c) => c.config.id === state.selectedId)) {
-        selectConfig(state.configs[0].config.id);
+        const sorted = getSortedConfigs();
+        if (sorted.length > 0) selectConfig(sorted[0].config.id);
       } else {
         const found = state.configs.find((c) => c.config.id === state.selectedId);
         if (found && !state.dirty) {
@@ -2282,29 +2560,124 @@
       return 7.8;
     }
 
+    const YAML_CONFIG_DOCS = {
+      engine: {
+        value_hint: 'llama.cpp | basalt',
+        description: 'Inference runtime backend used to launch this profile and build its CLI flags.',
+        enum_values: {
+          'llama.cpp': 'Standard llama-server runtime supporting .gguf models and multi-GPU splits.',
+          basalt: 'Blackwell (RTX 50-series) runtime using self-contained .basalt model packs.',
+        },
+      },
+      name: {
+        value_hint: '<string>',
+        description: 'Human-readable profile title shown in the Run Configs list and header.',
+      },
+      description: {
+        value_hint: '<string>',
+        description: 'Optional notes describing hardware target, quantization, or tuning goals.',
+      },
+      runtime_dir: {
+        value_hint: '<folder path>',
+        description: 'Directory containing this config\'s engine binary (e.g. llama-server or basalt). Overrides the global Engine Manager default.',
+      },
+      binary: {
+        value_hint: '<filename>',
+        description: 'Executable filename inside runtime_dir (defaults to llama-server / llama-server.exe, or basalt / basalt.exe).',
+      },
+      priority: {
+        value_hint: 'normal | below_normal | high',
+        description: 'OS process scheduling priority assigned when LlamaWatcher starts the backend.',
+        enum_values: {
+          normal: 'Standard OS scheduling priority (default).',
+          below_normal: 'Yields CPU time to interactive apps and desktop UI during heavy prompt processing.',
+          high: 'Elevates backend CPU priority above normal desktop tasks.',
+        },
+      },
+      auto_restart: {
+        value_hint: 'true | false',
+        description: 'Automatically restarts the server after an unexpected crash (up to 3 crashes in 2m before circuit-breaker trips).',
+        enum_values: {
+          true: 'Restart crashed processes automatically unless stopped by the user.',
+          false: 'Leave the server stopped after an unexpected exit.',
+        },
+      },
+      allow_remote_run: {
+        value_hint: 'true | false',
+        description: 'Allows scoped Runner API tokens (non-admin) to start, stop, or restart this config without YAML edit rights.',
+        enum_values: {
+          true: 'Remote Runner tokens can start/stop/restart this config.',
+          false: 'Admin-only launch; remote Runner tokens cannot start or stop this config (default).',
+        },
+      },
+      health_path: {
+        value_hint: '<url path>',
+        description: 'HTTP endpoint polled by LlamaWatcher to detect when weights are loaded and ready (defaults to /health).',
+      },
+      env: {
+        value_hint: '<key: value map>',
+        description: 'Environment variables passed to the backend process (e.g. CUDA_DEVICE_ORDER, CUDA_VISIBLE_DEVICES, or ${secret:...} placeholders).',
+      },
+      host: {
+        value_hint: '127.0.0.1 | 0.0.0.0',
+        description: 'Network interface IP the inference server binds to.',
+        enum_values: {
+          '127.0.0.1': 'Localhost only — reachable solely from this machine (or via LlamaWatcher proxy).',
+          '0.0.0.0': 'All network interfaces — reachable over LAN/Tailscale (pair with api-key-file).',
+        },
+      },
+      port: {
+        value_hint: '<1-65535>',
+        description: 'TCP port the inference server listens on for OpenAI/Anthropic-compatible API traffic.',
+      },
+      model: {
+        value_hint: '<file path>',
+        description: 'Path to the model weights file (.gguf for llama.cpp, or .basalt pack for Basalt). First shard path suffices for multi-part GGUFs.',
+      },
+      mmproj: {
+        value_hint: '<file path>',
+        description: 'Multimodal vision projector GGUF path (e.g. mmproj-BF16.gguf) for llama.cpp image inputs. Unused by Basalt (.basalt packs embed vision).',
+      },
+      args: {
+        value_hint: '<flag: value map>',
+        description: 'Engine CLI flags rendered as --<key> <value> (true -> --<key>, lists repeat the flag). Supports ${secret:...} and ${secret_file:...}.',
+      },
+      extra_args: {
+        value_hint: '[raw CLI tokens]',
+        description: 'Optional list of raw CLI arguments appended verbatim at the end of the engine command line.',
+      },
+    };
+
     function inspectArgsLineAtIndex(lines, lineIdx) {
       if (lineIdx < 0 || lineIdx >= lines.length) return null;
-      let inArgs = false;
-      let argsIndent = 0;
-      for (let i = 0; i <= lineIdx; i++) {
-        const raw = lines[i];
-        const trimmed = raw.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        const indent = raw.search(/\S/);
-        if (indent === 0) {
-          inArgs = /^args\s*:/.test(trimmed);
-          argsIndent = 0;
-          continue;
-        }
-        if (inArgs && argsIndent === 0) argsIndent = indent;
-        if (inArgs && indent < argsIndent) inArgs = false;
-      }
-      if (!inArgs) return null;
-
       const cur = lines[lineIdx];
       const noComment = cur.replace(/#.*$/, '');
       const m = noComment.match(/^(\s*)([A-Za-z0-9_-]+)(\s*:\s*)(.*)$/);
       if (!m) return null;
+
+      let scope = '';
+      if (m[1].length === 0) {
+        scope = 'top';
+      } else {
+        let inArgs = false;
+        let argsIndent = 0;
+        for (let i = 0; i <= lineIdx; i++) {
+          const raw = lines[i];
+          const trimmed = raw.trim();
+          if (!trimmed || trimmed.startsWith('#')) continue;
+          const indent = raw.search(/\S/);
+          if (indent === 0) {
+            inArgs = /^args\s*:/.test(trimmed);
+            argsIndent = 0;
+            continue;
+          }
+          if (inArgs && argsIndent === 0) argsIndent = indent;
+          if (inArgs && indent < argsIndent) inArgs = false;
+        }
+        if (!inArgs) return null;
+        scope = 'args';
+      }
+
       const key = m[2];
       const keyCharStart = m[1].length;
       const keyCharEnd = keyCharStart + key.length;
@@ -2323,6 +2696,7 @@
         valEndCol = visualColumnOfCharIndex(cur, keyCharEnd + m[3].length + valTrimRight.length);
       }
       return {
+        scope,
         key,
         val,
         keyCharStart,
@@ -2335,6 +2709,22 @@
     }
 
     function resolveArgSymbol(parsed) {
+      if (parsed.scope === 'top') {
+        const cfgDoc = YAML_CONFIG_DOCS[parsed.key] || null;
+        const enumsForFlag = (cfgDoc && cfgDoc.enum_values) || null;
+        const rawVal = parsed.val || '';
+        const enumDesc = enumsForFlag && rawVal ? (enumsForFlag[rawVal] || enumsForFlag[rawVal.toLowerCase()] || '') : '';
+        return {
+          isConfigField: true,
+          recognized: !!cfgDoc,
+          unknown: !cfgDoc,
+          doc: cfgDoc,
+          canonical: parsed.key,
+          enumDesc,
+          enumsForFlag,
+          schema: null,
+        };
+      }
       const schema = getActiveSchema();
       const flags = (schema && schema.flags) || {};
       const aliases = (schema && schema.aliases) || {};
@@ -2346,6 +2736,7 @@
       const recognized = !!(doc || enumDesc);
       const unknown = !recognized && !!(schema && schema.available);
       return {
+        isConfigField: false,
         recognized,
         unknown,
         doc,
@@ -2398,13 +2789,24 @@
       const tip = el('yamlTooltip');
       const ta = el('yamlEditor');
       if (!tip || !ta || !parsed || !info) return;
-      if (!info.doc && !info.enumDesc && (!info.schema || !info.schema.available)) {
+      if (!info.isConfigField && !info.doc && !info.enumDesc && (!info.schema || !info.schema.available)) {
         hideYamlTooltip();
         return;
       }
 
       let html = '';
-      if (info.doc) {
+      if (info.isConfigField) {
+        if (info.doc) {
+          const sig = `${parsed.key}${info.doc.value_hint ? ': ' + info.doc.value_hint : ''}`;
+          html += `<div class="yaml-tooltip-head"><span class="yaml-tooltip-flag">${escapeHtml(sig)}</span><span class="pill">config</span></div>`;
+          if (info.doc.description) {
+            html += `<div>${escapeHtml(info.doc.description)}</div>`;
+          }
+        } else {
+          html += `<div class="yaml-tooltip-head"><span class="yaml-tooltip-flag">${escapeHtml(parsed.key)}</span><span class="pill warn">unknown key</span></div>`;
+          html += `<div class="yaml-tooltip-warn">Key <code>${escapeHtml(parsed.key)}</code> is not a recognized top-level LlamaWatcher RunConfig field. Put engine CLI flags under <code>args:</code>.</div>`;
+        }
+      } else if (info.doc) {
         const sig = `--${info.doc.flag}${info.doc.value_hint ? ' ' + info.doc.value_hint : ''}`;
         const verShort = (info.schema?.version || '').split('\n')[0].replace(/^version:\s*/i, '');
         html += `<div class="yaml-tooltip-head"><span class="yaml-tooltip-flag">${escapeHtml(sig)}</span>${verShort ? `<span class="pill">${escapeHtml(verShort)}</span>` : ''}</div>`;
@@ -2539,7 +2941,7 @@
         const kind = overEnum ? 'enum' : 'arg';
         positionArgHighlight(ta, lineIdx, startCol, endCol, info.unknown && !overEnum);
 
-        const nextKey = `${lineIdx}:${kind}:${parsed.key}:${overEnum ? parsed.val : ''}`;
+        const nextKey = `${lineIdx}:${parsed.scope}:${kind}:${parsed.key}:${overEnum ? parsed.val : ''}`;
         lastHoverSnapshot = { lineIdx, parsed, info, startCol, endCol };
 
         if (nextKey === hoverTargetKey) {
@@ -3206,10 +3608,11 @@
         const card = document.createElement('div');
         card.className = 'suite-item';
         const availBadge = unavail ? `<span class="pill warn" title="${escapeHtml(s.install_hint || '')}">CLI not found</span>` : '';
+        const tierBadge = s.tier > 0 ? `<span class="pill" style="margin-left:4px;">T${s.tier}</span>` : '';
         card.innerHTML = `
           <div>
             <div class="suite-head">
-              <span>${escapeHtml(s.name)} ${availBadge}</span>
+              <span>${escapeHtml(s.name)} ${tierBadge}${availBadge}</span>
               <span class="pill">${escapeHtml(s.category)} · ${s.task_count} tasks · ${escapeHtml(s.estimated_duration)}</span>
             </div>
             <div class="suite-desc" style="margin-top:6px;">${escapeHtml(s.description)}${unavail && s.install_hint ? `<div class="status-meta" style="margin-top:4px;white-space:normal;">${escapeHtml(s.install_hint)}</div>` : ''}</div>
@@ -3308,12 +3711,14 @@
       el('runDetailMeta').textContent = `${when} · engine:${normalizeEngineId(run.engine)} · hash:${run.config_hash || '-'} · ${run.runtime_dir || ''} · ctx:${run.context_size || '-'}${run.model_reported ? ' · model:' + run.model_reported : ''}`;
       el('runDetailFlags').innerHTML = renderFlags(sum.flags);
 
+      const maxIntel = sum.max_intelligence || 100;
+      const intelSub = (maxIntel > 100 ? `of ${maxIntel} max · ` : '') + `${sum.passed_tasks || 0}/${sum.total_tasks || 0} tasks passed`;
       const intelColor = (sum.intelligence || 0) >= 80 ? 'var(--green)' : (sum.intelligence || 0) >= 50 ? 'var(--amber)' : 'var(--red)';
       el('runScoreGrid').innerHTML = `
         <div class="kpi-box">
           <div class="kpi-label">Intelligence</div>
           <div class="kpi-val" style="color:${intelColor}">${(sum.intelligence ?? 0).toFixed(1)}</div>
-          <div class="kpi-sub">${sum.passed_tasks || 0}/${sum.total_tasks || 0} tasks passed</div>
+          <div class="kpi-sub">${intelSub}</div>
         </div>
         <div class="kpi-box">
           <div class="kpi-label">Value Score</div>
@@ -3338,9 +3743,10 @@
         const tr = document.createElement('tr');
         const rowKey = `${run.run_id}:${t.id}`;
         const expanded = !!state.expandedTasks[rowKey];
+        const tierTag = t.tier >= 3 ? ` <span class="pill" title="Tier ${t.tier}">T${t.tier}</span>` : '';
         tr.innerHTML = `
           <td><b>${escapeHtml(t.name)}</b><div style="font-size:11px;color:var(--muted);margin-top:2px;">${escapeHtml(t.detail)}</div></td>
-          <td><span class="pill">${escapeHtml(t.category)}</span></td>
+          <td><span class="pill">${escapeHtml(t.category)}</span>${tierTag}</td>
           <td>${t.passed ? '<span class="pass-pill">PASS</span>' : '<span class="fail-pill">FAIL</span>'}</td>
           <td class="mono">${(t.score ?? 0).toFixed(1)}</td>
           <td class="mono">${((t.wall_time_ms || 0) / 1000).toFixed(2)}s</td>
@@ -3437,17 +3843,26 @@
         q !== p && q.sx >= p.sx && q.iy >= p.iy && (q.sx > p.sx || q.iy > p.iy)
       )).sort((a, b) => a.sx - b.sx);
 
+      const yMax = Math.max(100, Math.ceil(Math.max(...pts.map((p) => p.iy), 100) / 50) * 50);
       const xPx = (v) => padL + (Math.max(0, Math.min(100, v)) / 100) * plotW;
-      const yPx = (v) => padT + plotH - (Math.max(0, Math.min(100, v)) / 100) * plotH;
+      const yPx = (v) => padT + plotH - (Math.max(0, Math.min(yMax, v)) / yMax) * plotH;
 
       let grid = '';
       for (const tick of [0, 25, 50, 75, 100]) {
         const gx = xPx(tick).toFixed(1);
-        const gy = yPx(tick).toFixed(1);
-        grid += `<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="#1f2c45" stroke-width="1"/>`;
         grid += `<line x1="${gx}" y1="${padT}" x2="${gx}" y2="${H - padB}" stroke="#1f2c45" stroke-width="1"/>`;
-        grid += `<text x="${padL - 6}" y="${Number(gy) + 3}" fill="#64748b" font-size="9" text-anchor="end">${tick}</text>`;
         grid += `<text x="${gx}" y="${H - padB + 12}" fill="#64748b" font-size="9" text-anchor="middle">${tick}</text>`;
+      }
+      const yTicks = yMax <= 100
+        ? [0, 25, 50, 75, 100]
+        : Array.from({ length: Math.floor(yMax / 50) + 1 }, (_, i) => i * 50);
+      for (const tick of yTicks) {
+        const gy = yPx(tick).toFixed(1);
+        const isBaseFloor = yMax > 100 && tick === 100;
+        const stroke = isBaseFloor ? 'rgba(34,197,94,0.45)' : '#1f2c45';
+        const dash = isBaseFloor ? ' stroke-dasharray="3 3"' : '';
+        grid += `<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="${stroke}" stroke-width="1"${dash}/>`;
+        grid += `<text x="${padL - 6}" y="${Number(gy) + 3}" fill="${isBaseFloor ? '#4ade80' : '#64748b'}" font-size="9" text-anchor="end">${tick}</text>`;
       }
 
       let frontierPath = '';
@@ -3491,7 +3906,7 @@
           ${frontierPath}
           ${dots}
           <text x="${padL + plotW / 2}" y="${H - 4}" fill="#8b9bb4" font-size="10" text-anchor="middle">Speed Score (0-100, faster →)</text>
-          <text x="11" y="${padT + plotH / 2}" fill="#8b9bb4" font-size="10" text-anchor="middle" transform="rotate(-90 11 ${padT + plotH / 2})">Intelligence</text>
+          <text x="11" y="${padT + plotH / 2}" fill="#8b9bb4" font-size="10" text-anchor="middle" transform="rotate(-90 11 ${padT + plotH / 2})">${yMax > 100 ? `Intelligence (0-${yMax})` : 'Intelligence'}</text>
         </svg>
         <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:4px;">${legend}</div>
       `;
@@ -3536,11 +3951,12 @@
         tr.className = 'clickable' + (r.run_id === selId ? ' selected-row' : '');
         const dt = r.started_at ? new Date(r.started_at).toLocaleTimeString() : '';
         const engBadge = renderEngineBadge(r.engine, hasMultiEngine);
+        const intelMaxSuffix = (sum.max_intelligence || 100) > 100 ? `<span style="color:var(--muted);font-size:10px;">/${sum.max_intelligence}</span>` : '';
         tr.innerHTML = `
           <td class="mono" style="white-space:nowrap;">${escapeHtml(dt)}</td>
           <td><div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;"><b>${escapeHtml(r.config_id)}</b>${engBadge}</div><div class="mono" style="font-size:10px;color:var(--muted);">${escapeHtml(r.config_hash || '')}</div></td>
           <td>${escapeHtml(r.suite_id)}</td>
-          <td class="mono">${(sum.intelligence ?? 0).toFixed(1)}</td>
+          <td class="mono">${(sum.intelligence ?? 0).toFixed(1)}${intelMaxSuffix}</td>
           <td class="mono">${(sum.speed_score ?? 0).toFixed(1)}</td>
           <td class="mono">${((sum.efficiency ?? 1) * 100).toFixed(0)}%</td>
           <td class="mono"><b>${(sum.value_score ?? 0).toFixed(1)}</b>${deltaHtml}</td>
@@ -3564,6 +3980,7 @@
         renderRunDetail();
         renderParetoChart();
         renderBenchHistory();
+        renderConfigList();
         if (isBenchRunning()) {
           clearTimeout(state.benchPollTimer);
           state.benchPollTimer = setTimeout(refreshBenchState, 1000);
@@ -4436,15 +4853,50 @@ tasks:
         el('btnMoreActions').setAttribute('aria-expanded', willOpen ? 'true' : 'false');
       };
     }
+    function closeConfigSortMenu() {
+      const menu = el('configSortMenu');
+      const btn = el('btnConfigSort');
+      if (menu) menu.classList.remove('open');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+    if (el('btnConfigSort')) {
+      el('btnConfigSort').onclick = (ev) => {
+        ev.stopPropagation();
+        const menu = el('configSortMenu');
+        if (!menu) return;
+        const willOpen = !menu.classList.contains('open');
+        closeMoreActionsMenu();
+        menu.classList.toggle('open', willOpen);
+        el('btnConfigSort').setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      };
+    }
+    document.querySelectorAll('#configSortMenu [data-config-sort]').forEach((btn) => {
+      btn.onclick = () => {
+        state.configSort = normalizeConfigSort(btn.getAttribute('data-config-sort'));
+        try { localStorage.setItem('lw_config_sort', state.configSort); } catch (_) {}
+        updateConfigSortUI();
+        renderConfigList();
+        closeConfigSortMenu();
+      };
+    });
+    updateConfigSortUI();
     document.addEventListener('click', (ev) => {
       const menu = el('moreActionsMenu');
       const btn = el('btnMoreActions');
       if (menu && menu.classList.contains('open') && !menu.contains(ev.target) && ev.target !== btn) {
         closeMoreActionsMenu();
       }
+      const sortMenu = el('configSortMenu');
+      const sortBtn = el('btnConfigSort');
+      if (sortMenu && sortMenu.classList.contains('open') && !sortMenu.contains(ev.target) && !(sortBtn && sortBtn.contains(ev.target))) {
+        closeConfigSortMenu();
+      }
     });
     document.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape') closeMoreActionsMenu();
+      if (ev.key === 'Escape') {
+        closeMoreActionsMenu();
+        closeConfigSortMenu();
+      }
     });
 
     function openPowerConfirmModal(action) {
