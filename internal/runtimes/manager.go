@@ -303,6 +303,33 @@ func (m *Manager) PreferredRuntimeDir(engineID string) string {
 	return installed[0].Path
 }
 
+func (m *Manager) shouldFetchLlamaCUDA13Companion() bool {
+	m.mu.RLock()
+	bp, okB := m.providers[config.EngineBasalt].(*BasaltProvider)
+	lp, okL := m.providers[config.EngineLlamaCpp].(*LlamaCppProvider)
+	m.mu.RUnlock()
+	if !okB || !okL {
+		return false
+	}
+	bBase := strings.TrimRight(strings.TrimSpace(bp.APIBaseURL), "/")
+	lBase := strings.TrimRight(strings.TrimSpace(lp.APIBaseURL), "/")
+	if bBase != "" && bBase != defaultGitHubAPIBase && (lBase == "" || lBase == defaultGitHubAPIBase) {
+		return false
+	}
+	return true
+}
+
+func (m *Manager) findLocalCUDA13SourceDir() string {
+	var dirs []string
+	for _, rt := range m.ListInstalled(config.EngineLlamaCpp) {
+		dirs = append(dirs, rt.Path)
+	}
+	for _, rt := range m.ListInstalled(config.EngineBasalt) {
+		dirs = append(dirs, rt.Path)
+	}
+	return findLocalCUDA13DLLDir(dirs)
+}
+
 // GetCatalog fetches (or returns cached) release variants for engineID, annotated with local install state.
 func (m *Manager) GetCatalog(ctx context.Context, engineID string, forceRefresh bool) (*ReleaseCatalog, error) {
 	eng := config.NormalizeEngine(engineID)
@@ -408,6 +435,22 @@ func (m *Manager) StartInstall(engineID, variantID string) (*InstallJob, error) 
 		return nil, err
 	}
 	expectedBin := adapter.DefaultBinary()
+
+	if eng == config.EngineBasalt && isWindowsZipAsset(chosen.PrimaryAsset.Name) && len(chosen.CompanionAssets) == 0 && m.shouldFetchLlamaCUDA13Companion() {
+		if m.findLocalCUDA13SourceDir() == "" {
+			lctx, lcancel := context.WithTimeout(context.Background(), 10*time.Second)
+			llamaCat, lerr := m.GetCatalog(lctx, config.EngineLlamaCpp, false)
+			lcancel()
+			if lerr == nil {
+				if comp, cudaVer, ok := findCUDA13CompanionFromCatalog(llamaCat); ok {
+					chosen.CompanionAssets = append(chosen.CompanionAssets, comp)
+					chosen.TotalSize += comp.Size
+					chosen.CUDAVersion = cudaVer
+					chosen.Label += " + CUDA 13 DLLs"
+				}
+			}
+		}
+	}
 
 	totalFiles := 1 + len(chosen.CompanionAssets)
 	now := time.Now()
@@ -545,16 +588,31 @@ func (m *Manager) runInstall(ctx context.Context, cancel context.CancelFunc, _ *
 		return
 	}
 
-	companions := make([]string, 0, len(variant.CompanionAssets))
+	companions := make([]string, 0, len(variant.CompanionAssets)+1)
 	for _, c := range variant.CompanionAssets {
 		companions = append(companions, c.Name)
 	}
+	cudaVer := variant.CUDAVersion
+	if variant.Engine == config.EngineBasalt && isWindowsZipAsset(variant.PrimaryAsset.Name) && !hasAllCUDA13DLLs(stageExtract) {
+		if srcDir := m.findLocalCUDA13SourceDir(); srcDir != "" {
+			m.updateJob(func(j *InstallJob) {
+				j.Phase = "Bundling local CUDA 13 DLLs..."
+			})
+			if copied, cerr := copyCUDA13DLLs(srcDir, stageExtract); cerr == nil && len(copied) > 0 {
+				companions = append(companions, "local-cuda-13-dlls")
+				if cudaVer == "" {
+					cudaVer = "13"
+				}
+			}
+		}
+	}
+
 	manifest := RuntimeManifest{
 		Engine:       variant.Engine,
 		Tag:          variant.Tag,
 		VariantID:    variant.ID,
 		Backend:      variant.Backend,
-		CUDAVersion:  variant.CUDAVersion,
+		CUDAVersion:  cudaVer,
 		PrimaryAsset: variant.PrimaryAsset.Name,
 		Companions:   companions,
 		InstalledAt:  time.Now(),
