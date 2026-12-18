@@ -548,6 +548,136 @@
       grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
       gap: 10px;
     }
+    .models-engines-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.95fr);
+      gap: 14px;
+      align-items: start;
+    }
+    .models-engines-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+    .asset-scroll-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      max-height: 260px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .asset-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 11px;
+      background: #0b1220;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+    }
+    .asset-info {
+      min-width: 0;
+      flex: 1;
+    }
+    .asset-title-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .asset-path {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .asset-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .starter-model-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 11px;
+      background: #0b1220;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      flex-wrap: wrap;
+    }
+    .inline-help-link {
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--accent);
+      font: inherit;
+      text-decoration: underline;
+      text-decoration-style: dotted;
+      text-underline-offset: 3px;
+      cursor: pointer;
+    }
+    .inline-help-link:hover {
+      color: #7dd3fc;
+      text-decoration-style: solid;
+      background: none;
+      border-color: transparent;
+    }
+    .btn-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-link:hover { border-color: var(--accent); color: #fff; }
+    .btn-link.primary {
+      background: var(--accent-dim);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: var(--accent);
+    }
+    .btn-link.primary:hover {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: var(--accent);
+      color: #e0f2fe;
+    }
+    .guide-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    .guide-table th, .guide-table td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    .guide-table th {
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .guide-table a { color: var(--accent); text-decoration: underline; }
+    .guide-table a:hover { color: #e0f2fe; }
     .suite-item {
       background: #0d1423;
       border: 1px solid var(--border);
@@ -1043,6 +1173,15 @@
       .view-bench { padding: 12px; overflow: visible; }
       .bench-card { padding: 12px; }
       .toast { left: 12px; right: 12px; bottom: 12px; text-align: center; }
+    }
+
+    @media (max-width: 1080px) {
+      .models-engines-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 720px) {
+      .asset-row { flex-direction: column; align-items: stretch; }
+      .asset-actions { justify-content: flex-start; flex-wrap: wrap; }
     }
 
     @media (max-width: 600px) {
@@ -1547,95 +1686,235 @@
         </div>
       </div>
 
-      <div id="viewModels" class="view-settings" style="display:none;">
-        <div class="bench-card">
-          <div class="pane-top">
-            <div>
-              <div class="pane-title">Hugging Face Model Downloader</div>
-              <div class="status-meta">Browse &amp; download <code>.gguf</code> (incl. split shards + mmproj) or <code>.basalt</code> packs with resume support</div>
-            </div>
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;">
-            <div class="form-field" style="flex:1 1 320px;">
-              <label for="hfRepoInput">Hugging Face Repo or File URL</label>
-              <input id="hfRepoInput" type="text" placeholder="e.g. Qwen/Qwen2.5-0.5B-Instruct-GGUF or https://huggingface.co/..." />
-            </div>
-            <button id="btnBrowseHF" type="button" class="primary">Browse Repo</button>
-          </div>
-          <div id="hfMMProjRow" class="form-field" style="display:none;max-width:460px;">
-            <label for="hfMMProjSelect">Optional Vision Projector (mmproj)</label>
-            <select id="hfMMProjSelect" class="ui-select"></select>
-          </div>
-          <div id="hfProgressWrap" style="display:none;">
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:5px;gap:8px;">
-              <span id="hfProgressPhase" style="color:var(--accent);">Downloading...</span>
-              <div style="display:flex;align-items:center;gap:8px;">
-                <span id="hfProgressPct" class="mono" style="color:var(--muted);">0%</span>
-                <button id="btnCancelModelDl" type="button" class="small danger">Cancel</button>
+      <div id="viewModels" class="view-bench" style="display:none;">
+        <div class="models-engines-grid">
+          <div class="models-engines-col">
+            <div id="runtimeManagerCard" class="bench-card">
+              <div class="pane-top">
+                <div>
+                  <div class="pane-title">Engine Manager</div>
+                  <div id="rtHardwareMeta" class="status-meta">Detecting host GPUs and latest release builds...</div>
+                </div>
+                <div class="pane-actions">
+                  <button id="btnRefreshRuntimeCatalog" type="button" class="small">Refresh Releases</button>
+                </div>
+              </div>
+
+              <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
+                <div class="form-field" style="flex:1 1 280px;">
+                  <label for="rtVariantSelect">Available Releases</label>
+                  <select id="rtVariantSelect" class="ui-select" style="padding:8px 10px;font-size:13px;"></select>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <button id="btnPullRuntime" type="button" class="primary">Pull &amp; Install Latest</button>
+                  <button id="btnCancelRuntime" type="button" class="danger" style="display:none;">Cancel</button>
+                </div>
+              </div>
+
+              <div id="rtProgressWrap" style="display:none;">
+                <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;">
+                  <span id="rtProgressPhase" style="color:var(--accent);">Downloading...</span>
+                  <span id="rtProgressPct" class="mono" style="color:var(--muted);">0%</span>
+                </div>
+                <div class="prog-track"><div id="rtProgressFill" class="prog-fill" style="width:0%"></div></div>
+              </div>
+
+              <div id="rtErrorBox" class="alert error" style="display:none;"></div>
+
+              <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <span style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);flex-shrink:0;">Installed Engines</span>
+                  <span id="rtInstalledRoot" class="asset-path" style="margin-top:0;max-width:65%;text-align:right;"></span>
+                </div>
+                <div id="rtInstalledList" class="asset-scroll-list" style="max-height:240px;"></div>
               </div>
             </div>
-            <div class="prog-track"><div id="hfProgressFill" class="prog-fill" style="width:0%"></div></div>
-          </div>
-          <div id="hfErrorBox" class="alert error" style="display:none;"></div>
-          <div id="hfRepoResults" style="display:flex;flex-direction:column;gap:6px;"></div>
-        </div>
 
-        <div class="bench-card">
-          <div class="pane-top">
-            <div>
-              <div class="pane-title">Local Models Library</div>
-              <div id="modelsRootMeta" class="mono" style="font-size:11px;color:var(--muted);"></div>
-            </div>
-            <div class="pane-actions">
-              <button id="btnOpenModelsDirFromTab" type="button" class="small">Open Folder</button>
-              <button id="btnRefreshModels" type="button" class="small">Refresh</button>
-            </div>
-          </div>
-          <div id="localModelsList" style="display:flex;flex-direction:column;gap:6px;"></div>
-        </div>
-
-        <div id="runtimeManagerCard" class="bench-card">
-          <div class="pane-top">
-            <div>
-              <div class="pane-title">Engine Manager</div>
-              <div id="rtHardwareMeta" class="status-meta">Detecting host GPUs and latest release builds...</div>
-            </div>
-            <div class="pane-actions">
-              <button id="btnRefreshRuntimeCatalog" type="button" class="small">Refresh Releases</button>
+            <div class="bench-card">
+              <div class="pane-top">
+                <div style="min-width:0;flex:1;">
+                  <div class="pane-title">Local Models Library</div>
+                  <div id="modelsRootMeta" class="asset-path"></div>
+                </div>
+                <div class="pane-actions">
+                  <button id="btnOpenModelsDirFromTab" type="button" class="small">Open Folder</button>
+                  <button id="btnRefreshModels" type="button" class="small">Refresh</button>
+                </div>
+              </div>
+              <div id="localModelsList" class="asset-scroll-list" style="max-height:280px;"></div>
             </div>
           </div>
 
-          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
-            <div class="form-field" style="flex:1 1 320px;">
-              <label for="rtVariantSelect">Available Releases</label>
-              <select id="rtVariantSelect" class="ui-select" style="padding:8px 10px;font-size:13px;"></select>
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <button id="btnPullRuntime" type="button" class="primary">Pull &amp; Install Latest</button>
-              <button id="btnCancelRuntime" type="button" class="danger" style="display:none;">Cancel</button>
-            </div>
-          </div>
+          <div class="models-engines-col">
+            <div class="bench-card">
+              <div class="pane-top">
+                <div>
+                  <div class="pane-title">Get Models</div>
+                  <div class="status-meta" style="white-space:normal;">Grab a small test quant for your engine or open Hugging Face to browse models</div>
+                </div>
+              </div>
 
-          <div id="rtProgressWrap" style="display:none;">
-            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;">
-              <span id="rtProgressPhase" style="color:var(--accent);">Downloading...</span>
-              <span id="rtProgressPct" class="mono" style="color:var(--muted);">0%</span>
-            </div>
-            <div class="prog-track"><div id="rtProgressFill" class="prog-fill" style="width:0%"></div></div>
-          </div>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <span style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);">Quick Test Models</span>
 
-          <div id="rtErrorBox" class="alert error" style="display:none;"></div>
+                <div class="starter-model-row">
+                  <div class="asset-info">
+                    <div class="asset-title-row">
+                      <span>Qwen2.5-0.5B-Instruct (Q4_K_M)</span>
+                      <span class="pill engine-llamacpp">llama.cpp</span>
+                      <span class="pill">.gguf</span>
+                      <span class="status-meta">~491 MB</span>
+                    </div>
+                    <div class="status-meta" style="margin-top:3px;white-space:normal;">
+                      Smallest broadly used GGUF test model · <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">Hugging Face ↗</a>
+                    </div>
+                  </div>
+                  <button type="button" class="small primary" data-starter-repo="Qwen/Qwen2.5-0.5B-Instruct-GGUF" data-starter-file="qwen2.5-0.5b-instruct-q4_k_m.gguf">Download</button>
+                </div>
 
-          <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);">Installed Engines</span>
-              <span id="rtInstalledRoot" class="mono" style="font-size:11px;color:var(--muted);"></span>
+                <div class="starter-model-row">
+                  <div class="asset-info">
+                    <div class="asset-title-row">
+                      <span>Gemma-4-12B-it (FP8)</span>
+                      <span class="pill engine-basalt">Basalt</span>
+                      <span class="pill">.basalt</span>
+                      <span class="status-meta">~13.4 GB</span>
+                    </div>
+                    <div class="status-meta" style="margin-top:3px;white-space:normal;">
+                      Smallest published Basalt pack for engine tests · <a href="https://huggingface.co/jesdga/Gemma-4-Basalt" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">Hugging Face ↗</a>
+                    </div>
+                  </div>
+                  <button type="button" class="small primary" data-starter-repo="jesdga/Gemma-4-Basalt" data-starter-file="Gemma-4-12B-it-F8.basalt">Download</button>
+                </div>
+              </div>
+
+              <div id="hfProgressWrap" style="display:none;">
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:5px;gap:8px;">
+                  <span id="hfProgressPhase" style="color:var(--accent);">Downloading...</span>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <span id="hfProgressPct" class="mono" style="color:var(--muted);">0%</span>
+                    <button id="btnCancelModelDl" type="button" class="small danger">Cancel</button>
+                  </div>
+                </div>
+                <div class="prog-track"><div id="hfProgressFill" class="prog-fill" style="width:0%"></div></div>
+              </div>
+              <div id="hfErrorBox" class="alert error" style="display:none;"></div>
+
+              <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:10px;">
+                <div style="display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+                  <a class="btn-link primary" href="https://huggingface.co/models" target="_blank" rel="noopener noreferrer">Open Hugging Face ↗</a>
+                  <div class="status-meta" style="flex:1 1 200px;white-space:normal;line-height:1.45;">
+                    Go find the model you're looking for — make sure it matches the <button type="button" id="btnOpenFormatsModal" class="inline-help-link">format for the engine</button> you're targeting.
+                  </div>
+                </div>
+                <div class="status-meta" style="white-space:normal;line-height:1.45;">
+                  Not sure what model size fits your machine? View the <button type="button" id="btnOpenHardwareGuideModal" class="inline-help-link">hardware sizing guide (more info)</button>.
+                </div>
+              </div>
             </div>
-            <div id="rtInstalledList" style="display:flex;flex-direction:column;gap:6px;"></div>
           </div>
         </div>
       </div>
     </main>
+  </div>
+
+  <div id="modelFormatsModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:620px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+        <div>
+          <h2>LLM Model Formats by Engine</h2>
+          <div class="status-meta" style="margin-top:4px;white-space:normal;">Different local inference engines require different weight pack formats. Save downloaded files into your Settings Models Directory.</div>
+        </div>
+        <button id="btnCloseFormatsModal" type="button" class="small">Close</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:9px;font-size:13px;line-height:1.45;">
+        <div class="starter-model-row">
+          <div class="asset-info">
+            <div class="asset-title-row"><span>1. <code>.gguf</code></span><span class="pill engine-llamacpp">llama.cpp</span><span class="pill">Ollama / LM Studio</span></div>
+            <div class="status-meta" style="margin-top:4px;white-space:normal;">Quantized single-file or multi-shard weights (Q4_K_M, Q6_K, Q8_0) plus optional <code>mmproj-*.gguf</code> vision projector. Runs across NVIDIA, AMD, Intel, Apple Metal, and CPU.</div>
+          </div>
+        </div>
+        <div class="starter-model-row">
+          <div class="asset-info">
+            <div class="asset-title-row"><span>2. <code>.basalt</code></span><span class="pill engine-basalt">Basalt</span><span class="pill">NVIDIA Blackwell</span></div>
+            <div class="status-meta" style="margin-top:4px;white-space:normal;">Self-contained single-file NVFP4/FP8 bundles tuned for RTX 50-series GPUs, embedding the tokenizer, drafter, and vision encoder (no separate <code>mmproj</code> file needed).</div>
+          </div>
+        </div>
+        <div class="starter-model-row">
+          <div class="asset-info">
+            <div class="asset-title-row"><span>3. Safetensors (<code>.safetensors</code>)</span><span class="pill">vLLM / SGLang / Transformers</span></div>
+            <div class="status-meta" style="margin-top:4px;white-space:normal;">Standard Hugging Face multi-file checkpoint directories (FP16, BF16, FP8, AWQ, GPTQ) used by high-concurrency Python serving engines.</div>
+          </div>
+        </div>
+        <div class="starter-model-row">
+          <div class="asset-info">
+            <div class="asset-title-row"><span>4. MLX (4-bit / 8-bit)</span><span class="pill">mlx-lm / Apple Silicon</span></div>
+            <div class="status-meta" style="margin-top:4px;white-space:normal;">Unified-memory Safetensors weights converted specifically for Apple M-series Macs using Apple's MLX framework.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="hardwareGuideModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:760px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+        <div>
+          <h2>Hardware Categories &amp; Recommended Model Sizes</h2>
+          <div class="status-meta" style="margin-top:4px;white-space:normal;">General rule of thumb for 4-bit quantized weights plus room for KV cache context.</div>
+        </div>
+        <button id="btnCloseHardwareGuideModal" type="button" class="small">Close</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th>Hardware Category</th>
+              <th>Sweet-Spot Model Sizes</th>
+              <th>Example Models (Hugging Face)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Laptop · 8 GB VRAM</strong><br><span class="status-meta">or 16 GB Unified RAM</span></td>
+              <td><code>1B–8B</code> dense (<code>Q4_K_M</code>)<br><span class="status-meta">8K–32K context</span></td>
+              <td>
+                <a href="https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF" target="_blank" rel="noopener noreferrer">Qwen2.5-7B-Instruct (GGUF)</a><br>
+                <a href="https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF" target="_blank" rel="noopener noreferrer">Llama-3.1-8B-Instruct (GGUF)</a><br>
+                <a href="https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF" target="_blank" rel="noopener noreferrer">Gemma-4-E2B-it (GGUF)</a>
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Desktop · 16 GB VRAM + 64+ GB System RAM</strong></td>
+              <td><code>12B–27B</code> dense in VRAM, or <code>30B–70B</code> MoE with CPU expert offload</td>
+              <td>
+                <a href="https://huggingface.co/jesdga/Gemma-4-Basalt" target="_blank" rel="noopener noreferrer">Gemma-4-12B-it (Basalt)</a><br>
+                <a href="https://huggingface.co/Qwen/Qwen3-14B-GGUF" target="_blank" rel="noopener noreferrer">Qwen3-14B (GGUF)</a><br>
+                <a href="https://huggingface.co/Qwen/Qwen3-30B-A3B-GGUF" target="_blank" rel="noopener noreferrer">Qwen3-30B-A3B MoE (GGUF)</a>
+              </td>
+            </tr>
+            <tr>
+              <td><strong>PC · 24–32 GB VRAM + 32 GB System RAM</strong></td>
+              <td><code>27B–35B</code> dense or MoE fully in VRAM<br><span class="status-meta">128K–262K ctx · 1–2 concurrent slots</span></td>
+              <td>
+                <a href="https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt" target="_blank" rel="noopener noreferrer">Qwen4-35B-A3B NVFP4 (Basalt)</a><br>
+                <a href="https://huggingface.co/jesdga/Qwen3.8-27B-Basalt" target="_blank" rel="noopener noreferrer">Qwen3.8-27B (Basalt)</a><br>
+                <a href="https://huggingface.co/jesdga/Gemma-4-Basalt" target="_blank" rel="noopener noreferrer">Gemma-4-26B-A4B (Basalt)</a>
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Enthusiast · 48+ GB Dual-GPU or 64+ GB Unified RAM</strong></td>
+              <td><code>70B</code> dense (<code>Q4_K_M</code>) or <code>100B+</code> frontier MoE</td>
+              <td>
+                <a href="https://huggingface.co/bartowski/Llama-3.3-70B-Instruct-GGUF" target="_blank" rel="noopener noreferrer">Llama-3.3-70B-Instruct (GGUF)</a><br>
+                <a href="https://huggingface.co/jesdga/Qwen3.8-Flash-Next-Basalt" target="_blank" rel="noopener noreferrer">Qwen3.8-Flash-Next (Basalt)</a><br>
+                <a href="https://huggingface.co/jesdga/DeepSeek-V4.1-Flash-1214-Basalt" target="_blank" rel="noopener noreferrer">DeepSeek-V4.1-Flash (Basalt)</a>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
   </div>
 
   <div id="authOverlay" class="modal-backdrop">
@@ -4487,26 +4766,34 @@ tasks:
       }
     }
 
+    function elideMiddlePath(p, maxLen = 54) {
+      const s = String(p || '');
+      if (s.length <= maxLen || maxLen < 12) return s;
+      const head = Math.ceil((maxLen - 3) * 0.42);
+      const tail = Math.floor((maxLen - 3) * 0.58);
+      return s.slice(0, head) + '...' + s.slice(s.length - tail);
+    }
+
     function renderInstalledRuntimes() {
       const list = el('rtInstalledList');
       if (!list) return;
       const items = state.installedRuntimes || [];
       if (items.length === 0) {
-        list.innerHTML = '<div class="status-meta">No runtimes found in your Runtimes Directories yet. Pick llama.cpp or Basalt above and click Pull &amp; Install Latest.</div>';
+        list.innerHTML = '<div class="status-meta">No runtimes found in your Runtimes Directories yet. Pick a release above and click Pull &amp; Install Latest.</div>';
         return;
       }
       list.innerHTML = '';
       for (const rt of items) {
         const row = document.createElement('div');
-        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:#0b1220;border:1px solid var(--border);border-radius:7px;flex-wrap:wrap;';
+        row.className = 'asset-row';
         const engLabel = rt.engine === 'basalt' ? 'Basalt' : (rt.engine || 'llama.cpp');
         const backendText = rt.backend ? `${rt.backend}${rt.cuda_version ? ' ' + rt.cuda_version : ''}` : (rt.managed ? 'managed' : 'unmanaged');
         const compPill = (rt.companions || []).length > 0 ? `<span class="pill">+cudart</span>` : '';
         const tagPill = rt.tag ? `<span class="pill">${escapeHtml(rt.tag)}</span>` : '';
         const isRoot = String(rt.id || '').startsWith('_root');
         row.innerHTML = `
-          <div style="min-width:0;flex:1;">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;">
+          <div class="asset-info">
+            <div class="asset-title-row">
               <span>${escapeHtml(isRoot ? rt.binary_name : rt.id)}</span>
               <span class="pill engine-badge">${escapeHtml(engLabel)}</span>
               ${tagPill}
@@ -4514,9 +4801,9 @@ tasks:
               ${compPill}
               ${rt.size_bytes ? `<span class="status-meta">${formatBytes(rt.size_bytes)}</span>` : ''}
             </div>
-            <div class="mono" style="font-size:11px;color:var(--muted);margin-top:3px;word-break:break-all;">${escapeHtml(rt.path)}</div>
+            <div class="asset-path" title="${escapeHtml(rt.path)}">${escapeHtml(elideMiddlePath(rt.path, 54))}</div>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;">
+          <div class="asset-actions">
             <button type="button" class="small primary" data-apply-rt="${escapeHtml(rt.path)}">Use in Config</button>
             <button type="button" class="small" data-copy-rt="${escapeHtml(rt.path)}" title="Copy runtime_dir path to clipboard">Copy Path</button>
             <button type="button" class="small" data-open-rt="${escapeHtml(rt.id)}">Open</button>
@@ -4560,6 +4847,9 @@ tasks:
       if (el('btnPullRuntime')) el('btnPullRuntime').disabled = running;
       if (el('btnCancelRuntime')) el('btnCancelRuntime').style.display = running ? 'inline-block' : 'none';
 
+      document.querySelectorAll('[data-starter-repo]').forEach((btn) => {
+        btn.disabled = running;
+      });
       if (wrap) {
         if (running) {
           wrap.style.display = 'block';
@@ -4591,7 +4881,8 @@ tasks:
         state.installedRuntimes = data.installed || [];
         state.runtimeJob = data.job || null;
         if (el('rtInstalledRoot')) {
-          el('rtInstalledRoot').textContent = data.runtimes_dir || '';
+          el('rtInstalledRoot').textContent = elideMiddlePath(data.runtimes_dir || '', 44);
+          el('rtInstalledRoot').title = data.runtimes_dir || '';
         }
         renderRuntimeHardware();
         renderInstalledRuntimes();
@@ -4673,6 +4964,9 @@ tasks:
       if (el('modelDlDot')) el('modelDlDot').style.display = running ? 'inline-block' : 'none';
       const wrap = el('hfProgressWrap');
       const errBox = el('hfErrorBox');
+      document.querySelectorAll('[data-starter-repo]').forEach((btn) => {
+        btn.disabled = running;
+      });
       if (wrap) {
         if (running) {
           wrap.style.display = 'block';
@@ -4695,80 +4989,6 @@ tasks:
       }
     }
 
-    function renderHFListing() {
-      const box = el('hfRepoResults');
-      const mmRow = el('hfMMProjRow');
-      const mmSel = el('hfMMProjSelect');
-      if (!box) return;
-      const listing = state.hfListing;
-      if (!listing) {
-        box.innerHTML = '';
-        if (mmRow) mmRow.style.display = 'none';
-        return;
-      }
-      if (mmRow && mmSel) {
-        const mms = listing.mmproj_files || [];
-        if (mms.length > 0) {
-          mmRow.style.display = 'flex';
-          mmSel.innerHTML = '<option value="">None (text only)</option>';
-          for (const m of mms) {
-            const opt = document.createElement('option');
-            opt.value = m.path;
-            opt.textContent = `${m.path} (${formatBytes(m.size)})`;
-            mmSel.appendChild(opt);
-          }
-        } else {
-          mmRow.style.display = 'none';
-          mmSel.innerHTML = '';
-        }
-      }
-      const items = listing.models || [];
-      if (items.length === 0) {
-        box.innerHTML = `<div class="status-meta">No .gguf or .basalt files found in ${escapeHtml(listing.repo)}.</div>`;
-        return;
-      }
-      box.innerHTML = '';
-      for (const entry of items) {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:#0b1220;border:1px solid var(--border);border-radius:7px;flex-wrap:wrap;';
-        const engPill = `<span class="pill engine-badge">${escapeHtml(entry.engine === 'basalt' ? 'Basalt' : 'llama.cpp')}</span>`;
-        const quantPill = entry.quant ? `<span class="pill">${escapeHtml(entry.quant)}</span>` : '';
-        const shardPill = entry.shard_count > 1 ? `<span class="pill">${entry.shard_count} shards</span>` : '';
-        row.innerHTML = `
-          <div style="min-width:0;flex:1;">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;">
-              <span>${escapeHtml(entry.name)}</span>
-              ${engPill}
-              ${quantPill}
-              ${shardPill}
-              <span class="status-meta">${formatBytes(entry.size_bytes)}</span>
-            </div>
-            <div class="mono" style="font-size:11px;color:var(--muted);margin-top:2px;word-break:break-all;">${escapeHtml(entry.id)}</div>
-          </div>
-          <button type="button" class="small primary">Download</button>
-        `;
-        row.querySelector('button').onclick = async () => {
-          try {
-            const mmPath = mmSel && mmSel.value && entry.engine !== 'basalt' ? mmSel.value : '';
-            const job = await api('/api/models/download', {
-              method: 'POST',
-              body: JSON.stringify({
-                repo: listing.repo,
-                revision: listing.revision,
-                files: (entry.files || []).map((f) => f.path),
-                mmproj_file: mmPath,
-              }),
-            });
-            state.modelDlJob = job;
-            renderModelDownloadJob();
-            clearTimeout(state.modelPollTimer);
-            state.modelPollTimer = setTimeout(() => loadModelsState(), 600);
-          } catch (e) { showToast(e.message, true); }
-        };
-        box.appendChild(row);
-      }
-    }
-
     function renderLocalModels() {
       const list = el('localModelsList');
       if (!list) return;
@@ -4780,22 +5000,22 @@ tasks:
       list.innerHTML = '';
       for (const m of items) {
         const row = document.createElement('div');
-        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:#0b1220;border:1px solid var(--border);border-radius:7px;flex-wrap:wrap;';
+        row.className = 'asset-row';
         const engLabel = m.engine === 'basalt' ? 'Basalt' : 'llama.cpp';
         const quantPill = m.quant ? `<span class="pill">${escapeHtml(m.quant)}</span>` : '';
         const shardPill = m.shard_count > 1 ? `<span class="pill">${m.shard_count} shards</span>` : '';
         const mmPill = m.paired_mmproj ? `<span class="pill">+mmproj</span>` : '';
         row.innerHTML = `
-          <div style="min-width:0;flex:1;">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;">
+          <div class="asset-info">
+            <div class="asset-title-row">
               <span>${escapeHtml(m.name)}</span>
               <span class="pill engine-badge">${escapeHtml(engLabel)}</span>
               ${quantPill}${shardPill}${mmPill}
               <span class="status-meta">${formatBytes(m.size_bytes)}</span>
             </div>
-            <div class="mono" style="font-size:11px;color:var(--muted);margin-top:2px;word-break:break-all;">${escapeHtml(m.path)}</div>
+            <div class="asset-path" title="${escapeHtml(m.path)}">${escapeHtml(elideMiddlePath(m.path, 54))}</div>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0;">
+          <div class="asset-actions">
             <button type="button" class="small primary" data-mkcfg>Create Config</button>
             <button type="button" class="small" data-copypath>Copy Path</button>
             <button type="button" class="small danger" data-delmdl>Delete</button>
@@ -4839,7 +5059,10 @@ tasks:
         const data = await api('/api/models');
         state.localModels = data.local || [];
         state.modelDlJob = data.job || null;
-        if (el('modelsRootMeta')) el('modelsRootMeta').textContent = data.models_dir || '';
+        if (el('modelsRootMeta')) {
+          el('modelsRootMeta').textContent = elideMiddlePath(data.models_dir || '', 54);
+          el('modelsRootMeta').title = data.models_dir || '';
+        }
         renderLocalModels();
         renderModelDownloadJob();
         if (state.modelDlJob && state.modelDlJob.status === 'running') {
@@ -4851,25 +5074,58 @@ tasks:
       } catch (_) {}
     }
 
-    if (el('btnBrowseHF')) {
-      el('btnBrowseHF').onclick = async () => {
-        const repo = el('hfRepoInput') ? el('hfRepoInput').value.trim() : '';
+    document.querySelectorAll('[data-starter-repo]').forEach((btn) => {
+      btn.onclick = async () => {
+        const repo = btn.dataset.starterRepo || '';
+        const file = btn.dataset.starterFile || '';
+        if (!repo || !file) return;
         const errBox = el('hfErrorBox');
         if (errBox) errBox.style.display = 'none';
         try {
-          el('btnBrowseHF').disabled = true;
-          state.hfListing = await api(`/api/models/hf?repo=${encodeURIComponent(repo)}`);
-          renderHFListing();
+          const job = await api('/api/models/download', {
+            method: 'POST',
+            body: JSON.stringify({ repo, files: [file] }),
+          });
+          state.modelDlJob = job;
+          renderModelDownloadJob();
+          clearTimeout(state.modelPollTimer);
+          state.modelPollTimer = setTimeout(() => loadModelsState(), 600);
         } catch (e) {
           if (errBox) {
             errBox.textContent = e.message;
             errBox.style.display = 'block';
           }
-        } finally {
-          el('btnBrowseHF').disabled = false;
         }
       };
+    });
+    if (el('btnOpenFormatsModal')) {
+      el('btnOpenFormatsModal').onclick = () => el('modelFormatsModal')?.classList.add('open');
     }
+    if (el('btnCloseFormatsModal')) {
+      el('btnCloseFormatsModal').onclick = () => el('modelFormatsModal')?.classList.remove('open');
+    }
+    if (el('modelFormatsModal')) {
+      el('modelFormatsModal').onclick = (ev) => {
+        if (ev.target === el('modelFormatsModal')) el('modelFormatsModal').classList.remove('open');
+      };
+    }
+    if (el('btnOpenHardwareGuideModal')) {
+      el('btnOpenHardwareGuideModal').onclick = () => el('hardwareGuideModal')?.classList.add('open');
+    }
+    if (el('btnCloseHardwareGuideModal')) {
+      el('btnCloseHardwareGuideModal').onclick = () => el('hardwareGuideModal')?.classList.remove('open');
+    }
+    if (el('hardwareGuideModal')) {
+      el('hardwareGuideModal').onclick = (ev) => {
+        if (ev.target === el('hardwareGuideModal')) el('hardwareGuideModal').classList.remove('open');
+      };
+    }
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        el('modelFormatsModal')?.classList.remove('open');
+        el('hardwareGuideModal')?.classList.remove('open');
+      }
+    });
     if (el('btnCancelModelDl')) {
       el('btnCancelModelDl').onclick = async () => {
         try {
