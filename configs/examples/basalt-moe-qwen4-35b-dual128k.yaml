@@ -40,6 +40,8 @@ args:
   force-call-on-reopen: true
   thinking-loop-tokens: 64
   thinking-max-codeblocks: 8
+  presence-penalty: 0.4       # Mild flat penalty prevents cross-turn prefix lock-in on long agent loops
+  penalty-last-n: 512         # Lookback window wider than default 64 tokens to span across tool turns
   health-loading: "503"
   cors-origin: "*"
   api-key-file: ${secret_file:engine_api_key}

@@ -32,6 +32,8 @@ args:
   prompt-cache: 2
   ram-reserve-mib: 1024
   fit-max-tokens: true
+  presence-penalty: 0.4
+  penalty-last-n: 512
   spec: auto
   # config: basalt_config.json
 
