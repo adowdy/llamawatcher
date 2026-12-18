@@ -152,5 +152,6 @@ All v1 core features, `LLA-2` through `LLA-20`, and standalone/secrets/remote-to
 3. **Secret Rotation Restart UX & Optional Coarse-Grained MCP:**
    - Prompt or offer a one-click active-server restart in Settings after rotating `engine_api_key` so running engines never stay on an old key.
    - *(Optional)* `llamawatcher mcp` exposing 6–8 coarse-grained tools for sandboxed desktop chat clients that lack shell access.
-4. **Additional Engine Adapters & External Benchmark Harnesses:**
-   - Expand `EngineAdapter` beyond `llama.cpp` and `basalt` as new local inference backends mature.
+4. **vLLM Engine Adapter & Additional Backends (`LLA-22` — Todo):**
+   - Implement a `vllm` `EngineAdapter` (`vllm serve` CLI construction, `--max-model-len` context extraction, `${secret:engine_api_key}` injection, `/health` polling, preflight validation, starter YAML templates, and a distinct sidebar badge) alongside `[vLLM]` integration in the unified **Engines & Models -> Engine Manager** dropdown with native Linux/WSL2 runtime support.
+   - Continue expanding `EngineAdapter` and external benchmark harnesses as additional local inference backends mature.
