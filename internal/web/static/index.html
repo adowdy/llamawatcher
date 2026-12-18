@@ -736,6 +736,11 @@
       border-bottom: 1px solid var(--border);
       white-space: nowrap;
     }
+    table.bench-table th[title] {
+      cursor: help;
+      text-decoration: underline dotted rgba(139, 155, 180, 0.45);
+      text-underline-offset: 3px;
+    }
     table.bench-table td {
       padding: 7px 8px;
       border-bottom: 1px solid rgba(36, 50, 77, 0.55);
@@ -1207,7 +1212,7 @@
       <button id="btnMobileDrawer" type="button" class="small mobile-only" aria-label="Open configs drawer" title="Open Run Configs">☰ Configs</button>
       <h1>LlamaWatcher</h1>
       <div class="nav-tabs">
-        <button id="tabConfig" class="nav-tab active">Config &amp; Logs</button>
+        <button id="tabConfig" class="nav-tab active">Run Config &amp; Logs</button>
         <button id="tabBench" class="nav-tab">Tests &amp; Benchmarks <span id="benchRunningDot" class="pill warn" style="display:none;">running</span></button>
         <button id="tabModels" class="nav-tab">Engines &amp; Models <span id="modelDlDot" class="pill warn" style="display:none;">dl</span></button>
         <button id="tabSettings" class="nav-tab">Settings</button>
@@ -1387,19 +1392,19 @@
             <div id="runDetailFlags"></div>
           </div>
           <div id="runScoreGrid" class="score-grid"></div>
-          <div style="overflow-x:auto;">
+          <div id="runTasksWrap" style="overflow-x:auto;">
             <table class="bench-table">
               <thead>
                 <tr>
-                  <th>Task</th>
-                  <th>Category</th>
-                  <th>Result</th>
-                  <th>Score</th>
-                  <th>Wall</th>
-                  <th>TTFT</th>
-                  <th>pp / tg t/s</th>
-                  <th>Think %</th>
-                  <th>Flags</th>
+                  <th title="Benchmark task name and grading summary">Task</th>
+                  <th title="Workload domain and capability tier (T3 = Frontier Hard, T4 = Deep Context / Concurrency)">Category</th>
+                  <th title="Deterministic PASS or FAIL against compiled tests, exact math, or schema checks">Result</th>
+                  <th title="Weighted task score (0–100); truncated or looped answers are capped or zeroed">Score</th>
+                  <th title="Total end-to-end wall time including prompt prefill, thinking, and answer">Wall</th>
+                  <th title="Time To First Token (milliseconds from request start to first streamed token)">TTFT</th>
+                  <th title="Prompt processing speed (pp) / token decode generation speed (tg) in tokens per second">pp / tg t/s</th>
+                  <th title="Percentage of completion tokens spent inside reasoning (&lt;think&gt;) blocks">Think %</th>
+                  <th title="Diagnostic warnings such as OVERTHINK, TRUNCATED, LOOP, QUEUED, or SCHEMA_ERROR">Flags</th>
                   <th></th>
                 </tr>
               </thead>
@@ -1436,17 +1441,17 @@
             <table class="bench-table">
               <thead>
                 <tr>
-                  <th>When</th>
-                  <th>Config</th>
-                  <th>Suite</th>
-                  <th>Intel</th>
-                  <th>Speed</th>
-                  <th>Eff</th>
-                  <th>Value</th>
-                  <th>Wall</th>
-                  <th>tg t/s</th>
-                  <th>Think %</th>
-                  <th>Flags</th>
+                  <th title="Time the benchmark run started">When</th>
+                  <th title="Run config ID, engine, and short config hash">Config</th>
+                  <th title="Benchmark suite executed (e.g. all, frontier-hard, concurrent-dual)">Suite</th>
+                  <th title="Weighted Intelligence score (0–100 baseline; up to 200 when Tier 3 Frontier + Tier 4 Deep Context are included)">Intel</th>
+                  <th title="Latency-adjusted Speed score (0–100) based on wall-clock Time-to-Answer and TTFT">Speed</th>
+                  <th title="Thinking Efficiency (40%–100%); penalizes OVERTHINK, TRUNCATED, LOOP, or &gt;75% reasoning token overhead">Eff</th>
+                  <th title="Composite Value score: Intelligence × (0.75 + 0.25 × Speed/100) × Efficiency">Value</th>
+                  <th title="Total wall-clock time across all tasks in the suite">Wall</th>
+                  <th title="Average token generation speed across tasks (tokens/sec)">tg t/s</th>
+                  <th title="Percentage of output tokens spent in reasoning blocks instead of final answer">Think %</th>
+                  <th title="Run-level warnings (OVERTHINK, TRUNCATED, LOOP, QUEUED, SCHEMA_ERROR)">Flags</th>
                 </tr>
               </thead>
               <tbody id="benchHistoryBody"></tbody>
@@ -2250,6 +2255,7 @@
       benchPollTimer: null,
       expandedTasks: {},
       paretoFilter: 'workloads',
+      pendingBenchLaunch: null,
       defaultConfigId: '',
       autoStartDefault: false,
       engines: [],
@@ -2630,13 +2636,14 @@
         const recentMs = getConfigRecentMs(item);
         const relTime = mode === 'recent' ? formatRelativeTime(recentMs) : '';
         const timeTag = relTime ? `<span class="config-item-time">${escapeHtml(relTime)}</span>` : '';
-        if (recentMs) {
-          row.title = `Last updated/run: ${new Date(recentMs).toLocaleString()}`;
-        }
+        const fullName = cfg.name || cfg.id;
+        row.title = recentMs
+          ? `${fullName}\nLast updated/run: ${new Date(recentMs).toLocaleString()}`
+          : fullName;
 
         row.innerHTML = `
           <div class="config-item-title">
-            <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cfg.name || cfg.id)}</span>
+            <span title="${escapeHtml(fullName)}" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(fullName)}</span>
             <button type="button" class="icon-btn config-menu-btn" data-config-menu="${escapeHtml(cfg.id)}" aria-haspopup="menu" aria-expanded="false" title="Config actions">⋯</button>
           </div>
           <div class="config-item-tags">
@@ -2804,6 +2811,7 @@
       const found = state.configs.find((c) => c.config.id === id);
       if (!found) return;
       state.selectedId = id;
+      state.selectedRunId = null;
       state.dirty = false;
       el('dirtyFlag').style.display = 'none';
       el('yamlEditor').value = found.config.raw_yaml;
@@ -2813,6 +2821,10 @@
       updateDefaultButton();
       renderPreview(found.preview);
       renderConfigList();
+      renderBenchSuites();
+      renderRunDetail();
+      renderParetoChart();
+      renderBenchHistory();
       const drawerEl = el('configDrawer');
       if (drawerEl && drawerEl.classList.contains('drawer-open')) {
         closeMobileDrawer();
@@ -4001,23 +4013,72 @@
       }).join('');
     }
 
+    function getSelectedConfigObj() {
+      if (!state.selectedId) return null;
+      return state.configs.find((c) => c.config.id === state.selectedId) || null;
+    }
+
+    function isSelectedConfigHealthy() {
+      return !!(state.status &&
+        state.status.state === 'healthy' &&
+        state.selectedId &&
+        state.status.active_config_id === state.selectedId);
+    }
+
+    function runtimeFolderName(p) {
+      const s = String(p || '').trim().replace(/[\\/]+$/, '');
+      if (!s) return '';
+      const parts = s.split(/[\\/]+/);
+      return parts[parts.length - 1] || s;
+    }
+
+    function modelShortName(p) {
+      const s = String(p || '').trim();
+      if (!s) return '';
+      const parts = s.split(/[\\/]+/);
+      return parts[parts.length - 1] || s;
+    }
+
     function renderBenchSuites() {
-      const healthy = state.status && state.status.state === 'healthy';
+      const selObj = getSelectedConfigObj();
+      const selCfg = selObj ? selObj.config : null;
+      const selHealthy = isSelectedConfigHealthy();
+      const anyHealthy = !!(state.status && state.status.state === 'healthy');
+      const launching = !!state.pendingBenchLaunch;
       const running = isBenchRunning();
+      const busy = running || launching;
       const banner = el('benchTargetBanner');
-      if (healthy) {
+
+      if (launching) {
+        const lCfg = state.configs.find((c) => c.config.id === state.pendingBenchLaunch.configId)?.config;
+        const lName = (lCfg && (lCfg.name || lCfg.id)) || state.pendingBenchLaunch.configId;
+        banner.innerHTML = `Launching <b>${escapeHtml(lName)}</b> to run <code>${escapeHtml(state.pendingBenchLaunch.suiteId)}</code> — waiting for healthy server...`;
+      } else if (selCfg) {
+        const selEng = renderEngineBadge(selCfg.engine);
+        const selLabel = escapeHtml(selCfg.name || selCfg.id);
+        if (selHealthy) {
+          banner.innerHTML = `Ready on selected: <b>${selLabel}</b>${selEng ? ' ' + selEng : ''} (${escapeHtml(state.status.endpoint_url || '')})`;
+        } else if (anyHealthy && state.status.active_config_id) {
+          banner.innerHTML = `Selected: <b>${selLabel}</b>${selEng ? ' ' + selEng : ''} · currently running <code>${escapeHtml(state.status.active_config_id)}</code> (running a test will switch servers)`;
+        } else {
+          banner.innerHTML = `Selected: <b>${selLabel}</b>${selEng ? ' ' + selEng : ''} (stopped — running a test will launch this config first)`;
+        }
+      } else if (anyHealthy) {
         const engBadge = renderEngineBadge(state.status.engine);
-        banner.innerHTML = `Target ready: <b>${escapeHtml(state.status.active_config_name || state.status.active_config_id)}</b>${engBadge ? ' ' + engBadge : ''} (${escapeHtml(state.status.endpoint_url || '')})`;
+        banner.innerHTML = `Active: <b>${escapeHtml(state.status.active_config_name || state.status.active_config_id)}</b>${engBadge ? ' ' + engBadge : ''} — select a config on the left to target it`;
       } else {
-        banner.textContent = 'Start a config and wait for healthy status before running tests.';
+        banner.textContent = 'Select a Run Config on the left to launch and benchmark it.';
       }
 
       if (el('suitePickerTargetMeta') && banner) {
         el('suitePickerTargetMeta').innerHTML = banner.innerHTML;
       }
-      el('btnRunAllBench').disabled = !healthy || running || state.benchSuites.length === 0;
-      el('btnCancelBench').style.display = running ? 'inline-block' : 'none';
-      el('benchRunningDot').style.display = running ? 'inline-block' : 'none';
+      const canLaunchOrRun = !!(selCfg && !busy && state.benchSuites.length > 0);
+      const runBtnLabel = selHealthy ? 'Run Full Suite' : 'Launch Selected & Run Suite';
+      el('btnRunAllBench').textContent = runBtnLabel;
+      el('btnRunAllBench').disabled = !canLaunchOrRun;
+      el('btnCancelBench').style.display = busy ? 'inline-block' : 'none';
+      el('benchRunningDot').style.display = busy ? 'inline-block' : 'none';
 
       const grid = el('suiteGrid');
       grid.innerHTML = '';
@@ -4027,6 +4088,7 @@
         card.className = 'suite-item';
         const availBadge = unavail ? `<span class="pill warn" title="${escapeHtml(s.install_hint || '')}">CLI not found</span>` : '';
         const tierBadge = s.tier > 0 ? `<span class="pill" style="margin-left:4px;">T${s.tier}</span>` : '';
+        const singleLabel = selHealthy ? 'Run Suite' : 'Launch & Run';
         card.innerHTML = `
           <div>
             <div class="suite-head">
@@ -4036,7 +4098,7 @@
             <div class="suite-desc" style="margin-top:6px;">${escapeHtml(s.description)}${unavail && s.install_hint ? `<div class="status-meta" style="margin-top:4px;white-space:normal;">${escapeHtml(s.install_hint)}</div>` : ''}</div>
           </div>
           <div style="display:flex;justify-content:flex-end;">
-            <button class="small primary" ${(!healthy || running || unavail) ? 'disabled' : ''}>Run Suite</button>
+            <button class="small primary" ${(!selCfg || busy || unavail) ? 'disabled' : ''}>${singleLabel}</button>
           </div>
         `;
         card.querySelector('button').onclick = () => {
@@ -4095,6 +4157,15 @@
 
     function renderBenchProgress() {
       const wrap = el('benchProgressWrap');
+      if (state.pendingBenchLaunch && !isBenchRunning()) {
+        wrap.style.display = 'block';
+        const lCfg = state.configs.find((c) => c.config.id === state.pendingBenchLaunch.configId)?.config;
+        const lName = (lCfg && (lCfg.name || lCfg.id)) || state.pendingBenchLaunch.configId;
+        el('benchProgressTask').textContent = `Launching ${lName} (waiting for server healthy to run ${state.pendingBenchLaunch.suiteId})...`;
+        el('benchProgressCount').textContent = 'starting';
+        el('benchProgressFill').style.width = '12%';
+        return;
+      }
       if (!isBenchRunning()) {
         wrap.style.display = 'none';
         return;
@@ -4114,22 +4185,48 @@
         const found = state.benchHistory.find((r) => r.run_id === state.selectedRunId);
         if (found) return found;
       }
+      if (state.selectedId) {
+        const forSel = state.benchHistory.find((r) => r.config_id === state.selectedId);
+        if (forSel) return forSel;
+        return null;
+      }
       return state.benchHistory[0] || state.benchActive || null;
     }
 
     function renderRunDetail() {
       const run = getDisplayedRun();
       const card = el('benchDetailCard');
+      const scoreGrid = el('runScoreGrid');
+      const tasksWrap = el('runTasksWrap');
       if (!run) {
-        card.style.display = 'none';
+        const selObj = getSelectedConfigObj();
+        if (!selObj) {
+          card.style.display = 'none';
+          return;
+        }
+        const cfg = selObj.config;
+        const engBadge = renderEngineBadge(cfg.engine);
+        const mdl = modelShortName(cfg.model);
+        const rtName = runtimeFolderName((selObj.preview && selObj.preview.working_dir) || cfg.runtime_dir);
+        card.style.display = 'flex';
+        el('runDetailTitle').innerHTML = `${escapeHtml(cfg.name || cfg.id)}${engBadge ? ' ' + engBadge : ''}${mdl ? ` · <span style="color:var(--muted);font-weight:500;">${escapeHtml(mdl)}</span>` : ''}`;
+        el('runDetailMeta').textContent = `No benchmark runs recorded for this config yet${rtName ? ' · ' + rtName : ''}`;
+        el('runDetailFlags').innerHTML = '';
+        if (scoreGrid) scoreGrid.style.display = 'none';
+        if (tasksWrap) tasksWrap.style.display = 'none';
         return;
       }
       card.style.display = 'flex';
+      if (scoreGrid) scoreGrid.style.display = 'grid';
+      if (tasksWrap) tasksWrap.style.display = 'block';
       const sum = run.summary || {};
       const when = run.started_at ? new Date(run.started_at).toLocaleString() : '';
       const engBadge = renderEngineBadge(run.engine);
-      el('runDetailTitle').innerHTML = `${escapeHtml(run.suite_name || run.suite_id)} — ${escapeHtml(run.config_name || run.config_id)}${engBadge ? ' ' + engBadge : ''} (${escapeHtml(run.status)})`;
-      el('runDetailMeta').textContent = `${when} · engine:${normalizeEngineId(run.engine)} · hash:${run.config_hash || '-'} · ${run.runtime_dir || ''} · ctx:${run.context_size || '-'}${run.model_reported ? ' · model:' + run.model_reported : ''}`;
+      const cfgItem = state.configs.find((c) => c.config.id === run.config_id);
+      const mdl = modelShortName(run.model_reported || (cfgItem && cfgItem.config.model) || '');
+      const rtName = runtimeFolderName(run.runtime_dir || (cfgItem && cfgItem.preview && cfgItem.preview.working_dir) || '');
+      el('runDetailTitle').innerHTML = `${escapeHtml(run.config_name || run.config_id)}${engBadge ? ' ' + engBadge : ''}${mdl ? ` · <span style="color:var(--muted);font-weight:500;">${escapeHtml(mdl)}</span>` : ''} <span class="pill">${escapeHtml(run.status)}</span>`;
+      el('runDetailMeta').textContent = `${run.suite_name || run.suite_id}${when ? ' · ' + when : ''}${rtName ? ' · ' + rtName : ''} · ctx:${run.context_size || '-'}`;
       el('runDetailFlags').innerHTML = renderFlags(sum.flags);
 
       const maxIntel = sum.max_intelligence || 100;
@@ -4410,7 +4507,54 @@
     }
 
     async function startBench(suiteId) {
+      if (isBenchRunning() || state.pendingBenchLaunch) return;
+      const selId = state.selectedId;
+      if (!selId) {
+        showToast('Select a Run Config first', true);
+        return;
+      }
       try {
+        if (!isSelectedConfigHealthy()) {
+          if (state.dirty) await saveSelected();
+          const launch = { configId: selId, suiteId, cancelled: false };
+          state.pendingBenchLaunch = launch;
+          renderBenchSuites();
+          renderBenchProgress();
+
+          const startRes = await api('/api/runner/start', {
+            method: 'POST',
+            body: JSON.stringify({ id: selId }),
+          });
+          renderStatus(startRes);
+
+          const deadline = Date.now() + 180000;
+          let ready = false;
+          while (Date.now() < deadline) {
+            if (launch.cancelled || state.pendingBenchLaunch !== launch) {
+              return;
+            }
+            const st = await api('/api/status');
+            renderStatus(st);
+            if (st.active_config_id !== selId) {
+              throw new Error(`Launch switched away from ${selId}`);
+            }
+            if (st.state === 'healthy') {
+              ready = true;
+              break;
+            }
+            if (st.state === 'stopped' || st.state === 'crashed') {
+              throw new Error(st.last_error || `${selId} entered ${st.state} state before becoming healthy`);
+            }
+            await new Promise((r) => setTimeout(r, 800));
+          }
+          state.pendingBenchLaunch = null;
+          renderBenchSuites();
+          renderBenchProgress();
+          if (!ready) {
+            throw new Error(`Timed out waiting for ${selId} to become healthy`);
+          }
+        }
+
         const run = await api('/api/bench/run', {
           method: 'POST',
           body: JSON.stringify({ suite_id: suiteId }),
@@ -4420,6 +4564,9 @@
         showToast(`Started ${run.suite_name}`);
         refreshBenchState();
       } catch (e) {
+        state.pendingBenchLaunch = null;
+        renderBenchSuites();
+        renderBenchProgress();
         showToast(e.message, true);
       }
     }
@@ -4548,6 +4695,14 @@ tasks:
     };
     el('btnRunAllBench').onclick = () => startBench('all');
     el('btnCancelBench').onclick = async () => {
+      if (state.pendingBenchLaunch) {
+        state.pendingBenchLaunch.cancelled = true;
+        state.pendingBenchLaunch = null;
+        renderBenchSuites();
+        renderBenchProgress();
+        showToast('Cancelled pending launch & benchmark');
+        return;
+      }
       try {
         await api('/api/bench/cancel', { method: 'POST' });
         showToast('Cancelling benchmark...');
