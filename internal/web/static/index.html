@@ -549,16 +549,18 @@
       gap: 10px;
     }
     .models-engines-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.95fr);
+      display: flex;
+      flex-direction: column;
       gap: 14px;
-      align-items: start;
     }
     .models-engines-col {
       display: flex;
       flex-direction: column;
       gap: 14px;
       min-width: 0;
+    }
+    #paretoChart svg {
+      max-height: 360px;
     }
     .asset-scroll-list {
       display: flex;
@@ -1207,7 +1209,7 @@
       <div class="nav-tabs">
         <button id="tabConfig" class="nav-tab active">Config &amp; Logs</button>
         <button id="tabBench" class="nav-tab">Tests &amp; Benchmarks <span id="benchRunningDot" class="pill warn" style="display:none;">running</span></button>
-        <button id="tabModels" class="nav-tab">Models &amp; Engines <span id="modelDlDot" class="pill warn" style="display:none;">dl</span></button>
+        <button id="tabModels" class="nav-tab">Engines &amp; Models <span id="modelDlDot" class="pill warn" style="display:none;">dl</span></button>
         <button id="tabSettings" class="nav-tab">Settings</button>
       </div>
       <span id="statusBadge" class="badge"><span class="dot"></span><span id="statusText">stopped</span></span>
@@ -1357,22 +1359,16 @@
         <div class="bench-card">
           <div class="pane-top">
             <div>
-              <div class="pane-title">Test Suites (Speed vs. Intelligence)</div>
+              <div class="pane-title">Tests &amp; Benchmarks</div>
               <div id="benchTargetBanner" class="status-meta">Waiting for active server status...</div>
             </div>
             <div class="pane-actions">
-              <button id="btnNewCustomSuite" class="small" title="Create or edit custom YAML suites">+ New Suite</button>
-              <button id="btnReloadSuites" class="small" title="Reload custom YAML suites from suites/">Reload Suites</button>
               <button id="btnRunAllBench" class="primary">Run Full Suite</button>
+              <button id="btnOpenSuitePicker" type="button">Run a Single Suite…</button>
               <button id="btnCancelBench" class="danger" style="display:none;">Cancel Run</button>
             </div>
           </div>
           <div id="suiteWarningsBox" class="alerts" style="display:none;"></div>
-          <div id="suiteGrid" class="suite-grid"></div>
-          <div id="customSuiteFilesRow" style="display:none;flex-direction:column;gap:6px;border-top:1px solid var(--border);padding-top:10px;">
-            <span style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);">Custom YAML Suites</span>
-            <div id="customSuiteFilesList" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
-          </div>
           <div id="benchProgressWrap" style="display:none;">
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;">
               <span id="benchProgressTask" style="color:var(--accent);">Running...</span>
@@ -1412,49 +1408,49 @@
           </div>
         </div>
 
-        <div class="pareto-wrap">
-          <div class="bench-card">
-            <div class="pane-top">
-              <div>
-                <div class="pane-title">Speed vs. Intelligence (Pareto)</div>
-                <div class="status-meta">Top-right = smartest &amp; fastest; smoke tests excluded by default</div>
-              </div>
+        <div class="bench-card">
+          <div class="pane-top">
+            <div>
+              <div class="pane-title">Speed vs. Intelligence (Pareto)</div>
+              <div class="status-meta">Top-right = smartest &amp; fastest; filter or compare runs across suites</div>
+            </div>
+            <div class="pane-actions">
               <select id="paretoFilter" class="ui-select" title="Filter suites plotted on Pareto chart">
                 <option value="workloads">Real Workloads (no smoke)</option>
                 <option value="all">All Suites</option>
               </select>
-            </div>
-            <div id="paretoChart"></div>
-          </div>
-
-          <div class="bench-card">
-            <div class="pane-top">
-              <div>
-                <div class="pane-title">Run History &amp; Config Comparisons</div>
-                <div class="status-meta">Click any run to inspect task breakdowns &amp; transcripts</div>
-              </div>
               <button id="btnClearBenchHistory" class="small">Clear History</button>
             </div>
-            <div style="overflow-x:auto;">
-              <table class="bench-table">
-                <thead>
-                  <tr>
-                    <th>When</th>
-                    <th>Config</th>
-                    <th>Suite</th>
-                    <th>Intel</th>
-                    <th>Speed</th>
-                    <th>Eff</th>
-                    <th>Value</th>
-                    <th>Wall</th>
-                    <th>tg t/s</th>
-                    <th>Think %</th>
-                    <th>Flags</th>
-                  </tr>
-                </thead>
-                <tbody id="benchHistoryBody"></tbody>
-              </table>
+          </div>
+          <div id="paretoChart"></div>
+        </div>
+
+        <div class="bench-card">
+          <div class="pane-top">
+            <div>
+              <div class="pane-title">Test Run History</div>
+              <div class="status-meta">Click any run to inspect task breakdowns &amp; transcripts</div>
             </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="bench-table">
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Config</th>
+                  <th>Suite</th>
+                  <th>Intel</th>
+                  <th>Speed</th>
+                  <th>Eff</th>
+                  <th>Value</th>
+                  <th>Wall</th>
+                  <th>tg t/s</th>
+                  <th>Think %</th>
+                  <th>Flags</th>
+                </tr>
+              </thead>
+              <tbody id="benchHistoryBody"></tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -1913,6 +1909,27 @@
             </tr>
           </tbody>
         </table>
+      </div>
+    </div>
+  </div>
+
+  <div id="suitePickerModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:780px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+        <div>
+          <h2>Run a Single Suite</h2>
+          <div id="suitePickerTargetMeta" class="status-meta" style="margin-top:4px;white-space:normal;">Choose an individual benchmark suite or manage custom YAML suites</div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <button id="btnNewCustomSuite" type="button" class="small" title="Create or edit custom YAML suites">+ New Suite</button>
+          <button id="btnReloadSuites" type="button" class="small" title="Reload custom YAML suites from suites/">Reload Suites</button>
+          <button id="btnCloseSuitePicker" type="button" class="small">Close</button>
+        </div>
+      </div>
+      <div id="suiteGrid" class="suite-grid"></div>
+      <div id="customSuiteFilesRow" style="display:none;flex-direction:column;gap:6px;border-top:1px solid var(--border);padding-top:10px;">
+        <span style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);">Custom YAML Suites</span>
+        <div id="customSuiteFilesList" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
       </div>
     </div>
   </div>
@@ -3600,7 +3617,7 @@
           rtHint.style.color = '#7dd3fc';
           rtHint.style.display = 'block';
         } else {
-          rtHint.textContent = `No managed ${selectedEngineId} runtime installed yet — pull one in Models & Engines → Engine Manager to auto-fill runtime_dir.`;
+          rtHint.textContent = `No managed ${selectedEngineId} runtime installed yet — pull one in Engines & Models → Engine Manager to auto-fill runtime_dir.`;
           rtHint.style.color = 'var(--muted)';
           rtHint.style.display = 'block';
         }
@@ -3995,6 +4012,9 @@
         banner.textContent = 'Start a config and wait for healthy status before running tests.';
       }
 
+      if (el('suitePickerTargetMeta') && banner) {
+        el('suitePickerTargetMeta').innerHTML = banner.innerHTML;
+      }
       el('btnRunAllBench').disabled = !healthy || running || state.benchSuites.length === 0;
       el('btnCancelBench').style.display = running ? 'inline-block' : 'none';
       el('benchRunningDot').style.display = running ? 'inline-block' : 'none';
@@ -4019,7 +4039,10 @@
             <button class="small primary" ${(!healthy || running || unavail) ? 'disabled' : ''}>Run Suite</button>
           </div>
         `;
-        card.querySelector('button').onclick = () => startBench(s.id);
+        card.querySelector('button').onclick = () => {
+          el('suitePickerModal')?.classList.remove('open');
+          startBench(s.id);
+        };
         grid.appendChild(card);
       }
 
@@ -4449,6 +4472,20 @@ tasks:
       el('suiteEditorModal').classList.add('open');
     }
 
+    if (el('btnOpenSuitePicker')) {
+      el('btnOpenSuitePicker').onclick = () => {
+        renderBenchSuites();
+        el('suitePickerModal')?.classList.add('open');
+      };
+    }
+    if (el('btnCloseSuitePicker')) {
+      el('btnCloseSuitePicker').onclick = () => el('suitePickerModal')?.classList.remove('open');
+    }
+    if (el('suitePickerModal')) {
+      el('suitePickerModal').onclick = (ev) => {
+        if (ev.target === el('suitePickerModal')) el('suitePickerModal').classList.remove('open');
+      };
+    }
     if (el('btnNewCustomSuite')) el('btnNewCustomSuite').onclick = () => openSuiteEditor('');
     if (el('btnCancelSuiteEditor')) el('btnCancelSuiteEditor').onclick = () => el('suiteEditorModal').classList.remove('open');
     if (el('suiteEditorForm')) {
@@ -5124,6 +5161,7 @@ tasks:
       if (ev.key === 'Escape') {
         el('modelFormatsModal')?.classList.remove('open');
         el('hardwareGuideModal')?.classList.remove('open');
+        el('suitePickerModal')?.classList.remove('open');
       }
     });
     if (el('btnCancelModelDl')) {
