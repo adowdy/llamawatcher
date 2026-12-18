@@ -770,7 +770,7 @@ Return ONLY one ` + "```go" + ` code block containing ` + "`package dagsched`" +
 		Model:       target.ModelName,
 		Messages:    []Message{{Role: "user", Content: prompt}},
 		Temperature: ptrFloat(0.0),
-		MaxTokens:   4096,
+		MaxTokens:   8192,
 	})
 	if err != nil {
 		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.4, "Request failed: "+err.Error(), resp, budget, "HTTP_ERROR")
@@ -1237,7 +1237,7 @@ func (d *DeepContextSuite) runDeepBilling112K(ctx context.Context, client *Clien
 			i, (i%180)+100, i*7, (i%19)-9, (i*2654435761)&0xffffffff)
 	}
 
-	prompt := fmt.Sprintf("Compute the exact final billing ledger state for tenant=acct-zenith-904 from these audit events.\n\n%s\nReturn ONLY raw JSON:\n{\"net_credits\":0,\"voided_entry_id\":\"...\",\"plan_tier\":\"...\",\"active_webhook\":\"...\"}", doc.String())
+	prompt := fmt.Sprintf("Compute the exact final billing ledger state for tenant=acct-zenith-904 from these audit events.\n\n%s\nReturn ONLY raw JSON (including a thorough 150+ word audit reconciliation explanation in summary):\n{\"net_credits\":0,\"voided_entry_id\":\"...\",\"plan_tier\":\"...\",\"active_webhook\":\"...\",\"summary\":\"...\"}", doc.String())
 
 	callCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
@@ -1245,7 +1245,7 @@ func (d *DeepContextSuite) runDeepBilling112K(ctx context.Context, client *Clien
 		Model:       target.ModelName,
 		Messages:    []Message{{Role: "user", Content: prompt}},
 		Temperature: ptrFloat(0.0),
-		MaxTokens:   1500,
+		MaxTokens:   2500,
 	})
 	if err != nil {
 		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Request failed: "+err.Error(), resp, budget, "HTTP_ERROR")
@@ -1257,6 +1257,7 @@ func (d *DeepContextSuite) runDeepBilling112K(ctx context.Context, client *Clien
 		VoidedEntryID string `json:"voided_entry_id"`
 		PlanTier      string `json:"plan_tier"`
 		ActiveWebhook string `json:"active_webhook"`
+		Summary       string `json:"summary"`
 	}
 	if raw == "" || json.Unmarshal([]byte(raw), &got) != nil {
 		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Invalid JSON output", resp, budget, "SCHEMA_ERROR")
@@ -1264,19 +1265,26 @@ func (d *DeepContextSuite) runDeepBilling112K(ctx context.Context, client *Clien
 
 	score := 0.0
 	if got.NetCredits == 4750 {
-		score += 25.0
+		score += 20.0
 	}
 	if got.VoidedEntryID == "tx-3099" {
-		score += 25.0
+		score += 20.0
 	}
 	if got.PlanTier == "enterprise" {
-		score += 25.0
+		score += 20.0
 	}
 	if got.ActiveWebhook == "https://hooks.zenith.example/v2/events" {
-		score += 25.0
+		score += 20.0
+	}
+	sumWords := len(strings.Fields(got.Summary))
+	summaryOK := sumWords >= 80 &&
+		(strings.Contains(got.Summary, "tx-3099") || strings.Contains(got.Summary, "4750") || strings.Contains(got.Summary, "4,750")) &&
+		!DetectRepetitionLoop(got.Summary)
+	if summaryOK {
+		score += 20.0
 	}
 	passed := score == 100.0
-	detail := fmt.Sprintf("ctx_tokens=%d credits=%d voided=%s plan=%s webhook=%s",
-		resp.PromptTokens, got.NetCredits, got.VoidedEntryID, got.PlanTier, got.ActiveWebhook)
+	detail := fmt.Sprintf("ctx_tokens=%d credits=%d voided=%s plan=%s webhook=%s summaryWords=%d",
+		resp.PromptTokens, got.NetCredits, got.VoidedEntryID, got.PlanTier, got.ActiveWebhook, sumWords)
 	return FinalizeTaskScore(taskID, name, cat, score, passed, 1.5, detail, resp, budget)
 }
