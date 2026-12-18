@@ -256,3 +256,19 @@ func TestTemplatesForEngineAndSchemaCacheKey(t *testing.T) {
 		t.Fatalf("expected distinct cache keys per engine, both were %q", k1)
 	}
 }
+
+func TestLlamaCppExtractContextSizePerSlot(t *testing.T) {
+	a, err := ResolveEngine(EngineLlamaCpp)
+	if err != nil {
+		t.Fatalf("ResolveEngine(EngineLlamaCpp): %v", err)
+	}
+	if got := a.ExtractContextSize(RunConfig{Args: map[string]any{"ctx-size": 262144, "parallel": 2}}); got != 131072 {
+		t.Fatalf("ctx-size 262144 parallel 2 = %d, want 131072", got)
+	}
+	if got := a.ExtractContextSize(RunConfig{Args: map[string]any{"ctx-size": 262144, "parallel": 1}}); got != 262144 {
+		t.Fatalf("ctx-size 262144 parallel 1 = %d, want 262144", got)
+	}
+	if got := a.ExtractContextSize(RunConfig{Args: map[string]any{"ctx-size": 65536}}); got != 65536 {
+		t.Fatalf("ctx-size 65536 omitted parallel = %d, want 65536", got)
+	}
+}

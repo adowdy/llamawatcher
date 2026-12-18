@@ -2,6 +2,7 @@ package bench
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -330,15 +331,15 @@ func TestDeepContextSkipsWhenContextTooSmall(t *testing.T) {
 		t.Fatalf("expected 2 results, got %d", len(res32k))
 	}
 	for _, r := range res32k {
-		if r.Passed || r.Tier != 4 || !strings.Contains(r.Detail, "Skipped:") {
-			t.Fatalf("expected clean Tier 4 skip on 32K target, got %+v", r)
+		if r.Passed || r.Tier != 4 || !strings.Contains(r.Detail, "requires per-slot context_size >=") || !slices.Contains(r.Flags, "CONTEXT_LIMIT") {
+			t.Fatalf("expected clean Tier 4 CONTEXT_LIMIT failure on 32K target, got %+v", r)
 		}
 	}
 
-	// Verify 65536 skips 112K task cleanly without touching network for 112K.
+	// Verify 65536 fails 112K task with CONTEXT_LIMIT cleanly without touching network.
 	d := &DeepContextSuite{}
 	r112 := d.runDeepBilling112K(context.Background(), NewClient(), Target{ContextSize: 65536, EndpointURL: "http://127.0.0.1:1"})
-	if r112.Passed || !strings.Contains(r112.Detail, "Skipped: requires context_size >= 131072") {
-		t.Fatalf("expected 112K task skipped cleanly on 65K ctx, got %+v", r112)
+	if r112.Passed || !strings.Contains(r112.Detail, "requires per-slot context_size >= 131072") || !slices.Contains(r112.Flags, "CONTEXT_LIMIT") {
+		t.Fatalf("expected 112K task CONTEXT_LIMIT failure on 65K ctx, got %+v", r112)
 	}
 }

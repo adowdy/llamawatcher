@@ -437,14 +437,23 @@ func (a *llamaCppAdapter) ImportCommand(tokens []string, env map[string]string, 
 }
 
 func (a *llamaCppAdapter) ExtractContextSize(rc RunConfig) int {
+	ctxSize := 32768
 	for _, key := range []string{"ctx-size", "--ctx-size", "c", "-c"} {
 		if v, ok := rc.Args[key]; ok {
 			if n, err := strconv.Atoi(fmt.Sprint(v)); err == nil && n > 0 {
-				return n
+				ctxSize = n
+				break
 			}
 		}
 	}
-	return 32768
+	for _, key := range []string{"parallel", "--parallel", "np", "-np"} {
+		if v, ok := rc.Args[key]; ok {
+			if p, err := strconv.Atoi(fmt.Sprint(v)); err == nil && p > 1 {
+				return ctxSize / p
+			}
+		}
+	}
+	return ctxSize
 }
 
 func (a *llamaCppAdapter) PreflightWarnings(_ RunConfig, _ []string) []string {

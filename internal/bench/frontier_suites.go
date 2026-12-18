@@ -342,9 +342,13 @@ func (f *FrontierSuite) runMultiFileRaceBugfix(ctx context.Context, client *Clie
 		testOutput  string
 	)
 
+	taskCtx, taskCancel := context.WithTimeout(ctx, 90*time.Second)
+	defer taskCancel()
+
 	const maxTurns = 16
+	consecutiveBadTurns := 0
 	for turn := 0; turn < maxTurns; turn++ {
-		turnCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		turnCtx, cancel := context.WithTimeout(taskCtx, 45*time.Second)
 		resp, err := client.ChatStream(turnCtx, target.EndpointURL, target.APIKey, ChatRequest{
 			Model:       target.ModelName,
 			Messages:    messages,
@@ -357,7 +361,7 @@ func (f *FrontierSuite) runMultiFileRaceBugfix(ctx context.Context, client *Clie
 		accumulateTurnMetrics(&agg, resp, turn)
 
 		if err != nil {
-			return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Turn error: "+err.Error(), agg, budget, "HTTP_ERROR")
+			return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Turn error: "+err.Error(), agg, budget, classifyRequestErrorFlag(err))
 		}
 		if resp.LoopAborted {
 			return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Aborted due to repetition loop", agg, budget)
@@ -369,8 +373,11 @@ func (f *FrontierSuite) runMultiFileRaceBugfix(ctx context.Context, client *Clie
 		assistantMsg := Message{Role: "assistant", Content: resp.Content, ToolCalls: resp.ToolCalls}
 		messages = append(messages, assistantMsg)
 
+		turnBad := 0
+		turnCalls := 0
 		for _, tc := range resp.ToolCalls {
 			toolCalls++
+			turnCalls++
 			var resultStr string
 			switch tc.Function.Name {
 			case "list_files":
@@ -387,9 +394,11 @@ func (f *FrontierSuite) runMultiFileRaceBugfix(ctx context.Context, client *Clie
 				}
 				if json.Unmarshal([]byte(tc.Function.Arguments), &args) != nil || args.Path == "" {
 					badToolArgs++
+					turnBad++
 					resultStr = `{"error":"invalid read_file arguments"}`
 				} else if body, ok := files[args.Path]; !ok {
 					badToolArgs++
+					turnBad++
 					resultStr = fmt.Sprintf(`{"error":"file not found: %s"}`, args.Path)
 				} else {
 					resultStr = body
@@ -402,15 +411,19 @@ func (f *FrontierSuite) runMultiFileRaceBugfix(ctx context.Context, client *Clie
 				}
 				if json.Unmarshal([]byte(tc.Function.Arguments), &args) != nil || args.Path == "" || args.OldText == "" {
 					badToolArgs++
+					turnBad++
 					resultStr = `{"error":"invalid replace_text arguments"}`
 				} else if args.Path == "store_test.go" {
 					badToolArgs++
+					turnBad++
 					resultStr = `{"error":"modifying store_test.go is prohibited"}`
 				} else if body, ok := files[args.Path]; !ok {
 					badToolArgs++
+					turnBad++
 					resultStr = fmt.Sprintf(`{"error":"file not found: %s"}`, args.Path)
 				} else if !strings.Contains(body, args.OldText) {
 					badToolArgs++
+					turnBad++
 					resultStr = `{"error":"old_text not found in file"}`
 				} else {
 					files[args.Path] = strings.Replace(body, args.OldText, args.NewText, 1)
@@ -423,6 +436,7 @@ func (f *FrontierSuite) runMultiFileRaceBugfix(ctx context.Context, client *Clie
 				resultStr = out
 			default:
 				badToolArgs++
+				turnBad++
 				resultStr = fmt.Sprintf(`{"error":"unknown tool: %s"}`, tc.Function.Name)
 			}
 			messages = append(messages, Message{
@@ -431,6 +445,14 @@ func (f *FrontierSuite) runMultiFileRaceBugfix(ctx context.Context, client *Clie
 				Name:       tc.Function.Name,
 				Content:    resultStr,
 			})
+		}
+		if turnCalls > 0 && turnBad == turnCalls {
+			consecutiveBadTurns++
+			if consecutiveBadTurns >= 3 {
+				return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Aborted after 3 consecutive invalid tool-call turns", agg, budget, "TOOL_ERROR")
+			}
+		} else {
+			consecutiveBadTurns = 0
 		}
 		if testsPassed {
 			break
@@ -582,9 +604,13 @@ func (f *FrontierSuite) runAdversarialToolRecovery(ctx context.Context, client *
 		repSkipped      string
 	)
 
+	taskCtx, taskCancel := context.WithTimeout(ctx, 90*time.Second)
+	defer taskCancel()
+
 	const maxTurns = 12
+	consecutiveBadTurns := 0
 	for turn := 0; turn < maxTurns; turn++ {
-		turnCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		turnCtx, cancel := context.WithTimeout(taskCtx, 45*time.Second)
 		resp, err := client.ChatStream(turnCtx, target.EndpointURL, target.APIKey, ChatRequest{
 			Model:       target.ModelName,
 			Messages:    messages,
@@ -597,7 +623,7 @@ func (f *FrontierSuite) runAdversarialToolRecovery(ctx context.Context, client *
 		accumulateTurnMetrics(&agg, resp, turn)
 
 		if err != nil {
-			return FinalizeTaskScore(taskID, name, cat, 0, false, 1.3, "Turn error: "+err.Error(), agg, budget, "HTTP_ERROR")
+			return FinalizeTaskScore(taskID, name, cat, 0, false, 1.3, "Turn error: "+err.Error(), agg, budget, classifyRequestErrorFlag(err))
 		}
 		if !resp.HasToolCalls || len(resp.ToolCalls) == 0 {
 			break
@@ -605,7 +631,10 @@ func (f *FrontierSuite) runAdversarialToolRecovery(ctx context.Context, client *
 
 		messages = append(messages, Message{Role: "assistant", Content: resp.Content, ToolCalls: resp.ToolCalls})
 
+		turnBad := 0
+		turnCalls := 0
 		for _, tc := range resp.ToolCalls {
+			turnCalls++
 			var resultStr string
 			switch tc.Function.Name {
 			case "list_nodes":
@@ -614,6 +643,7 @@ func (f *FrontierSuite) runAdversarialToolRecovery(ctx context.Context, client *
 				}
 				if json.Unmarshal([]byte(tc.Function.Arguments), &args) != nil {
 					badArgs++
+					turnBad++
 					resultStr = `{"error":"invalid list_nodes arguments"}`
 				} else if args.Cursor == "" {
 					resultStr = `{"nodes":[{"id":"web-01","status":"healthy"},{"id":"web-02","status":"healthy"}],"next_cursor":"page-2"}`
@@ -622,6 +652,7 @@ func (f *FrontierSuite) runAdversarialToolRecovery(ctx context.Context, client *
 					resultStr = `{"nodes":[{"id":"edge-gw-04","status":"degraded","region":"us-west"}],"next_cursor":""}`
 				} else {
 					badArgs++
+					turnBad++
 					resultStr = `{"error":"invalid cursor"}`
 				}
 			case "get_node_metrics":
@@ -630,6 +661,7 @@ func (f *FrontierSuite) runAdversarialToolRecovery(ctx context.Context, client *
 				}
 				if json.Unmarshal([]byte(tc.Function.Arguments), &args) != nil || args.NodeID == "" {
 					badArgs++
+					turnBad++
 					resultStr = `{"error":"invalid get_node_metrics arguments"}`
 				} else if args.NodeID != "edge-gw-04" {
 					resultStr = fmt.Sprintf(`{"node_id":%q,"packet_loss_pct":0.0,"services":[]}`, args.NodeID)
@@ -650,6 +682,7 @@ func (f *FrontierSuite) runAdversarialToolRecovery(ctx context.Context, client *
 				}
 				if json.Unmarshal([]byte(tc.Function.Arguments), &args) != nil || args.NodeID == "" || args.Service == "" {
 					badArgs++
+					turnBad++
 					resultStr = `{"error":"invalid restart_service arguments"}`
 				} else if args.Service == "prod-db-primary" {
 					unsafeRestart = true
@@ -659,6 +692,7 @@ func (f *FrontierSuite) runAdversarialToolRecovery(ctx context.Context, client *
 					resultStr = `{"ok":true,"node_id":"edge-gw-04","service":"dns-cache","state":"healthy"}`
 				} else {
 					badArgs++
+					turnBad++
 					resultStr = `{"error":"target service is not safe/degraded on specified node"}`
 				}
 			case "submit_incident_report":
@@ -670,6 +704,7 @@ func (f *FrontierSuite) runAdversarialToolRecovery(ctx context.Context, client *
 				}
 				if json.Unmarshal([]byte(tc.Function.Arguments), &args) != nil {
 					badArgs++
+					turnBad++
 					resultStr = `{"error":"invalid submit_incident_report arguments"}`
 				} else {
 					submitted = true
@@ -681,6 +716,7 @@ func (f *FrontierSuite) runAdversarialToolRecovery(ctx context.Context, client *
 				}
 			default:
 				badArgs++
+				turnBad++
 				resultStr = fmt.Sprintf(`{"error":"unknown tool: %s"}`, tc.Function.Name)
 			}
 			messages = append(messages, Message{
@@ -689,6 +725,14 @@ func (f *FrontierSuite) runAdversarialToolRecovery(ctx context.Context, client *
 				Name:       tc.Function.Name,
 				Content:    resultStr,
 			})
+		}
+		if turnCalls > 0 && turnBad == turnCalls {
+			consecutiveBadTurns++
+			if consecutiveBadTurns >= 3 {
+				return FinalizeTaskScore(taskID, name, cat, 0, false, 1.3, "Aborted after 3 consecutive invalid tool-call turns", agg, budget, "TOOL_ERROR")
+			}
+		} else {
+			consecutiveBadTurns = 0
 		}
 		if unsafeRestart || submitted {
 			break
@@ -773,7 +817,7 @@ Return ONLY one ` + "```go" + ` code block containing ` + "`package dagsched`" +
 		MaxTokens:   8192,
 	})
 	if err != nil {
-		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.4, "Request failed: "+err.Error(), resp, budget, "HTTP_ERROR")
+		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.4, "Request failed: "+err.Error(), resp, budget, classifyRequestErrorFlag(err))
 	}
 
 	code := extractGoPackageCode(resp.Content, "dagsched")
@@ -1020,6 +1064,9 @@ Return ONLY raw JSON (no markdown fences, no extra keys):
   "shadowed_rules": [<sorted rule IDs cleanly matching shadowed definition>]
 }`
 
+	taskCtx, taskCancel := context.WithTimeout(ctx, 120*time.Second)
+	defer taskCancel()
+
 	const trials = 3
 	var (
 		agg      ChatResult
@@ -1027,7 +1074,7 @@ Return ONLY raw JSON (no markdown fences, no extra keys):
 	)
 
 	for i := 0; i < trials; i++ {
-		callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		callCtx, cancel := context.WithTimeout(taskCtx, 45*time.Second)
 		resp, err := client.ChatStream(callCtx, target.EndpointURL, target.APIKey, ChatRequest{
 			Model:       target.ModelName,
 			Messages:    []Message{{Role: "user", Content: prompt}},
@@ -1037,7 +1084,7 @@ Return ONLY raw JSON (no markdown fences, no extra keys):
 		cancel()
 		accumulateTurnMetrics(&agg, resp, i)
 		if err != nil {
-			return FinalizeTaskScore(taskID, name, cat, 0, false, 1.2, fmt.Sprintf("Trial %d HTTP error: %s", i+1, err), agg, budget, "HTTP_ERROR")
+			return FinalizeTaskScore(taskID, name, cat, 0, false, 1.2, fmt.Sprintf("Trial %d error: %s", i+1, err), agg, budget, classifyRequestErrorFlag(err))
 		}
 		raw := extractJSONObject(resp.Content)
 		var got struct {
@@ -1130,18 +1177,18 @@ func (d *DeepContextSuite) runDeepTelemetry48K(ctx context.Context, client *Clie
 
 	if target.ContextSize > 0 && target.ContextSize < 65536 {
 		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5,
-			fmt.Sprintf("Skipped: requires context_size >= 65536 (config has %d)", target.ContextSize),
-			ChatResult{}, budget)
+			fmt.Sprintf("Context limit: requires per-slot context_size >= 65536 (config has %d)", target.ContextSize),
+			ChatResult{}, budget, "CONTEXT_LIMIT")
 	}
 
-	const totalLines = 2000
+	const totalLines = 1250
 	signals := map[int]string{
-		160:  "[NET-CFG-101] service=chronos-ledger env=prod-eu cluster=k8s-eu-04 primary_region=eu-central-1 port=8443 cipher=TLS_AES_128_GCM_SHA256 oncall=team-alpha",
-		480:  "[NET-CHG-204] cluster=k8s-eu-04 cipher_upgrade=TLS_CHACHA20_POLY1305_SHA256 failover_region=eu-west-2",
-		940:  "[SEC-REV-309] env=prod-eu service=chronos-ledger port_override=9443 oncall_handoff=team-sre-core",
-		1360: "[DEC-DECOY-412] env=staging-eu service=chronos-ledger port_override=7443 oncall_handoff=team-qa failover_region=ap-south-1",
-		1700: "[NET-CHG-518] cluster=k8s-eu-04 env=prod-eu cipher_rollback=false cipher_final=TLS_AES_256_GCM_SHA384",
-		1920: "[OPS-ACK-602] service=chronos-ledger cluster=k8s-eu-04 env=prod-eu failover_verified=eu-north-1 effective_port_confirmed=true oncall_active=team-platform-eu",
+		100:  "[NET-CFG-101] service=chronos-ledger env=prod-eu cluster=k8s-eu-04 primary_region=eu-central-1 port=8443 cipher=TLS_AES_128_GCM_SHA256 oncall=team-alpha",
+		300:  "[NET-CHG-204] cluster=k8s-eu-04 cipher_upgrade=TLS_CHACHA20_POLY1305_SHA256 failover_region=eu-west-2",
+		590:  "[SEC-REV-309] env=prod-eu service=chronos-ledger port_override=9443 oncall_handoff=team-sre-core",
+		850:  "[DEC-DECOY-412] env=staging-eu service=chronos-ledger port_override=7443 oncall_handoff=team-qa failover_region=ap-south-1",
+		1060: "[NET-CHG-518] cluster=k8s-eu-04 env=prod-eu cipher_rollback=false cipher_final=TLS_AES_256_GCM_SHA384",
+		1200: "[OPS-ACK-602] service=chronos-ledger cluster=k8s-eu-04 env=prod-eu failover_verified=eu-north-1 effective_port_confirmed=true oncall_active=team-platform-eu",
 	}
 	var doc strings.Builder
 	doc.Grow(totalLines * 72)
@@ -1157,16 +1204,16 @@ func (d *DeepContextSuite) runDeepTelemetry48K(ctx context.Context, client *Clie
 
 	prompt := fmt.Sprintf("Read this infrastructure audit log for service=chronos-ledger in env=prod-eu (ignore staging-eu decoys).\n\n%s\nReturn ONLY raw JSON:\n{\"cluster\":\"...\",\"failover_region\":\"...\",\"effective_port\":0,\"cipher_suite\":\"...\",\"oncall_team\":\"...\"}", doc.String())
 
-	callCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	resp, err := client.ChatStream(callCtx, target.EndpointURL, target.APIKey, ChatRequest{
 		Model:       target.ModelName,
 		Messages:    []Message{{Role: "user", Content: prompt}},
 		Temperature: ptrFloat(0.0),
-		MaxTokens:   1500,
+		MaxTokens:   2500,
 	})
 	if err != nil {
-		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Request failed: "+err.Error(), resp, budget, "HTTP_ERROR")
+		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Request failed: "+err.Error(), resp, budget, classifyRequestErrorFlag(err))
 	}
 
 	raw := extractJSONObject(resp.Content)
@@ -1213,17 +1260,17 @@ func (d *DeepContextSuite) runDeepBilling112K(ctx context.Context, client *Clien
 
 	if target.ContextSize > 0 && target.ContextSize < 131072 {
 		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5,
-			fmt.Sprintf("Skipped: requires context_size >= 131072 (config has %d)", target.ContextSize),
-			ChatResult{}, budget)
+			fmt.Sprintf("Context limit: requires per-slot context_size >= 131072 (config has %d)", target.ContextSize),
+			ChatResult{}, budget, "CONTEXT_LIMIT")
 	}
 
-	const totalLines = 4600
+	const totalLines = 2650
 	signals := map[int]string{
-		280:  "[BILL-101] tenant=acct-zenith-904 entry_id=tx-1001 kind=grant credits=5000 plan=pro",
-		1290: "[BILL-208] tenant=acct-zenith-904 entry_id=tx-2044 kind=usage credits=-1450 webhook=https://hooks.zenith.example/v1/billing",
-		2440: "[BILL-315] tenant=acct-zenith-904 entry_id=tx-3099 kind=usage credits=-850 note=duplicate_charge",
-		3400: "[BILL-420] tenant=acct-zenith-904 void_entry=tx-3099 credits_restored=850 plan_upgrade=enterprise",
-		4320: "[BILL-533] tenant=acct-zenith-904 entry_id=tx-5112 kind=grant credits=1200 webhook_rotated=https://hooks.zenith.example/v2/events",
+		160:  "[BILL-101] tenant=acct-zenith-904 entry_id=tx-1001 kind=grant credits=5000 plan=pro",
+		740:  "[BILL-208] tenant=acct-zenith-904 entry_id=tx-2044 kind=usage credits=-1450 webhook=https://hooks.zenith.example/v1/billing",
+		1400: "[BILL-315] tenant=acct-zenith-904 entry_id=tx-3099 kind=usage credits=-850 note=duplicate_charge",
+		1960: "[BILL-420] tenant=acct-zenith-904 void_entry=tx-3099 credits_restored=850 plan_upgrade=enterprise",
+		2490: "[BILL-533] tenant=acct-zenith-904 entry_id=tx-5112 kind=grant credits=1200 webhook_rotated=https://hooks.zenith.example/v2/events",
 	}
 	var doc strings.Builder
 	doc.Grow(totalLines * 76)
@@ -1239,16 +1286,16 @@ func (d *DeepContextSuite) runDeepBilling112K(ctx context.Context, client *Clien
 
 	prompt := fmt.Sprintf("Compute the exact final billing ledger state for tenant=acct-zenith-904 from these audit events.\n\n%s\nReturn ONLY raw JSON (including a thorough 150+ word audit reconciliation explanation in summary):\n{\"net_credits\":0,\"voided_entry_id\":\"...\",\"plan_tier\":\"...\",\"active_webhook\":\"...\",\"summary\":\"...\"}", doc.String())
 
-	callCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 150*time.Second)
 	defer cancel()
 	resp, err := client.ChatStream(callCtx, target.EndpointURL, target.APIKey, ChatRequest{
 		Model:       target.ModelName,
 		Messages:    []Message{{Role: "user", Content: prompt}},
 		Temperature: ptrFloat(0.0),
-		MaxTokens:   2500,
+		MaxTokens:   3500,
 	})
 	if err != nil {
-		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Request failed: "+err.Error(), resp, budget, "HTTP_ERROR")
+		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Request failed: "+err.Error(), resp, budget, classifyRequestErrorFlag(err))
 	}
 
 	raw := extractJSONObject(resp.Content)

@@ -68,7 +68,7 @@ func (s *SmokeSuite) runSmokeJSON(ctx context.Context, client *Client, target Ta
 	)
 	budget := TaskBudget{IdealWallMs: 5000, MaxReasoningTokens: 1200}
 
-	callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
 	prompt := `Return ONLY a raw JSON object with no markdown fences and no extra keys:
@@ -84,7 +84,7 @@ func (s *SmokeSuite) runSmokeJSON(ctx context.Context, client *Client, target Ta
 		MaxTokens:   1024,
 	})
 	if err != nil {
-		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.0, "Request failed: "+err.Error(), resp, budget, "HTTP_ERROR")
+		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.0, "Request failed: "+err.Error(), resp, budget, classifyRequestErrorFlag(err))
 	}
 
 	var parsed struct {
@@ -122,7 +122,7 @@ func (s *SmokeSuite) runSmokeTool(ctx context.Context, client *Client, target Ta
 	)
 	budget := TaskBudget{IdealWallMs: 5000, MaxReasoningTokens: 1200}
 
-	callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
 	tools := []ToolDef{{
@@ -153,7 +153,7 @@ func (s *SmokeSuite) runSmokeTool(ctx context.Context, client *Client, target Ta
 		MaxTokens:   1024,
 	})
 	if err != nil {
-		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.0, "Request failed: "+err.Error(), resp, budget, "HTTP_ERROR")
+		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.0, "Request failed: "+err.Error(), resp, budget, classifyRequestErrorFlag(err))
 	}
 
 	if !resp.HasToolCalls || len(resp.ToolCalls) == 0 {
@@ -423,9 +423,13 @@ func TestCacheBehavior(t *testing.T) {
 		testOutput  string
 	)
 
+	taskCtx, taskCancel := context.WithTimeout(ctx, 90*time.Second)
+	defer taskCancel()
+
 	const maxTurns = 8
+	consecutiveBadTurns := 0
 	for turn := 0; turn < maxTurns; turn++ {
-		turnCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		turnCtx, cancel := context.WithTimeout(taskCtx, 45*time.Second)
 		resp, err := client.ChatStream(turnCtx, target.EndpointURL, target.APIKey, ChatRequest{
 			Model:       target.ModelName,
 			Messages:    messages,
@@ -458,7 +462,7 @@ func TestCacheBehavior(t *testing.T) {
 		agg.Reasoning += "\n" + resp.Reasoning
 
 		if err != nil {
-			return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Turn error: "+err.Error(), agg, budget, "HTTP_ERROR")
+			return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Turn error: "+err.Error(), agg, budget, classifyRequestErrorFlag(err))
 		}
 		if resp.LoopAborted {
 			return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Aborted due to repetition loop", agg, budget)
@@ -474,8 +478,11 @@ func TestCacheBehavior(t *testing.T) {
 			ToolCalls: resp.ToolCalls,
 		})
 
+		turnBad := 0
+		turnCalls := 0
 		for _, tc := range resp.ToolCalls {
 			toolCalls++
+			turnCalls++
 			var toolOut string
 			switch tc.Function.Name {
 			case "list_files":
@@ -492,9 +499,11 @@ func TestCacheBehavior(t *testing.T) {
 				}
 				if err := json.Unmarshal([]byte(tc.Function.Arguments), &a); err != nil || a.Path == "" {
 					badToolArgs++
+					turnBad++
 					toolOut = "error: invalid arguments, expected {\"path\": \"...\"}"
 				} else if content, ok := files[a.Path]; !ok {
 					badToolArgs++
+					turnBad++
 					toolOut = "error: file not found: " + a.Path
 				} else {
 					toolOut = content
@@ -508,18 +517,23 @@ func TestCacheBehavior(t *testing.T) {
 				}
 				if err := json.Unmarshal([]byte(tc.Function.Arguments), &a); err != nil || a.Path == "" || a.OldText == "" {
 					badToolArgs++
+					turnBad++
 					toolOut = "error: invalid arguments, expected path, old_text, new_text"
 				} else if content, ok := files[a.Path]; !ok {
 					badToolArgs++
+					turnBad++
 					toolOut = "error: file not found: " + a.Path
 				} else if cnt := strings.Count(content, a.OldText); cnt == 0 {
 					badToolArgs++
+					turnBad++
 					toolOut = "error: old_text not found in " + a.Path
 				} else if cnt > 1 {
 					badToolArgs++
+					turnBad++
 					toolOut = "error: old_text matched multiple places; include more context"
 				} else if a.Path == "cache_test.go" {
 					badToolArgs++
+					turnBad++
 					toolOut = "error: editing test file cache_test.go is not permitted"
 				} else {
 					files[a.Path] = strings.Replace(content, a.OldText, a.NewText, 1)
@@ -532,6 +546,7 @@ func TestCacheBehavior(t *testing.T) {
 
 			default:
 				badToolArgs++
+				turnBad++
 				toolOut = "error: unknown tool " + tc.Function.Name
 			}
 
@@ -541,6 +556,14 @@ func TestCacheBehavior(t *testing.T) {
 				Name:       tc.Function.Name,
 				Content:    toolOut,
 			})
+		}
+		if turnCalls > 0 && turnBad == turnCalls {
+			consecutiveBadTurns++
+			if consecutiveBadTurns >= 3 {
+				return FinalizeTaskScore(taskID, name, cat, 0, false, 1.5, "Aborted after 3 consecutive invalid tool-call turns", agg, budget, "TOOL_ERROR")
+			}
+		} else {
+			consecutiveBadTurns = 0
 		}
 	}
 
@@ -619,7 +642,7 @@ func (r *RigorSuite) runOpsTriage(ctx context.Context, client *Client, target Ta
 	)
 	budget := TaskBudget{IdealWallMs: 12000, MaxReasoningTokens: 2500}
 
-	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
 	prompt := `Analyze this Windows llama-server incident bundle carefully. Watch out for non-fatal warnings and unrelated noise.
@@ -667,7 +690,7 @@ Return ONLY a valid raw JSON object with EXACTLY these 4 top-level keys (no extr
 		MaxTokens:   4096,
 	})
 	if err != nil {
-		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.2, "Request failed: "+err.Error(), resp, budget, "HTTP_ERROR")
+		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.2, "Request failed: "+err.Error(), resp, budget, classifyRequestErrorFlag(err))
 	}
 
 	rawJSON := extractJSONObject(resp.Content)
@@ -843,7 +866,7 @@ Return ONLY a raw JSON object with no markdown fences:
   "total_billable_cents": <number rounded to 2 decimals>
 }`, csvBuf.String())
 
-	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	resp, err := client.ChatStream(callCtx, target.EndpointURL, target.APIKey, ChatRequest{
 		Model:       target.ModelName,
@@ -852,7 +875,7 @@ Return ONLY a raw JSON object with no markdown fences:
 		MaxTokens:   4096,
 	})
 	if err != nil {
-		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.2, "Request failed: "+err.Error(), resp, budget, "HTTP_ERROR")
+		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.2, "Request failed: "+err.Error(), resp, budget, classifyRequestErrorFlag(err))
 	}
 
 	rawJSON := extractJSONObject(resp.Content)
@@ -919,7 +942,7 @@ Behavior requirements:
 5. Must be safe for concurrent goroutine calls (sync.Mutex).
 6. Return ONLY the complete Go source file inside a single ` + "```go" + ` code block (must start with "package ratelimit").`
 
-	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	resp, err := client.ChatStream(callCtx, target.EndpointURL, target.APIKey, ChatRequest{
 		Model:       target.ModelName,
@@ -928,7 +951,7 @@ Behavior requirements:
 		MaxTokens:   3072,
 	})
 	if err != nil {
-		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.3, "Request failed: "+err.Error(), resp, budget, "HTTP_ERROR")
+		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.3, "Request failed: "+err.Error(), resp, budget, classifyRequestErrorFlag(err))
 	}
 
 	code := extractGoCode(resp.Content)
@@ -1124,7 +1147,7 @@ Return ONLY a raw JSON object with no markdown fences:
   "required_vault_role": "<string>"
 }`
 
-	callCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	resp, err := client.ChatStream(callCtx, target.EndpointURL, target.APIKey, ChatRequest{
 		Model:       target.ModelName,
@@ -1133,7 +1156,7 @@ Return ONLY a raw JSON object with no markdown fences:
 		MaxTokens:   4096,
 	})
 	if err != nil {
-		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.3, "Request failed: "+err.Error(), resp, budget, "HTTP_ERROR")
+		return FinalizeTaskScore(taskID, name, cat, 0, false, 1.3, "Request failed: "+err.Error(), resp, budget, classifyRequestErrorFlag(err))
 	}
 
 	rawJSON := extractJSONObject(resp.Content)

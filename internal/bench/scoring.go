@@ -1,11 +1,33 @@
 package bench
 
 import (
+	"context"
+	"errors"
 	"math"
 	"slices"
 	"sort"
 	"strings"
 )
+
+// classifyRequestErrorFlag distinguishes timeouts and context-overflow errors from generic HTTP failures.
+func classifyRequestErrorFlag(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "TIMEOUT"
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "deadline exceeded") {
+		return "TIMEOUT"
+	}
+	if strings.Contains(msg, "exceed_context_size_error") ||
+		strings.Contains(msg, "exceeds the context") ||
+		strings.Contains(msg, "exceeds the available context") {
+		return "CONTEXT_LIMIT"
+	}
+	return "HTTP_ERROR"
+}
 
 // DetectRepetitionLoop checks whether a response fell into a repetitive tail loop.
 func DetectRepetitionLoop(text string) bool {
@@ -148,6 +170,7 @@ func ComputeSummary(tasks []TaskResult) ScoreSummary {
 		higherScoreSum   = make(map[int]float64)
 		higherWeightSum  = make(map[int]float64)
 		speedScoreSum    float64
+		speedWeightSum   float64
 		totalWallMs      int64
 		ttftSum          int64
 		ttftCount        int64
@@ -161,6 +184,7 @@ func ComputeSummary(tasks []TaskResult) ScoreSummary {
 		overthinkTasks   int
 		truncatedTasks   int
 		loopTasks        int
+		timeoutTasks     int
 		allFlags         []string
 	)
 
@@ -214,7 +238,10 @@ func ComputeSummary(tasks []TaskResult) ScoreSummary {
 		if taskSpeed > 100 {
 			taskSpeed = 100
 		}
-		speedScoreSum += taskSpeed * w
+		if !(t.WallTimeMs == 0 && !t.Passed) {
+			speedScoreSum += taskSpeed * w
+			speedWeightSum += w
+		}
 
 		for _, f := range t.Flags {
 			if !slices.Contains(allFlags, f) {
@@ -227,6 +254,8 @@ func ComputeSummary(tasks []TaskResult) ScoreSummary {
 				truncatedTasks++
 			case "LOOP":
 				loopTasks++
+			case "TIMEOUT":
+				timeoutTasks++
 			}
 		}
 	}
@@ -247,9 +276,12 @@ func ComputeSummary(tasks []TaskResult) ScoreSummary {
 			}
 		}
 	}
-	speed := speedScoreSum / weightSum
+	speed := 0.0
+	if speedWeightSum > 0 {
+		speed = speedScoreSum / speedWeightSum
+	}
 
-	eff := 1.0 - float64(overthinkTasks)*0.05 - float64(truncatedTasks)*0.08 - float64(loopTasks)*0.15
+	eff := 1.0 - float64(overthinkTasks)*0.05 - float64(truncatedTasks)*0.08 - float64(loopTasks)*0.15 - float64(timeoutTasks)*0.10
 	totalComp := reasoningSum + contentSum
 	overheadPct := 0.0
 	if totalComp > 0 {

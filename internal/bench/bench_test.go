@@ -3,6 +3,7 @@ package bench
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -266,5 +267,33 @@ func TestSeedSampleSuiteIfEmpty(t *testing.T) {
 	after, _ := os.ReadFile(samplePath)
 	if string(after) != "custom" {
 		t.Fatalf("expected existing file preserved, got %q", string(after))
+	}
+}
+
+func TestClassifyErrorAndSpeedExcludesZeroWallFailures(t *testing.T) {
+	if got := classifyRequestErrorFlag(context.DeadlineExceeded); got != "TIMEOUT" {
+		t.Fatalf("DeadlineExceeded = %q, want TIMEOUT", got)
+	}
+	if got := classifyRequestErrorFlag(fmt.Errorf("wrap: %w", context.DeadlineExceeded)); got != "TIMEOUT" {
+		t.Fatalf("wrapped DeadlineExceeded = %q, want TIMEOUT", got)
+	}
+	if got := classifyRequestErrorFlag(errors.New(`HTTP 400: {"type":"exceed_context_size_error"}`)); got != "CONTEXT_LIMIT" {
+		t.Fatalf("context error = %q, want CONTEXT_LIMIT", got)
+	}
+	if got := classifyRequestErrorFlag(errors.New("connection refused")); got != "HTTP_ERROR" {
+		t.Fatalf("generic error = %q, want HTTP_ERROR", got)
+	}
+
+	// 0ms CONTEXT_LIMIT failure should NOT boost SpeedScore with a free 100.0; TIMEOUT should penalize Efficiency.
+	sum := ComputeSummary([]TaskResult{
+		{ID: "t1", Passed: true, Score: 100, Weight: 1, WallTimeMs: 40000},
+		{ID: "t2", Passed: false, Score: 0, Weight: 1, WallTimeMs: 0, Flags: []string{"CONTEXT_LIMIT"}},
+		{ID: "t3", Passed: false, Score: 0, Weight: 1, WallTimeMs: 60000, Flags: []string{"TIMEOUT"}},
+	})
+	if sum.SpeedScore > 15 {
+		t.Fatalf("expected SpeedScore not inflated by 0ms failure, got %.1f", sum.SpeedScore)
+	}
+	if sum.Efficiency >= 0.95 {
+		t.Fatalf("expected TIMEOUT to penalize Efficiency (<0.95), got %.3f", sum.Efficiency)
 	}
 }
