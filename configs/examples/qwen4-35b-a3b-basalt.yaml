@@ -24,9 +24,14 @@ args:
   max-context: 131072
   kv: int8
   expert-cache: auto
+  mmap-experts: true
   gpu-mode: none
   ple-io: direct
   vision: dynamic
+  checkpoint-pool-mib: 512
+  prompt-cache: 2
+  ram-reserve-mib: 1024
+  fit-max-tokens: true
   spec: auto
   # config: basalt_config.json
 

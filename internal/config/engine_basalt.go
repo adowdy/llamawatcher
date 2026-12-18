@@ -654,6 +654,10 @@ func (a *basaltAdapter) RenderTemplateYAML(templateID, displayName, modelsDir st
 		argsBlock.WriteString("  # gpu: 0\n")
 		argsBlock.WriteString("  max-context: 65536\n")
 		argsBlock.WriteString("  kv: int8\n")
+		argsBlock.WriteString("  checkpoint-pool-mib: 512\n")
+		argsBlock.WriteString("  prompt-cache: 2\n")
+		argsBlock.WriteString("  ram-reserve-mib: 1024\n")
+		argsBlock.WriteString("  fit-max-tokens: true\n")
 		argsBlock.WriteString("  # spec: 3\n")
 		argsBlock.WriteString("  # config: basalt_config.json\n")
 	case "basalt-vision":
@@ -663,13 +667,22 @@ func (a *basaltAdapter) RenderTemplateYAML(templateID, displayName, modelsDir st
 		argsBlock.WriteString("  kv: int8\n")
 		argsBlock.WriteString("  vision: dynamic\n")
 		argsBlock.WriteString("  expert-cache: auto\n")
+		argsBlock.WriteString("  checkpoint-pool-mib: 512\n")
+		argsBlock.WriteString("  prompt-cache: 2\n")
+		argsBlock.WriteString("  ram-reserve-mib: 1024\n")
+		argsBlock.WriteString("  fit-max-tokens: true\n")
 	default: // basalt-moe
 		modelFile = "moe-model.basalt"
 		argsBlock.WriteString("  # gpu: 0\n")
 		argsBlock.WriteString("  max-context: 65536\n")
 		argsBlock.WriteString("  kv: int8\n")
 		argsBlock.WriteString("  expert-cache: auto\n")
+		argsBlock.WriteString("  # mmap-experts: true  # Flash-Next/Qwen4 only: avoids locking ~9-11 GiB host RAM when all experts fit in VRAM\n")
 		argsBlock.WriteString("  ple-io: direct\n")
+		argsBlock.WriteString("  checkpoint-pool-mib: 512\n")
+		argsBlock.WriteString("  prompt-cache: 2\n")
+		argsBlock.WriteString("  ram-reserve-mib: 1024\n")
+		argsBlock.WriteString("  fit-max-tokens: true\n")
 		argsBlock.WriteString("  # spec: 3\n")
 		argsBlock.WriteString("  # config: basalt_config.json\n")
 	}

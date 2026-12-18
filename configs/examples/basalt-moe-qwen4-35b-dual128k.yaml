@@ -30,8 +30,16 @@ args:
   kv: int8                # Near-lossless INT8 KV prevents 100K+ concurrent repetition loops
   drafter: mtp
   expert-cache: auto
+  mmap-experts: true          # Opt out of ~9-11 GiB page-locked RAM copy when all experts fit in VRAM
   ple-io: direct
   vision: dynamic
+  checkpoint-pool-mib: 512    # Trim default 4 GiB page-locked checkpoint pool to 512 MiB
+  prompt-cache: 2             # Match 2 concurrent slots
+  ram-reserve-mib: 1024       # Keep at least 1 GiB free RAM for Windows/desktop apps
+  fit-max-tokens: true        # Clamp max_tokens cleanly near the 262K ceiling
+  force-call-on-reopen: true
+  thinking-loop-tokens: 64
+  thinking-max-codeblocks: 8
   health-loading: "503"
   cors-origin: "*"
   api-key-file: ${secret_file:engine_api_key}

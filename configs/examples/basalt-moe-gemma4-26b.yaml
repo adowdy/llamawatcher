@@ -25,7 +25,12 @@ model: C:\weights\Gemma-4-26B-A4B-it-NVFP4-F8.basalt
 args:
   gpu: 0
   max-context: 131072
+  max-running: 1
   kv: fp8
   expert-cache: auto
+  checkpoint-pool-mib: 512
+  prompt-cache: 2
+  ram-reserve-mib: 1024
+  fit-max-tokens: true
   health-loading: "503"
   api-key-file: ${secret_file:engine_api_key}
