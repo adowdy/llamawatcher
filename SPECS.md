@@ -55,7 +55,7 @@ The dashboard is organized around four top-level views to keep daily operations 
 
 1. **Config & Logs** — YAML run-config sidebar, live CLI preview & hover schema tooltips, **Copy AI Context** / **Paste & Test** loop, **Allow remote run** approval toggle, host CPU/RAM + GPU telemetry, and collapsible live SSE logs.
 2. **Tests & Benchmarks** — Built-in, custom YAML, and external suites, live streaming progress, Speed-vs-Intelligence Pareto chart, inspectable transcripts, and in-browser custom suite editor with YAML parse warnings.
-3. **Models & Engines** — Consolidated asset hub combining **Hugging Face Model Downloader** + **Local Models Library** with **Engine Manager** (`llama.cpp` and `basalt` release pullers + installed engine list), keeping heavy asset management out of Settings.
+3. **Models & Engines** — Consolidated asset hub combining **Hugging Face Model Downloader** + **Local Models Library** with **Engine Manager** (a single unified **Available Releases** dropdown listing every supported engine—currently `[llama.cpp]` and `[Basalt]`—prefixed cleanly by engine name, which any future engines should also follow instead of separate per-engine toggle tabs, alongside the installed engines list), keeping heavy asset management out of Settings.
 4. **Settings** — Workspace directories (with resolved Home/Data/Binary display), startup default & auto-start preferences, Crash Forensics & Alerts, **Secrets & API Keys**, **Remote Access Tokens**, OpenAI `/v1` Model Router, and Account & Security.
 
 ---

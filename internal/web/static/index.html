@@ -1601,17 +1601,13 @@
               <div id="rtHardwareMeta" class="status-meta">Detecting host GPUs and latest release builds...</div>
             </div>
             <div class="pane-actions">
-              <div id="rtEnginePills" style="display:flex;gap:6px;">
-                <button type="button" class="small active" data-rt-engine="llama.cpp">llama.cpp</button>
-                <button type="button" class="small" data-rt-engine="basalt">Basalt (RTX 50-series)</button>
-              </div>
               <button id="btnRefreshRuntimeCatalog" type="button" class="small">Refresh Releases</button>
             </div>
           </div>
 
           <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
             <div class="form-field" style="flex:1 1 320px;">
-              <label for="rtVariantSelect">Latest <code id="rtCatalogRepo">ggml-org/llama.cpp</code> Build <span id="rtCatalogTag" class="pill" style="display:none;"></span></label>
+              <label for="rtVariantSelect">Available Releases</label>
               <select id="rtVariantSelect" class="ui-select" style="padding:8px 10px;font-size:13px;"></select>
             </div>
             <div style="display:flex;gap:8px;align-items:center;">
@@ -1619,7 +1615,6 @@
               <button id="btnCancelRuntime" type="button" class="danger" style="display:none;">Cancel</button>
             </div>
           </div>
-          <div id="rtRecommendNote" class="status-meta" style="white-space:normal;"></div>
 
           <div id="rtProgressWrap" style="display:none;">
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;">
@@ -4432,64 +4427,64 @@ tasks:
       return true;
     }
 
-    function renderRuntimeCatalog() {
-      const sel = el('rtVariantSelect');
-      const note = el('rtRecommendNote');
-      const tagEl = el('rtCatalogTag');
-      const repoEl = el('rtCatalogRepo');
-      const eng = state.runtimeCatalogEngine || 'llama.cpp';
-      if (repoEl) {
-        repoEl.textContent = eng === 'basalt' ? 'jesdga95/basalt' : 'ggml-org/llama.cpp';
+    // Engine Manager combines releases from every registered engine into a single dropdown.
+    // Keep the explicit [Engine] prefix on every entry so llama.cpp, Basalt, and any future engines share one simple list.
+    function runtimeEngineList() {
+      if (state.engines && state.engines.length > 0) {
+        return state.engines.map((e) => normalizeEngineId(e.id));
       }
-      document.querySelectorAll('[data-rt-engine]').forEach((btn) => {
-        const active = btn.dataset.rtEngine === eng;
-        btn.classList.toggle('active', active);
-        btn.classList.toggle('primary', active);
-      });
-      if (!sel) return;
-      const cat = state.runtimeCatalogs[eng] || state.runtimeCatalog;
-      if (!cat || !(cat.variants || []).length) {
-        sel.innerHTML = '<option value="">No matching binaries loaded</option>';
-        if (tagEl) tagEl.style.display = 'none';
-        if (note) note.textContent = cat && cat.error ? cat.error : `Click Refresh Releases to query ${eng === 'basalt' ? 'jesdga95/basalt' : 'ggml-org/llama.cpp'}.`;
-        return;
-      }
-      if (tagEl) {
-        tagEl.textContent = cat.tag;
-        tagEl.style.display = 'inline-block';
-      }
-      const prevVal = sel.value;
-      sel.innerHTML = '';
-      for (const v of cat.variants) {
-        const opt = document.createElement('option');
-        opt.value = v.id;
-        const recTag = v.recommended ? ' [Recommended]' : '';
-        const instTag = v.already_installed ? ' (Installed)' : '';
-        opt.textContent = `${v.tag} · ${v.label}${recTag}${instTag} — ${formatBytes(v.total_size)}`;
-        sel.appendChild(opt);
-      }
-      if (prevVal && cat.variants.some((v) => v.id === prevVal)) {
-        sel.value = prevVal;
-      } else if (cat.recommended_id) {
-        sel.value = cat.recommended_id;
-      }
-      updateSelectedVariantNote();
+      return ['llama.cpp', 'basalt'];
     }
 
-    function updateSelectedVariantNote() {
+    function runtimeEngineLabel(eng) {
+      const id = normalizeEngineId(eng);
+      if (id === 'basalt') return 'Basalt';
+      if (id === 'llama.cpp') return 'llama.cpp';
+      const meta = engineMeta(id);
+      return (meta && (meta.short_name || meta.name)) || id;
+    }
+
+    function renderRuntimeCatalog() {
       const sel = el('rtVariantSelect');
-      const note = el('rtRecommendNote');
-      const cat = state.runtimeCatalogs[state.runtimeCatalogEngine || 'llama.cpp'] || state.runtimeCatalog;
-      if (!sel || !note || !cat) return;
-      const v = (cat.variants || []).find((item) => item.id === sel.value);
-      if (!v) {
-        note.textContent = '';
+      if (!sel) return;
+      const engines = runtimeEngineList();
+      const entries = [];
+      for (const eng of engines) {
+        const cat = state.runtimeCatalogs[eng];
+        if (!cat || !(cat.variants || []).length) continue;
+        for (const v of cat.variants) {
+          entries.push({ eng, cat, v });
+        }
+      }
+      if (entries.length === 0) {
+        const firstErr = engines.map((e) => state.runtimeCatalogs[e]?.error).find(Boolean);
+        sel.innerHTML = `<option value="">${escapeHtml(firstErr || 'No releases loaded — click Refresh Releases')}</option>`;
         return;
       }
-      const compText = (v.companion_assets || []).length > 0
-        ? `Includes ${(v.companion_assets || []).map((c) => c.name).join(', ')}. `
-        : '';
-      note.textContent = `${v.recommend_reason ? v.recommend_reason + '. ' : ''}${compText}Installs into ${v.install_dir_name}.`;
+
+      const prevVal = sel.value;
+      sel.innerHTML = '';
+      let firstRecommended = '';
+      for (const { eng, v } of entries) {
+        const val = `${eng}::${v.id}`;
+        const opt = document.createElement('option');
+        opt.value = val;
+        const recTag = v.recommended ? ' [Recommended]' : '';
+        const instTag = v.already_installed ? ' (Installed)' : '';
+        opt.textContent = `[${runtimeEngineLabel(eng)}] ${v.tag} · ${v.label}${recTag}${instTag} — ${formatBytes(v.total_size)}`;
+        sel.appendChild(opt);
+        if (!firstRecommended && v.recommended) {
+          firstRecommended = val;
+        }
+      }
+
+      if (prevVal && entries.some((e) => `${e.eng}::${e.v.id}` === prevVal)) {
+        sel.value = prevVal;
+      } else if (firstRecommended) {
+        sel.value = firstRecommended;
+      } else {
+        sel.value = `${entries[0].eng}::${entries[0].v.id}`;
+      }
     }
 
     function renderInstalledRuntimes() {
@@ -4613,33 +4608,23 @@ tasks:
       } catch (_) {}
     }
 
-    async function loadRuntimeCatalog(refresh = false, engineOverride = '') {
-      const eng = engineOverride || state.runtimeCatalogEngine || 'llama.cpp';
-      state.runtimeCatalogEngine = eng;
-      const note = el('rtRecommendNote');
-      if (note && refresh) {
-        note.textContent = eng === 'basalt' ? 'Fetching latest jesdga95/basalt release...' : 'Fetching latest ggml-org/llama.cpp release...';
-      }
-      try {
-        const cat = await api(`/api/runtimes/catalog?engine=${encodeURIComponent(eng)}${refresh ? '&refresh=1' : ''}`);
-        state.runtimeCatalogs[eng] = cat;
-        state.runtimeCatalog = cat;
-        if (cat.hardware) {
-          state.runtimeHardware = cat.hardware;
-          renderRuntimeHardware();
+    async function loadRuntimeCatalog(refresh = false) {
+      const engines = runtimeEngineList();
+      await Promise.allSettled(engines.map(async (eng) => {
+        try {
+          const cat = await api(`/api/runtimes/catalog?engine=${encodeURIComponent(eng)}${refresh ? '&refresh=1' : ''}`);
+          state.runtimeCatalogs[eng] = cat;
+          if (!state.runtimeHardware && cat && cat.hardware) {
+            state.runtimeHardware = cat.hardware;
+            renderRuntimeHardware();
+          }
+        } catch (e) {
+          state.runtimeCatalogs[eng] = { engine: eng, error: e.message, variants: [] };
         }
-        renderRuntimeCatalog();
-      } catch (e) {
-        if (note) note.textContent = 'Could not load release catalog: ' + e.message;
-      }
+      }));
+      renderRuntimeCatalog();
     }
 
-    document.querySelectorAll('[data-rt-engine]').forEach((btn) => {
-      btn.onclick = () => loadRuntimeCatalog(false, btn.dataset.rtEngine);
-    });
-    if (el('rtVariantSelect')) {
-      el('rtVariantSelect').onchange = updateSelectedVariantNote;
-    }
     if (el('btnRefreshRuntimeCatalog')) {
       el('btnRefreshRuntimeCatalog').onclick = async () => {
         await loadRuntimesState(true);
@@ -4649,11 +4634,17 @@ tasks:
     if (el('btnPullRuntime')) {
       el('btnPullRuntime').onclick = async () => {
         try {
-          const eng = state.runtimeCatalogEngine || 'llama.cpp';
-          if (!state.runtimeCatalogs[eng]) {
-            await loadRuntimeCatalog(false, eng);
+          const sel = el('rtVariantSelect');
+          if (!sel || !sel.value || !sel.value.includes('::')) {
+            await loadRuntimeCatalog(false);
           }
-          const variantId = el('rtVariantSelect') ? el('rtVariantSelect').value : '';
+          const rawVal = el('rtVariantSelect') ? el('rtVariantSelect').value : '';
+          const sepIdx = rawVal.indexOf('::');
+          if (sepIdx <= 0) {
+            throw new Error('Select a runtime release first');
+          }
+          const eng = rawVal.slice(0, sepIdx);
+          const variantId = rawVal.slice(sepIdx + 2);
           const job = await api('/api/runtimes/install', {
             method: 'POST',
             body: JSON.stringify({ engine: eng, variant_id: variantId }),
