@@ -27,6 +27,8 @@ import (
 	"github.com/adowdy/llamawatcher/internal/secrets"
 	"github.com/adowdy/llamawatcher/internal/settings"
 	"github.com/adowdy/llamawatcher/internal/tray"
+	"github.com/adowdy/llamawatcher/internal/updater"
+	"github.com/adowdy/llamawatcher/internal/version"
 	"github.com/adowdy/llamawatcher/internal/web"
 )
 
@@ -43,7 +45,12 @@ func main() {
 	autostartFlag := flag.Bool("autostart", false, "Launched automatically on OS login (stay quiet in background)")
 	noBrowserFlag := flag.Bool("no-browser", false, "Do not automatically open the web dashboard in the default browser on launch")
 	resetPwdFlag := flag.Bool("reset-password", false, "Clear stored admin password so first-run setup can be completed on http://127.0.0.1")
+	waitPidFlag := flag.Int("wait-pid", 0, "Internal: wait for this process to exit before starting (used by the self-updater relaunch)")
 	flag.Parse()
+
+	if *waitPidFlag > 0 {
+		updater.WaitForExit(*waitPidFlag, 60*time.Second)
+	}
 
 	baseDir := settings.ResolveBaseDir(*homeFlag)
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
@@ -270,12 +277,19 @@ func main() {
 		}
 	}
 
+	updCtx, updCancel := context.WithCancel(context.Background())
 	shutdown := func() {
+		updCancel()
 		mgr.Shutdown()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 		_ = instance.Remove(dataDir)
+	}
+
+	if version.IsRelease() {
+		log.Printf("LlamaWatcher build %s", version.String())
+		startSelfUpdater(updCtx, settingsStore, mgr, secretStore, shutdown)
 	}
 
 	sigCh := make(chan os.Signal, 1)

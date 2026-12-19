@@ -32,6 +32,9 @@ Run against a local daemon (auto-discovered via data/instance.json) or a remote 
 - llamawatcher restart [id] [--wait-healthy] [--timeout 180]
 - llamawatcher logs [--tail 50]     Bounded recent server logs
 - llamawatcher bench suites | run <suite> [--wait] [--timeout 600] | history [--last 5]
+- llamawatcher version               Print the stamped build commit
+- llamawatcher update [--apply]      Check the release channel (apply only when no instance is running)
+- llamawatcher autostart enable|disable|status   Manage login autostart for this executable
 
 ## RunConfig YAML Schema (configs/<id>.yaml)
 - name, description, engine (llama.cpp | basalt), runtime_dir, binary, host, port
@@ -44,7 +47,7 @@ Run against a local daemon (auto-discovered via data/instance.json) or a remote 
 // IsSubcommand reports whether arg matches a LlamaWatcher CLI client subcommand.
 func IsSubcommand(arg string) bool {
 	switch strings.ToLower(strings.TrimSpace(arg)) {
-	case "agent-guide", "env", "status", "configs", "run", "stop", "restart", "logs", "bench":
+	case "agent-guide", "env", "status", "configs", "run", "stop", "restart", "logs", "bench", "version", "update", "autostart":
 		return true
 	default:
 		return false
@@ -86,6 +89,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		err = runLogs(rest, stdout)
 	case "bench":
 		err = runBench(rest, stdout)
+	case "version":
+		err = runVersion(rest, stdout)
+	case "update":
+		err = runUpdate(rest, stdout)
+	case "autostart":
+		err = runAutostart(rest, stdout)
 	default:
 		err = fmt.Errorf("unknown subcommand %q", sub)
 	}

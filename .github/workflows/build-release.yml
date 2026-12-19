@@ -23,3 +23,84 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H=windowsgui" -o dist/llamawatcher-windows-amd64.exe .
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dist/llamawatcher-linux-amd64 .
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -tags headless -o dist/llamawatcher-darwin-arm64-headless .
+
+  # Publishes the rolling "latest" release that installed copies poll (see internal/updater).
+  # Only runs for pushes to main, and only after tests pass.
+  publish-latest:
+    needs: test-and-cross-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-latest
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Build stamped Windows binary
+        shell: pwsh
+        run: |
+          $built = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $pkg = "github.com/adowdy/llamawatcher/internal/version"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $env:CGO_ENABLED = "0"
+          go build -trimpath -ldflags "-H=windowsgui -s -w -X $pkg.Commit=$env:GITHUB_SHA -X $pkg.BuiltAt=$built" -o dist/llamawatcher-windows-amd64.exe .
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "BUILT_AT=$built" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
+
+      # A broken self-update strands the desktop app, so prove the exact binary we ship starts
+      # and carries the commit stamp before publishing it.
+      - name: Smoke test stamped binary
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path dist/llamawatcher-windows-amd64.exe).Path
+          $p = Start-Process -FilePath $exe -ArgumentList "version" -Wait -PassThru -NoNewWindow -RedirectStandardOutput version.txt
+          if ($p.ExitCode -ne 0) { throw "version exited with $($p.ExitCode)" }
+          $out = Get-Content version.txt -Raw
+          Write-Host $out
+          if ($out -notmatch $env:GITHUB_SHA.Substring(0, 7)) { throw "binary is not stamped with $env:GITHUB_SHA" }
+
+      - name: Write manifest
+        shell: pwsh
+        run: |
+          $exe = "dist/llamawatcher-windows-amd64.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $size = (Get-Item $exe).Length
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/latest/llamawatcher-windows-amd64.exe"
+          $manifest = [ordered]@{
+            commit   = $env:GITHUB_SHA
+            built_at = $env:BUILT_AT
+            assets   = [ordered]@{
+              "windows-amd64" = [ordered]@{
+                name   = "llamawatcher-windows-amd64.exe"
+                url    = $url
+                sha256 = $hash
+                size   = $size
+              }
+            }
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Out-File -FilePath dist/latest.json -Encoding utf8
+          Get-Content dist/latest.json
+
+      - name: Publish rolling "latest" release
+        shell: pwsh
+        run: |
+          git tag -f latest $env:GITHUB_SHA
+          git push -f origin latest
+          gh release view latest *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create latest --prerelease --target $env:GITHUB_SHA --title "Latest (main)" --notes "Rolling build of main, consumed by the in-app updater."
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          # Binary first, manifest last: the manifest never points at a missing asset.
+          gh release upload latest dist/llamawatcher-windows-amd64.exe --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release upload latest dist/latest.json --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release edit latest --notes "Rolling build of main at $env:GITHUB_SHA ($env:BUILT_AT). Consumed by the in-app updater; do not download manually unless installing fresh."

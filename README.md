@@ -45,6 +45,20 @@ go run .
 - **Loopback-Only First-Run Setup:** On first launch (when `data/auth.json` does not exist), LlamaWatcher opens `http://127.0.0.1:7860` where you create your admin password directly (minimum 10 characters, saved as a salted PBKDF2-SHA256 hash). Remote LAN/VPN clients are blocked from claiming the account during setup.
 - **Restore Last Model & OS Login Autostart:** Whenever LlamaWatcher shuts down while a model is running, it remembers that config in `data/state.json` and relaunches it on next startup. On Windows, the tray menu's **Start with Windows** option registers login autostart under `HKCU` without requiring Admin elevation.
 - **Headless Servers:** Set `LLAMAWATCHER_ADMIN_PASSWORD` (min 10 chars) on first run, or SSH port-forward (`-L 7860:127.0.0.1:7860`) to complete the loopback setup wizard.
+
+### Install \& Auto-Update Channel (Windows)
+
+```powershell
+# One-time install to %LOCALAPPDATA%\Programs\LlamaWatcher (no admin). Registers login autostart,
+# a Start Menu shortcut, and sets the model run config that starts on launch.
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -DefaultConfig qwen4-35b-a3b-basalt-dual128k
+```
+
+- **Pipeline:** every push to `main` runs vet/tests on Linux, then builds a commit-stamped Windows binary, smoke-tests it, and publishes it plus `latest.json` (SHA-256 manifest) to the rolling **`latest`** GitHub Release (`.github/workflows/build-release.yml`).
+- **Self-update:** installed (CI-built) copies poll that manifest every 10 minutes, verify the SHA-256, then **wait until the model server is idle** (Basalt `/v1/status` / llama.cpp `/slots`; no model running = apply immediately). They then swap the exe in place (previous build kept as `llamawatcher.exe.old`), relaunch themselves with the same flags and the model that was serving (`--start <active config>`), and the new process waits for the old PID to release its ports. Login autostart keeps pointing at the same installed path, so it persists across updates.
+- **Controls:** set `"auto_update": false` in `settings.json` to opt out. `llamawatcher version` prints the build, `llamawatcher update` checks the channel (`--apply` installs while the app is stopped), and `llamawatcher autostart enable|disable|status` manages login startup. Plain `go build` binaries are unstamped dev builds and never self-update.
+- **Trust model:** updates are only accepted from `https://github.com/<repo>/releases/download/` and must match the manifest's SHA-256. The manifest comes from the same repo, so repo write access is the trust root; protect `main` accordingly.
+- **Uninstall:** `scripts\install.ps1 -Uninstall` (keeps your data in `%APPDATA%\LlamaWatcher`).
 - **LAN / MeshNet & Remote Agents:** Set `server.host: 0.0.0.0` in `configs/_app.yaml` and allow TCP port `7860` through your firewall. Issue scoped `observer` or `runner` tokens under **Settings → Remote Access Tokens** and approve specific configs with **Allow remote run**.
 
 > **Security Model:** Admin sessions can edit run configs and launch local binaries. Keep a strong password, bind to `127.0.0.1` unless you need LAN/VPN access, use `${secret:...}` / `${secret_file:...}` placeholders instead of plaintext keys in YAML, and use a mesh VPN or TLS reverse proxy before exposing port `7860` across untrusted networks.

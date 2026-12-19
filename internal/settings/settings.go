@@ -25,6 +25,16 @@ type Settings struct {
 	WebhookURL          string            `json:"webhook_url,omitempty"`
 	CrashToastEnabled   *bool             `json:"crash_toast_enabled,omitempty"`
 	Router              RouterSettings    `json:"router,omitempty"`
+	// AutoUpdate controls the self-update channel (release builds only). Nil means enabled.
+	AutoUpdate *bool `json:"auto_update,omitempty"`
+}
+
+// AutoUpdateEnabled reports whether the self-updater may apply updates (defaults to true).
+func (s Settings) AutoUpdateEnabled() bool {
+	if s.AutoUpdate == nil {
+		return true
+	}
+	return *s.AutoUpdate
 }
 
 // RouterSettings configures the built-in OpenAI-compatible /v1 model router proxy.
