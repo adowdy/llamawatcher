@@ -1,0 +1,26 @@
+name: Verify Model Recommendation Catalog
+
+on:
+  pull_request:
+    paths:
+      - 'internal/recommend/catalog.json'
+      - 'internal/recommend/*.go'
+  schedule:
+    # Weekly Monday 08:00 UTC check to detect stale/moved Hugging Face model URLs
+    - cron: '0 8 * * 1'
+  workflow_dispatch:
+
+jobs:
+  verify-catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Run recommender schema & solver unit tests
+        run: go test -v ./internal/recommend/...
+      - name: Verify live Hugging Face URLs in catalog.json
+        env:
+          LLAMAWATCHER_VERIFY_CATALOG_URLS: "1"
+        run: go test -v -run TestCatalogHuggingFaceLinksLive ./internal/recommend/...
