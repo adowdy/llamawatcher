@@ -65,23 +65,33 @@ type TaskResult struct {
 	Transcript      string   `json:"transcript,omitempty"`
 }
 
+// SpeedTierInfo classifies measured token-generation speed into human/agentic responsiveness bands.
+// It is ONLY populated from real measured benchmark runs (never estimated).
+type SpeedTierInfo struct {
+	ID          string `json:"id"`                    // too-slow | human-reading | agentic-poor | agentic-medium | agentic-fast | agentic-plaid
+	Label       string `json:"label"`                 // Display label (e.g. "agentic-plaid")
+	Range       string `json:"range"`                 // e.g. "90+ tok/s"
+	Description string `json:"description,omitempty"` // Tooltip explanation of real-world usability
+}
+
 // ScoreSummary aggregates Speed vs. Intelligence and anti-overthinking metrics for a run.
 type ScoreSummary struct {
-	Intelligence         float64  `json:"intelligence"`           // 0-100 baseline + up to 50 per higher tier
-	MaxIntelligence      float64  `json:"max_intelligence,omitempty"`
-	SpeedScore           float64  `json:"speed_score"`            // 0-100 responsiveness from wall time + TTFT
-	Efficiency           float64  `json:"efficiency"`             // 0.40-1.00 overthinking/loop/truncation multiplier
-	ValueScore           float64  `json:"value_score"`            // 0-100 Intelligence * (0.75 + 0.25*Speed/100) * Efficiency
-	PassedTasks          int      `json:"passed_tasks"`
-	TotalTasks           int      `json:"total_tasks"`
-	TotalWallSec         float64  `json:"total_wall_sec"`
-	AvgTTFTMs            int64    `json:"avg_ttft_ms"`
-	AvgPromptTPS         float64  `json:"avg_prompt_tps"`
-	AvgGenTPS            float64  `json:"avg_gen_tps"`
-	TotalReasoningTokens int      `json:"total_reasoning_tokens"`
-	TotalContentTokens   int      `json:"total_content_tokens"`
-	ReasoningOverheadPct float64  `json:"reasoning_overhead_pct"`
-	Flags                []string `json:"flags,omitempty"`
+	Intelligence         float64        `json:"intelligence"`           // 0-100 baseline + up to 50 per higher tier
+	MaxIntelligence      float64        `json:"max_intelligence,omitempty"`
+	SpeedScore           float64        `json:"speed_score"`            // 0-100 responsiveness from wall time + TTFT
+	Efficiency           float64        `json:"efficiency"`             // 0.40-1.00 overthinking/loop/truncation multiplier
+	ValueScore           float64        `json:"value_score"`            // 0-100 Intelligence * (0.75 + 0.25*Speed/100) * Efficiency
+	PassedTasks          int            `json:"passed_tasks"`
+	TotalTasks           int            `json:"total_tasks"`
+	TotalWallSec         float64        `json:"total_wall_sec"`
+	AvgTTFTMs            int64          `json:"avg_ttft_ms"`
+	AvgPromptTPS         float64        `json:"avg_prompt_tps"`
+	AvgGenTPS            float64        `json:"avg_gen_tps"`
+	SpeedTier            *SpeedTierInfo `json:"speed_tier,omitempty"`
+	TotalReasoningTokens int            `json:"total_reasoning_tokens"`
+	TotalContentTokens   int            `json:"total_content_tokens"`
+	ReasoningOverheadPct float64        `json:"reasoning_overhead_pct"`
+	Flags                []string       `json:"flags,omitempty"`
 }
 
 // RunRecord is persisted per benchmark execution for apples-to-apples comparisons.

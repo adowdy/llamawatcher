@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/adowdy/llamawatcher/internal/bench"
 	"github.com/adowdy/llamawatcher/internal/config"
 	"gopkg.in/yaml.v3"
 )
@@ -517,20 +518,23 @@ func findBestVerifiedBenchmark(list []VerifiedBenchmark, tier string, ctx int) *
 	if len(list) == 0 {
 		return nil
 	}
+	attachTier := func(vb VerifiedBenchmark) *VerifiedBenchmark {
+		if vb.SpeedTier == nil && vb.AvgGenTPS > 0 {
+			vb.SpeedTier = bench.ClassifySpeedTier(vb.AvgGenTPS)
+		}
+		return &vb
+	}
 	for i := range list {
 		if strings.EqualFold(list[i].TargetTier, tier) && list[i].ContextSize == ctx {
-			cp := list[i]
-			return &cp
+			return attachTier(list[i])
 		}
 	}
 	for i := range list {
 		if strings.EqualFold(list[i].TargetTier, tier) {
-			cp := list[i]
-			return &cp
+			return attachTier(list[i])
 		}
 	}
-	cp := list[0]
-	return &cp
+	return attachTier(list[0])
 }
 
 // RenderRecommendedYAML generates a ready-to-save, cleanly commented LlamaWatcher RunConfig YAML.
