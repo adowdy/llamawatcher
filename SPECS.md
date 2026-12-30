@@ -6,7 +6,7 @@
 
 ## 1. Vision, Positioning & Core Design Philosophy ("Why")
 
-LlamaWatcher is a **lightweight, zero-bloat local AI control plane, launcher, and benchmark runner** built in Go on top of pluggable inference engines (`llama.cpp` and `basalt`), compiled to a single standalone executable with an embedded web dashboard (`//go:embed`).
+LlamaWatcher is a **lightweight, zero-bloat local AI control plane, launcher, and benchmark runner** built in Go on top of pluggable inference engines (`llama.cpp`, `basalt`, and `strata`), compiled to a single standalone executable with an embedded web dashboard (`//go:embed`).
 
 The team designed LlamaWatcher around three principles:
 
@@ -23,18 +23,19 @@ The team designed LlamaWatcher around three principles:
 The team chose a **single-daemon architecture** where one long-lived process owns process supervision, log streaming, telemetry, secret expansion, benchmark history, and the web/CLI API (`main.go` + 18 focused packages under `internal/`):
 
 - `main.go` — Parses daemon flags (`--home`, `--configs`, `--host`, `--port`, `--headless`, `--start`, `--autostart`, `--no-browser`, `--reset-password`), dispatches client CLI subcommands before daemon startup, enforces single-instance launch, wires stores, and coordinates tray + HTTP shutdown.
-- `internal/config/` — YAML config parser/writer (`_app.yaml` and `<id>.yaml`), `EngineAdapter` registry (`engine.go`, `engine_llamacpp.go`, `engine_basalt.go`), live `--help` schema introspection (`schema.go`), CLI command importer (`import.go`), model-family templates (`templates.go`), and `allow_remote_run` YAML node updates.
+- `internal/config/` — YAML config parser/writer (`_app.yaml` and `<id>.yaml`), `EngineAdapter` registry (`engine.go`, `engine_llamacpp.go`, `engine_basalt.go`, `engine_strata.go`), live `--help` schema introspection (`schema.go`), CLI command importer (`import.go`), model-family templates (`templates.go`), and `allow_remote_run` YAML node updates.
 - `internal/runner/` — Direct child process spawning (never wrapping inside shell scripts), `/health` polling, SSE log ring buffer, and `auto_restart` exponential backoff with a circuit breaker (>3 crashes in 2 minutes).
 - `internal/auth/` — Loopback-only first-run bootstrap, PBKDF2-SHA256 credentials, persistent `HttpOnly` sessions, rate limiting, and scoped remote Bearer tokens (`observer` / `runner`).
 - `internal/secrets/` — Local `0600` named secrets store (`data/secrets.json`), runtime `${secret:...}` and ephemeral `${secret_file:...}` placeholder expansion, inline credential lint warnings, and redaction.
 - `internal/settings/` — OS-standard config/data path resolution, `LLAMAWATCHER_HOME` / `--home` override, startup preferences, and OpenAI router settings persistence.
 - `internal/instance/` — Running-daemon discovery and duplicate-launch prevention (`data/instance.json`).
-- `internal/runtimes/` — Host accelerator detection and release puller for `llama.cpp` and `basalt`.
-- `internal/models/` — Local model library scanner and resumable Hugging Face downloader (including split shards and `mmproj` projectors).
-- `internal/bench/` — Sequential background-safe benchmark runner, streaming OpenAI client with repetition-loop abortion, Speed-vs-Intelligence scoring, built-in suites, YAML custom suites (with embedded starter sample seeding), and external CLI suite adapters (`llama-benchy`, `SACB`, `Toolery`).
+- `internal/runtimes/` — Host accelerator detection and release puller for `llama.cpp`, `basalt`, and `strata` (installing a foreground `lw_strata_foreground.py` bridge so `strata serve` stays inside LlamaWatcher's Job Object / process group).
+- `internal/models/` — Local model library scanner (`.gguf`, `.basalt`, `.strata`) and resumable Hugging Face downloader (including split shards and `mmproj` projectors).
+- `internal/recommend/` — Unified hardware profiler (`hardware.go`), embedded versioned 3-slot-per-engine model catalog (`catalog.json` + optional `data/catalog_override.json`), and hybrid lookup+compute fit solver (`solver.go`) applying single-largest-GPU targeting, OS desktop headroom reserves, `parallel: 1` baselines, and automatic 64K vs. 32K higher-intelligence alternates.
+- `internal/bench/` — Sequential background-safe benchmark runner, streaming OpenAI client with repetition-loop abortion, Speed-vs-Intelligence scoring + measured-only Speed-Tier classification (`too-slow` through `agentic-plaid`), built-in suites, YAML custom suites (with embedded starter sample seeding), and external CLI suite adapters (`llama-benchy`, `SACB`, `Toolery`).
 - `internal/router/` — Single-slot OpenAI-compatible `/v1` model alias proxy with automatic hot-swapping, idle unload, `models.ini` import, and upstream managed key injection.
 - `internal/forensics/` — Crash log pattern analyzer, `crashes.jsonl` history store, OS desktop notifications, and webhook alerts.
-- `internal/gpu/`, `internal/sysinfo/` — Multi-vendor GPU telemetry (`nvidia-smi`, `amd-smi`/`rocm-smi`, `xpu-smi`, Apple Silicon unified memory/Metal) and host CPU/RAM telemetry.
+- `internal/gpu/`, `internal/sysinfo/` — Multi-vendor GPU telemetry (`nvidia-smi`, `amd-smi`/`rocm-smi`, `xpu-smi`, Apple Silicon unified memory/Metal, plus a zero-dependency Windows Registry 64-bit VRAM fallback for non-SMI vendors) and host physical CPU core, RAM, and disk free-space telemetry.
 - `internal/power/` — Admin-only host restart/shutdown orchestration (graceful model teardown followed by OS power command).
 - `internal/tray/` — Desktop system tray integration and headless build stub (`-tags headless`).
 - `internal/cli/` — Thin local and remote CLI client (`agent-guide`, `env`, `status`, `configs`, `run`, `stop`, `restart`, `logs`, `bench`).
@@ -55,7 +56,7 @@ The dashboard is organized around four top-level views to keep daily operations 
 
 1. **Config & Logs** — YAML run-config sidebar, live CLI preview & hover schema tooltips, **Copy AI Context** / **Paste & Test** loop, **Allow remote run** approval toggle, host CPU/RAM + GPU telemetry, and collapsible live SSE logs.
 2. **Tests & Benchmarks** — Built-in, custom YAML, and external suites, live streaming progress, Speed-vs-Intelligence Pareto chart, inspectable transcripts, and in-browser custom suite editor with YAML parse warnings.
-3. **Models & Engines** — Consolidated asset hub combining **Hugging Face Model Downloader** + **Local Models Library** with **Engine Manager** (a single unified **Available Releases** dropdown listing every supported engine—currently `[llama.cpp]` and `[Basalt]`—prefixed cleanly by engine name, which any future engines should also follow instead of separate per-engine toggle tabs, alongside the installed engines list), keeping heavy asset management out of Settings.
+3. **Models & Engines** — Consolidated asset hub combining **Recommended for Your PC** (live hardware-matched 3-slot picks with 64K↔32K alternate toggle and calibrated scores), **Local Models Library**, and **Engine Manager** (a single unified **Available Releases** dropdown listing every supported engine — `[llama.cpp]`, `[Basalt]`, `[Strata]` — prefixed cleanly by engine name, which any future engines should also follow instead of separate per-engine toggle tabs, alongside the installed engines list), keeping heavy asset management out of Settings.
 4. **Settings** — Workspace directories (with resolved Home/Data/Binary display), startup default & auto-start preferences, Crash Forensics & Alerts, **Secrets & API Keys**, **Remote Access Tokens**, OpenAI `/v1` Model Router, and Account & Security.
 
 ---
@@ -105,7 +106,8 @@ The team evaluated exposing a 1:1 MCP server wrapping all HTTP endpoints versus 
 
 ## 4. Configuration, Multi-Engine & Benchmarking Design
 
-- **Pluggable `EngineAdapter` Registry (`internal/config/engine.go`):** Engines are abstracted behind a common interface (`BuildCommand`, `LoadSchema`, `ValidateArgs`, `ListTemplates`, `RenderTemplateYAML`, `ImportCommand`, `ExtractContextSize`, `PreflightWarnings`). Currently registered engines are `llama.cpp` (default, `.gguf` + `mmproj`) and `basalt` (RTX 50-series / Blackwell `.basalt` packs).
+- **Pluggable `EngineAdapter` Registry (`internal/config/engine.go`):** Engines are abstracted behind a common interface (`BuildCommand`, `LoadSchema`, `ValidateArgs`, `ListTemplates`, `RenderTemplateYAML`, `ImportCommand`, `ExtractContextSize`, `PreflightWarnings`). Currently registered engines are `llama.cpp` (default, `.gguf` + `mmproj`), `basalt` (RTX 50-series / Blackwell `.basalt` packs), and `strata` (cross-vendor tiered VRAM/RAM MoE `.strata` packs & GGUF).
+- **Hardware-Aware Out-of-the-Box Sizing (`internal/recommend/`, `docs/hardware-sizing-guide.md`):** Combines an embedded curated lookup catalog (empirically calibrated on RTX 5090 across 8 GB – 32 GB footprints) with dynamic resource math accounting for single-largest-GPU targeting, Windows desktop/browser VRAM reserves (relaxable for Headless Linux), `parallel: 1` baselines, and 64K vs. 32K higher-intelligence alternates. LlamaWatcher stays strictly inference-free: users start from a sensible default, run deterministic benchmarks (earning measured-only Speed-Tier badges), and springboard to further optimization via the enriched **Copy AI Context** / **Paste & Test** loop and `/llms.txt`.
 - **Live Schema Introspection & Hover Tooltips:** Rather than maintaining brittle hardcoded flag lists that drift across weekly `llama.cpp` releases, LlamaWatcher parses `--version` and `--help` from the exact target binary on disk (`runtime_dir`) to power real-time arg validation and in-editor hover tooltips.
 - **Speed-vs-Intelligence Benchmarking (`internal/bench/`):** Benchmarks execute sequentially (`concurrency=1`) so GPU/CPU measurements stay deterministic. Scoring combines accuracy (`Intelligence 0–100`), real wall-clock time-to-answer (`SpeedScore 0–100`), and `Efficiency (0.40–1.00)`—penalizing `TRUNCATED`, `OVERTHINK`, and streaming `LOOP` spirals so fast-but-wrong models never outrank accurate ones. Users can drop custom `.yaml` suites into `suites/` or edit them directly in the browser.
 - **OpenAI `/v1` Model Router (`internal/router/`):** Routes logical aliases (e.g. `fast`, `deep-coder`) over a single-slot inference runner with automatic model hot-swapping and configurable idle unload.

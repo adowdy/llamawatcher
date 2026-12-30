@@ -1,0 +1,46 @@
+# Multi-GPU Reference Example (Extrapolate to Your Card Sizes)
+#
+# By default, LlamaWatcher's recommender targets ONLY your single largest GPU so
+# a secondary display card or mismatched PCIe link never causes desktop stutter.
+# Use this example as a starting point when you intentionally want to pool 2+ GPUs.
+#
+# Example rig below: GPU 0 = 24 GB (e.g. RTX 4090/3090), GPU 1 = 16 GB (e.g. RTX 4070 Ti SUPER)
+# -> tensor-split "22,13" reserves ~2 GB on GPU 0 and ~3 GB on GPU 1 (if driving desktop displays).
+#
+# Engine notes for other backends:
+#   - Basalt: use `gpu: "0,1"`, `gpu-mode: pipeline` (or `tensor`), `gpu-share: "22,13"`
+#   - Strata: use `gpu: "0,1"` and let Strata's planner place hot experts across both cards.
+
+engine: llama.cpp
+name: "Multi-GPU Tensor-Split Example (2x GPUs)"
+description: "Reference multi-GPU llama.cpp config splitting layers proportionally across GPU 0 and GPU 1."
+host: 127.0.0.1
+port: 8080
+priority: below_normal
+auto_restart: false
+
+env:
+  CUDA_DEVICE_ORDER: "PCI_BUS_ID"
+  CUDA_VISIBLE_DEVICES: "0,1"
+
+model: Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+
+args:
+  device: "CUDA0,CUDA1"
+  main-gpu: 0                 # Keep compute scratch & primary attention on the faster GPU 0
+  split-mode: layer           # Use `row` only with NVLink / high-bandwidth P2P; `layer` is safer over PCIe
+  tensor-split: "22,13"       # Proportional VRAM weights matching usable GiB per card (adjust for your GPUs!)
+  n-gpu-layers: 999
+  ctx-size: 131072
+  parallel: 1
+  cache-type-k: q8_0
+  cache-type-v: q8_0
+  flash-attn: "on"
+  jinja: true
+  threads: 12
+  batch-size: 512
+  ubatch-size: 512
+  override-tensor:
+    - "per_layer_token_embd=CPU"
+    # Advanced: pin specific MoE expert layers to GPU 1 or CPU if balancing asymmetric cards:
+    # - "blk\\.(3[0-9])\\.ffn_.*_exps\\.weight=CUDA1"

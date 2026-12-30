@@ -1,18 +1,18 @@
 # LlamaWatcher
 
-Lightweight system-tray launcher, web dashboard, and benchmark runner for local AI inference engines (`llama.cpp`, `basalt`), built in Go.
+Lightweight system-tray launcher, web dashboard, and benchmark runner for local AI inference engines (`llama.cpp`, `basalt`, `strata`), built in Go.
 
 > **Platform Status:** Designed to be platform-agnostic across **Windows, Linux, and macOS** (cross-compiled in CI on every PR). Live end-to-end testing so far has been primarily on **Windows**; Linux and macOS runtime validation is upcoming.
 
 ## Features
 
 - **Easy-to-edit YAML run configs** that work out of the box across all major platforms (Windows, Linux, and macOS).
-- **Built-in runtime & model management**: easily pull inference engines (`llama.cpp`, `basalt`) and Hugging Face models from the **Models & Engines** tab and pair them with simple, side-by-side YAML run configs.
+- **Built-in runtime, hardware-aware sizing & model management**: detect your largest GPU, RAM, and Windows desktop headroom reserve to pick from 3 curated slots per engine (`llama.cpp`, `basalt`, `strata`) — including automatic 64K baseline vs. 32K higher-intelligence alternates — and pull engines & Hugging Face models from **Models & Engines** (see [`docs/hardware-sizing-guide.md`](docs/hardware-sizing-guide.md)).
 - **Flexible `args` map**: any engine flag works out of the box (scalars, booleans, single-dash flags like `-ngl`, and repeated flags like `override-tensor`), with live `--help` schema validation and hover tooltips.
 - **Live CLI preview & YAML editor** in the browser dashboard (`http://127.0.0.1:7860`), plus **Copy AI Context** / **Paste & Test** agent optimization loop.
 - **Process supervision & clean teardown**: direct child spawning, `/health` polling, crash forensics + auto-restart circuit breaker, and OS-native process-group/job teardown.
 - **Live server logs (SSE)** and **Multi-Vendor GPU telemetry**: NVIDIA (`nvidia-smi`), AMD (`amd-smi` / `rocm-smi`), Intel Arc (`xpu-smi`), and Apple Silicon (unified memory / Metal).
-- **Built-in & Custom Benchmark Suites**: Speed vs. Intelligence scoring, thinking-loop detection, Pareto plot, external adapters (`llama-benchy`, `SACB`, `Toolery`), and config-hashed run history.
+- **Built-in & Custom Benchmark Suites**: Speed vs. Intelligence scoring, measured-only Speed-Tier badges (`too-slow` through CSS tartan `agentic-plaid`), thinking-loop detection, Pareto plot, external adapters (`llama-benchy`, `SACB`, `Toolery`), and config-hashed run history.
 - **Security & Scoped Remote Access**: Loopback-only admin setup, PBKDF2-SHA256 login, local `Secrets & API Keys` placeholders (`${secret:...}` / `${secret_file:...}`) so YAML files stay shareable, and scoped `observer` / `runner` Bearer tokens gated by per-config `allow_remote_run`.
 - **Single-Binary Desktop + CLI + Headless Modes**: System tray, `--headless` server mode (`-tags headless` for pure-Go builds), `LLAMAWATCHER_HOME` / `--home` override, single-instance guard, and `env`/`status`/`run`/`logs`/`bench` CLI subcommands.
 

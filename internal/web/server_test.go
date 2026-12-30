@@ -1203,3 +1203,95 @@ func TestRecommendationsEndpointAndCreateConfig(t *testing.T) {
 		t.Fatalf("observer POST /api/recommendations/create-config = %d, want 403", postRes.Code)
 	}
 }
+
+func TestAgentContextAndSpringboardEnrichment(t *testing.T) {
+	base := t.TempDir()
+	configsDir := filepath.Join(base, "configs")
+	_ = os.MkdirAll(configsDir, 0o755)
+	histPath := filepath.Join(base, "benchmarks", "history.jsonl")
+	_ = os.MkdirAll(filepath.Dir(histPath), 0o755)
+
+	// Seed a real benchmark run with GPU snapshot & measured gen_tps so Copy AI Context surfaces both SpeedTier & observed VRAM headroom.
+	recLine := `{"run_id":"run-calib-1","status":"completed","suite_id":"practical-rigor","suite_name":"Practical Rigor","config_id":"qwen4-test","config_name":"Qwen4 Test","engine":"llama.cpp","gpu_snapshot":[{"index":0,"name":"NVIDIA GeForce RTX 5090","memory_used_mib":25592,"memory_total_mib":32607}],"summary":{"intelligence":100,"speed_score":79.5,"efficiency":1,"value_score":94.9,"avg_ttft_ms":435,"avg_gen_tps":198.6}}` + "\n"
+	if err := os.WriteFile(histPath, []byte(recLine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.SaveRunConfigYAML(configsDir, "qwen4-test", "name: Qwen4 Test\nmodel: Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf\nargs:\n  ctx-size: 131072\n  parallel: 1\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	store := settings.NewStore(base)
+	appCfg := config.DefaultAppConfig()
+	mgr := runner.NewManager(appCfg, nil)
+	bmgr := bench.NewManager(histPath, "")
+	srv := NewServer(configsDir, appCfg, mgr, bmgr, store)
+
+	// 1. Enriched Copy AI Context
+	ctxRec := doJSONReq(t, srv.Handler(), http.MethodGet, "/api/configs/qwen4-test/agent-context", nil)
+	if ctxRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/configs/qwen4-test/agent-context = %d %s", ctxRec.Code, ctxRec.Body.String())
+	}
+	var ctxResp struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := json.Unmarshal(ctxRec.Body.Bytes(), &ctxResp); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"## Detected Hardware Tier & Default Sizing Constraints",
+		"Headroom Reserve",
+		"SpeedTier=`agentic-plaid`",
+		"ObservedVRAM=25592/32607 MiB",
+		"## Catalog Sibling Options for This Hardware",
+	} {
+		if !strings.Contains(ctxResp.Prompt, want) {
+			t.Fatalf("agent-context prompt missing %q:\n%s", want, ctxResp.Prompt)
+		}
+	}
+
+	// 2. Enriched /api/agent/env
+	envRec := doJSONReq(t, srv.Handler(), http.MethodGet, "/api/agent/env", nil)
+	if envRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/agent/env = %d %s", envRec.Code, envRec.Body.String())
+	}
+	for _, want := range []string{`"hardware_profile":`, `"recommended_engine":`, `"best_perf":`, `"agentic-plaid"`} {
+		if !strings.Contains(envRec.Body.String(), want) {
+			t.Fatalf("/api/agent/env missing %s: %s", want, envRec.Body.String())
+		}
+	}
+
+	// 3. Enriched /llms.txt
+	llmsRec := doJSONReq(t, srv.Handler(), http.MethodGet, "/llms.txt", nil)
+	if llmsRec.Code != http.StatusOK {
+		t.Fatalf("GET /llms.txt = %d", llmsRec.Code)
+	}
+	for _, want := range []string{"**Hardware Tier**:", "GET /api/hardware/profile", "GET /api/recommendations"} {
+		if !strings.Contains(llmsRec.Body.String(), want) {
+			t.Fatalf("/llms.txt missing %q:\n%s", want, llmsRec.Body.String())
+		}
+	}
+}
+
+func TestExampleConfigsParseCleanly(t *testing.T) {
+	exDir := filepath.Join("..", "..", "configs", "examples")
+	cfgs, err := config.LoadAllRunConfigs(exDir)
+	if err != nil {
+		t.Fatalf("LoadAllRunConfigs(%s): %v", exDir, err)
+	}
+	wantIDs := map[string]bool{
+		"qwen4-35b-a3b-windows-desktop":    false,
+		"qwen4-35b-a3b-headless-linux":     false,
+		"multi-gpu-tensor-split-example":   false,
+		"strata-moe-qwen4-35b-compact":     false,
+	}
+	for _, rc := range cfgs {
+		if _, ok := wantIDs[rc.ID]; ok {
+			wantIDs[rc.ID] = true
+		}
+	}
+	for id, found := range wantIDs {
+		if !found {
+			t.Fatalf("expected example config %q to load cleanly from configs/examples", id)
+		}
+	}
+}

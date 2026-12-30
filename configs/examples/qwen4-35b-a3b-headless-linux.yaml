@@ -1,0 +1,46 @@
+# Contrasting Example (2 of 2): Dedicated / Headless Linux Server
+# Compare with: configs/examples/qwen4-35b-a3b-windows-desktop.yaml
+#
+# Target: Dedicated headless Linux GPU (no desktop compositor, no browser on GPU)
+# recovering ~1.5-1.8 GiB of VRAM headroom (~31.4 GiB usable on 32 GB GPU).
+#
+# What that recovered VRAM buys you:
+#   1. Full 262,144 (256K) context window with lossless bf16/f16 KV or Q8_0 KV + higher batch size, OR
+#   2. Stepping up from UD-Q4_K_XL (~23.9 GiB GPU) to UD-Q5_K_XL (~27.8 GiB GPU) on 32 GB, OR
+#   3. Fitting Basalt Qwen4-35B-A3B NVFP4 (21.9 GiB peak) cleanly on a 24 GB headless card!
+
+engine: llama.cpp
+name: "Qwen4-35B-A3B (Headless Linux · 262K / Higher Quant)"
+description: "Headless Linux config recovering ~1.8 GiB desktop VRAM for full 262K context (or UD-Q5_K_XL upgrade)."
+host: 0.0.0.0
+port: 8080
+priority: normal
+auto_restart: true
+
+env:
+  CUDA_DEVICE_ORDER: "PCI_BUS_ID"
+  CUDA_VISIBLE_DEVICES: "0"
+
+# Swap to UD-Q5_K_XL-00001-of-00002.gguf on a 32 GB headless card if you prefer extra weight precision over 262K ctx.
+model: Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+
+args:
+  device: CUDA0
+  main-gpu: 0
+  n-gpu-layers: 999
+  ctx-size: 262144            # Full 256K native context using recovered headless headroom
+  parallel: 1                 # Raise to 2 if serving concurrent coding agents
+  cache-type-k: q8_0
+  cache-type-v: q8_0
+  flash-attn: "on"
+  jinja: true
+  threads: 12
+  batch-size: 2048            # Larger prefill batch enabled by recovered headless VRAM
+  ubatch-size: 512
+  temp: 0.6
+  top-p: 0.95
+  top-k: 20
+  min-p: 0
+  api-key-file: ${secret_file:engine_api_key}
+  override-tensor:
+    - "per_layer_token_embd=CPU"
