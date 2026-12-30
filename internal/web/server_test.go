@@ -1127,3 +1127,79 @@ func TestHardwareProfileEndpointAndPresets(t *testing.T) {
 		t.Fatalf("expected basalt recommendation for 5090 preset, got %d %s", rec5090.Code, rec5090.Body.String())
 	}
 }
+
+func TestRecommendationsEndpointAndCreateConfig(t *testing.T) {
+	base := t.TempDir()
+	configsDir := filepath.Join(base, "configs")
+	_ = os.MkdirAll(configsDir, 0o755)
+	store := settings.NewStore(base)
+	appCfg := config.DefaultAppConfig()
+	mgr := runner.NewManager(appCfg, nil)
+	srv := NewServer(configsDir, appCfg, mgr, nil, store)
+
+	// 1. 16 GB Windows gaming preset on llama.cpp exposes recommendations + 32K high-intelligence alternate.
+	rec16 := doJSONReq(t, srv.Handler(), http.MethodGet, "/api/recommendations?preset=win-16gb-32ram&engine=llama.cpp", nil)
+	if rec16.Code != http.StatusOK {
+		t.Fatalf("GET /api/recommendations status=%d body=%s", rec16.Code, rec16.Body.String())
+	}
+	body16 := rec16.Body.String()
+	for _, want := range []string{`"recommendations":[`, `"short_context_alternate"`, `"high_intelligence_32k"`, `"installed_engines"`, `"presets":[`} {
+		if !strings.Contains(body16, want) {
+			t.Fatalf("expected %s in 16GB recommendations response: %s", want, body16)
+		}
+	}
+
+	// 2. 32 GB RTX 5090 Basalt returns verified speed_tier (agentic-plaid) and creates a valid hardware-tuned YAML config.
+	rec5090 := doJSONReq(t, srv.Handler(), http.MethodGet, "/api/recommendations?preset=win-32gb-5090&engine=basalt", nil)
+	if rec5090.Code != http.StatusOK || !strings.Contains(rec5090.Body.String(), `"agentic-plaid"`) {
+		t.Fatalf("expected agentic-plaid verified benchmark for 5090 basalt, got %d %s", rec5090.Code, rec5090.Body.String())
+	}
+
+	createPayload := map[string]any{
+		"model_id":            "basalt-qwen4-35b-a3b",
+		"quant_id":            "NVFP4",
+		"engine":              "basalt",
+		"preset":              "win-32gb-5090",
+		"download_if_missing": false,
+	}
+	cRec := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/recommendations/create-config", createPayload)
+	if cRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/recommendations/create-config status=%d body=%s", cRec.Code, cRec.Body.String())
+	}
+	if !strings.Contains(cRec.Body.String(), `"engine":"basalt"`) || !strings.Contains(cRec.Body.String(), `"max-running":1`) {
+		t.Fatalf("unexpected created recommended config payload: %s", cRec.Body.String())
+	}
+
+	// 3. Observer token can read /api/recommendations (200) but cannot create-config (403).
+	authMgr, err := auth.NewManager(filepath.Join(base, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := authMgr.Middleware(srv.Handler())
+	setupReq := httptest.NewRequest(http.MethodPost, "/api/auth/setup", strings.NewReader(`{"username":"admin","password":"StrongAdminPassword123"}`))
+	setupReq.RemoteAddr = "127.0.0.1:4000"
+	setupRec := httptest.NewRecorder()
+	h.ServeHTTP(setupRec, setupReq)
+	if setupRec.Code != http.StatusOK {
+		t.Fatalf("setup failed: %d %s", setupRec.Code, setupRec.Body.String())
+	}
+	obsTok, _, err := authMgr.CreateToken("obs-rec", auth.RoleObserver, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	getReq := httptest.NewRequest(http.MethodGet, "/api/recommendations?preset=win-8gb-16ram&engine=llama.cpp", nil)
+	getReq.Header.Set("Authorization", "Bearer "+obsTok)
+	getRes := httptest.NewRecorder()
+	h.ServeHTTP(getRes, getReq)
+	if getRes.Code != http.StatusOK {
+		t.Fatalf("observer GET /api/recommendations = %d, want 200", getRes.Code)
+	}
+	postReq := httptest.NewRequest(http.MethodPost, "/api/recommendations/create-config", strings.NewReader(`{"model_id":"llamacpp-gemma4-e4b"}`))
+	postReq.Header.Set("Content-Type", "application/json")
+	postReq.Header.Set("Authorization", "Bearer "+obsTok)
+	postRes := httptest.NewRecorder()
+	h.ServeHTTP(postRes, postReq)
+	if postRes.Code != http.StatusForbidden {
+		t.Fatalf("observer POST /api/recommendations/create-config = %d, want 403", postRes.Code)
+	}
+}
