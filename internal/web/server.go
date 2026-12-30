@@ -545,6 +545,27 @@ func (s *Server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) newConfigNetworkDefaults(explicitPort int) (host string, port int, attachAPIKey bool) {
+	port = explicitPort
+	var explicitAttach *bool
+	if s.settingsStore != nil {
+		st := s.settingsStore.Load()
+		host = strings.TrimSpace(st.DefaultEngineHost)
+		if port <= 0 && st.DefaultEnginePort > 0 && st.DefaultEnginePort <= 65535 {
+			port = st.DefaultEnginePort
+		}
+		explicitAttach = st.AutoAttachEngineAPIKey
+	}
+	if explicitAttach != nil {
+		attachAPIKey = *explicitAttach
+	} else {
+		isNonLoopback := host != "" && host != "127.0.0.1" && host != "localhost" && host != "::1"
+		_, hasManagedKey := s.secretStore.Get(secrets.EngineAPIKeyName)
+		attachAPIKey = isNonLoopback && hasManagedKey
+	}
+	return host, port, attachAPIKey
+}
+
 func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ModelID           string `json:"model_id"`
@@ -637,7 +658,7 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 	if rm := s.runtimeMgr(); rm != nil {
 		targetRuntimeDir = rm.PreferredRuntimeDir(recCopy.Engine)
 	}
-	port := body.Port
+	defHost, port, attachKey := s.newConfigNetworkDefaults(body.Port)
 	if port <= 0 {
 		if adapter, aerr := config.ResolveEngine(recCopy.Engine); aerr == nil && adapter.Info().Defaults.Port > 0 {
 			port = adapter.Info().Defaults.Port
@@ -647,6 +668,7 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 	}
 
 	rawYAML := recommend.RenderRecommendedYAML(recCopy, caps, targetRuntimeDir, port)
+	rawYAML = config.ApplyNetworkAndAuthDefaults(rawYAML, recCopy.Engine, defHost, port, attachKey)
 	configsDir := s.currentConfigsDir()
 	_ = os.MkdirAll(configsDir, 0o755)
 
@@ -1095,6 +1117,8 @@ func (s *Server) handleCreateConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rawYAML = config.ApplyTemplateDefaults(rawYAML, targetRuntimeDir, hasGPU)
+	defHost, defPort, attachKey := s.newConfigNetworkDefaults(0)
+	rawYAML = config.ApplyNetworkAndAuthDefaults(rawYAML, eng, defHost, defPort, attachKey)
 	rc, err := config.SaveRunConfigYAML(configsDir, newID, rawYAML)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -1761,10 +1785,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		EngineRuntimeDirs map[string]string `json:"engine_runtime_dirs"`
 		ModelsDir         *string           `json:"models_dir"`
 		SuitesDir         *string           `json:"suites_dir"`
-		DefaultConfigID   *string           `json:"default_config_id"`
-		AutoStartDefault  *bool             `json:"auto_start_default"`
-		WebhookURL        *string           `json:"webhook_url"`
-		CrashToastEnabled *bool             `json:"crash_toast_enabled"`
+		DefaultConfigID        *string           `json:"default_config_id"`
+		AutoStartDefault       *bool             `json:"auto_start_default"`
+		DefaultEngineHost      *string           `json:"default_engine_host"`
+		DefaultEnginePort      *int              `json:"default_engine_port"`
+		AutoAttachEngineAPIKey *bool             `json:"auto_attach_engine_api_key"`
+		WebhookURL             *string           `json:"webhook_url"`
+		CrashToastEnabled      *bool             `json:"crash_toast_enabled"`
 	}
 	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid settings payload")
@@ -1810,6 +1837,20 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			if body.AutoStartDefault != nil {
 				st.AutoStartDefault = *body.AutoStartDefault
+			}
+			if body.DefaultEngineHost != nil {
+				st.DefaultEngineHost = strings.TrimSpace(*body.DefaultEngineHost)
+			}
+			if body.DefaultEnginePort != nil {
+				if *body.DefaultEnginePort <= 0 {
+					st.DefaultEnginePort = 0
+				} else if *body.DefaultEnginePort <= 65535 {
+					st.DefaultEnginePort = *body.DefaultEnginePort
+				}
+			}
+			if body.AutoAttachEngineAPIKey != nil {
+				v := *body.AutoAttachEngineAPIKey
+				st.AutoAttachEngineAPIKey = &v
 			}
 			if body.WebhookURL != nil {
 				st.WebhookURL = strings.TrimSpace(*body.WebhookURL)
@@ -2173,6 +2214,8 @@ func (s *Server) handleCreateConfigFromModel(w http.ResponseWriter, r *http.Requ
 	}
 	rawYAML = config.ApplyTemplateDefaults(rawYAML, targetRuntimeDir, hasGPU)
 	rawYAML = config.ApplyModelPaths(rawYAML, modelPath, strings.TrimSpace(body.MMProjPath))
+	defHost, defPort, attachKey := s.newConfigNetworkDefaults(0)
+	rawYAML = config.ApplyNetworkAndAuthDefaults(rawYAML, eng, defHost, defPort, attachKey)
 	rc, err := config.SaveRunConfigYAML(configsDir, newID, rawYAML)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

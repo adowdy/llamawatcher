@@ -19,9 +19,12 @@ type Settings struct {
 	EngineRuntimeDirs   map[string]string `json:"engine_runtime_dirs,omitempty"`
 	ModelsDir           string            `json:"models_dir"`
 	SuitesDir           string            `json:"suites_dir"`
-	DefaultConfigID     string            `json:"default_config_id"`
-	AutoStartDefault    bool              `json:"auto_start_default"`
-	OnboardingCompleted bool              `json:"onboarding_completed"`
+	DefaultConfigID        string            `json:"default_config_id"`
+	AutoStartDefault       bool              `json:"auto_start_default"`
+	DefaultEngineHost      string            `json:"default_engine_host,omitempty"`
+	DefaultEnginePort      int               `json:"default_engine_port,omitempty"`
+	AutoAttachEngineAPIKey *bool             `json:"auto_attach_engine_api_key,omitempty"`
+	OnboardingCompleted    bool              `json:"onboarding_completed"`
 	WebhookURL          string            `json:"webhook_url,omitempty"`
 	CrashToastEnabled   *bool             `json:"crash_toast_enabled,omitempty"`
 	Router              RouterSettings    `json:"router,omitempty"`

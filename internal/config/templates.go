@@ -218,6 +218,95 @@ func ApplyModelPaths(rawYAML, modelPath, mmprojPath string) string {
 	return strings.Join(lines, "\n")
 }
 
+// ApplyNetworkAndAuthDefaults updates top-level host/port and optionally wires the engine-appropriate
+// managed engine_api_key placeholder (`api-key: ${secret:engine_api_key}` for Strata,
+// `api-key-file: ${secret_file:engine_api_key}` for llama.cpp and Basalt) into args:.
+func ApplyNetworkAndAuthDefaults(rawYAML, engine, defaultHost string, defaultPort int, attachAPIKey bool) string {
+	lines := strings.Split(strings.ReplaceAll(rawYAML, "\r\n", "\n"), "\n")
+	eng := NormalizeEngine(engine)
+
+	setTopLevel := func(key, valueLine string) {
+		for i, line := range lines {
+			if strings.HasPrefix(line, key+":") || strings.HasPrefix(line, key+" :") {
+				lines[i] = valueLine
+				return
+			}
+		}
+		// Insert before args: if present, otherwise append.
+		for i, line := range lines {
+			if strings.TrimSpace(line) == "args:" {
+				out := make([]string, 0, len(lines)+1)
+				out = append(out, lines[:i]...)
+				out = append(out, valueLine)
+				out = append(out, lines[i:]...)
+				lines = out
+				return
+			}
+		}
+		lines = append(lines, valueLine)
+	}
+
+	if host := strings.TrimSpace(defaultHost); host != "" {
+		if scalar, err := formatYAMLScalar(host); err == nil {
+			setTopLevel("host", "host: "+scalar)
+		}
+	}
+	if defaultPort > 0 && defaultPort <= 65535 {
+		setTopLevel("port", fmt.Sprintf("port: %d", defaultPort))
+	}
+
+	if attachAPIKey {
+		wantKey := "api-key-file"
+		wantLine := "  api-key-file: ${secret_file:engine_api_key}"
+		if eng == EngineStrata {
+			wantKey = "api-key"
+			wantLine = "  api-key: ${secret:engine_api_key}"
+		}
+
+		// Find args: block and check whether an api-key / api-key-file is already active or commented.
+		argsIdx := -1
+		argsEnd := len(lines)
+		alreadyActive := false
+		commentedIdx := -1
+		for i, line := range lines {
+			if argsIdx < 0 {
+				if strings.TrimSpace(line) == "args:" {
+					argsIdx = i
+				}
+				continue
+			}
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+				argsEnd = i
+				break
+			}
+			if strings.HasPrefix(trimmed, "api-key:") || strings.HasPrefix(trimmed, "api-key-file:") || strings.HasPrefix(trimmed, "api-key-env:") {
+				alreadyActive = true
+				break
+			}
+			if commentedIdx < 0 && (strings.HasPrefix(trimmed, "# "+wantKey+":") || strings.HasPrefix(trimmed, "#"+wantKey+":")) {
+				commentedIdx = i
+			}
+		}
+
+		if !alreadyActive {
+			if commentedIdx >= 0 {
+				lines[commentedIdx] = wantLine
+			} else if argsIdx >= 0 {
+				out := make([]string, 0, len(lines)+1)
+				out = append(out, lines[:argsEnd]...)
+				out = append(out, wantLine)
+				out = append(out, lines[argsEnd:]...)
+				lines = out
+			} else {
+				lines = append(lines, "", "args:", wantLine)
+			}
+		}
+	}
+
+	return strings.Join(lines, "\n")
+}
+
 // RenderTemplateYAML produces commented starter YAML prefilled with common engine flags.
 func RenderTemplateYAML(templateID, displayName, modelsDir string) (string, error) {
 	return RenderTemplateYAMLForEngine("", templateID, displayName, modelsDir)
