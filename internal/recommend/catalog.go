@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/adowdy/llamawatcher/internal/bench"
 )
 
 //go:embed catalog.json
@@ -39,9 +41,10 @@ type VerifiedBenchmark struct {
 	SpeedScore        float64  `json:"speed_score"`
 	Efficiency        float64  `json:"efficiency"`
 	ValueScore        float64  `json:"value_score"`
-	AvgGenTPS         float64  `json:"avg_gen_tps"`
-	AvgPromptTPS      float64  `json:"avg_prompt_tps,omitempty"`
-	Flags             []string `json:"flags,omitempty"`
+	AvgGenTPS         float64              `json:"avg_gen_tps"`
+	AvgPromptTPS      float64              `json:"avg_prompt_tps,omitempty"`
+	SpeedTier         *bench.SpeedTierInfo `json:"speed_tier,omitempty"`
+	Flags             []string             `json:"flags,omitempty"`
 	Notes             string   `json:"notes,omitempty"`
 }
 

@@ -297,3 +297,73 @@ func TestClassifyErrorAndSpeedExcludesZeroWallFailures(t *testing.T) {
 		t.Fatalf("expected TIMEOUT to penalize Efficiency (<0.95), got %.3f", sum.Efficiency)
 	}
 }
+
+func TestClassifySpeedTierBoundariesAndHistoryBackfill(t *testing.T) {
+	cases := []struct {
+		tps  float64
+		want string
+	}{
+		{-5.0, ""},
+		{0.0, ""},
+		{0.1, "too-slow"},
+		{4.99, "too-slow"},
+		{5.0, "human-reading"},
+		{14.99, "human-reading"},
+		{15.0, "agentic-poor"},
+		{29.99, "agentic-poor"},
+		{30.0, "agentic-medium"},
+		{49.99, "agentic-medium"},
+		{50.0, "agentic-fast"},
+		{89.99, "agentic-fast"},
+		{90.0, "agentic-plaid"},
+		{495.9, "agentic-plaid"},
+		{870.2, "agentic-plaid"},
+	}
+	for _, tc := range cases {
+		got := ClassifySpeedTier(tc.tps)
+		if tc.want == "" {
+			if got != nil {
+				t.Fatalf("ClassifySpeedTier(%.2f) = %+v, want nil", tc.tps, got)
+			}
+			continue
+		}
+		if got == nil || got.ID != tc.want {
+			t.Fatalf("ClassifySpeedTier(%.2f) = %+v, want id=%q", tc.tps, got, tc.want)
+		}
+	}
+
+	// Unmeasured summary (0 GenTPS) must NOT get a speed tier badge.
+	zeroSum := ComputeSummary([]TaskResult{{ID: "fail", Passed: false, Score: 0, Weight: 1, GenTPS: 0}})
+	if zeroSum.SpeedTier != nil {
+		t.Fatalf("expected nil SpeedTier for 0 tok/s summary, got %+v", zeroSum.SpeedTier)
+	}
+
+	// Measured plaid summary populates SpeedTier automatically.
+	plaidSum := ComputeSummary([]TaskResult{{ID: "ok", Passed: true, Score: 100, Weight: 1, WallTimeMs: 1200, GenTPS: 198.6}})
+	if plaidSum.SpeedTier == nil || plaidSum.SpeedTier.ID != "agentic-plaid" {
+		t.Fatalf("expected agentic-plaid SpeedTier, got %+v", plaidSum.SpeedTier)
+	}
+
+	// Legacy history.jsonl records without speed_tier get backfilled on load only when avg_gen_tps > 0.
+	tmp := t.TempDir()
+	histPath := filepath.Join(tmp, "history.jsonl")
+	legacyLines := strings.Join([]string{
+		`{"run_id":"r1","status":"completed","suite_id":"practical-rigor","config_id":"c1","summary":{"avg_gen_tps":42.5,"intelligence":85}}`,
+		`{"run_id":"r2","status":"completed","suite_id":"deep-context","config_id":"c2","summary":{"avg_gen_tps":0,"intelligence":0}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(histPath, []byte(legacyLines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(histPath, "")
+	_, hist := mgr.GetState()
+	if len(hist) != 2 {
+		t.Fatalf("expected 2 history records, got %d", len(hist))
+	}
+	// Newest first: r2 then r1
+	if hist[0].Summary.SpeedTier != nil {
+		t.Fatalf("expected nil SpeedTier for legacy 0 tok/s run, got %+v", hist[0].Summary.SpeedTier)
+	}
+	if hist[1].Summary.SpeedTier == nil || hist[1].Summary.SpeedTier.ID != "agentic-medium" {
+		t.Fatalf("expected backfilled agentic-medium for 42.5 tok/s run, got %+v", hist[1].Summary.SpeedTier)
+	}
+}

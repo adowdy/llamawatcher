@@ -37,15 +37,16 @@ var staticFS embed.FS
 
 // ConfigPerfSummary captures the strongest benchmark summary observed for a RunConfig.
 type ConfigPerfSummary struct {
-	ValueScore      float64 `json:"value_score"`
-	Intelligence    float64 `json:"intelligence"`
-	MaxIntelligence float64 `json:"max_intelligence,omitempty"`
-	SpeedScore      float64 `json:"speed_score"`
-	AvgTTFTMs       int64   `json:"avg_ttft_ms,omitempty"`
-	AvgGenTPS       float64 `json:"avg_gen_tps"`
-	SuiteID         string  `json:"suite_id,omitempty"`
-	SuiteName       string  `json:"suite_name,omitempty"`
-	IsFullSuite     bool    `json:"is_full_suite,omitempty"`
+	ValueScore      float64              `json:"value_score"`
+	Intelligence    float64              `json:"intelligence"`
+	MaxIntelligence float64              `json:"max_intelligence,omitempty"`
+	SpeedScore      float64              `json:"speed_score"`
+	AvgTTFTMs       int64                `json:"avg_ttft_ms,omitempty"`
+	AvgGenTPS       float64              `json:"avg_gen_tps"`
+	SpeedTier       *bench.SpeedTierInfo `json:"speed_tier,omitempty"`
+	SuiteID         string               `json:"suite_id,omitempty"`
+	SuiteName       string               `json:"suite_name,omitempty"`
+	IsFullSuite     bool                 `json:"is_full_suite,omitempty"`
 }
 
 type ConfigView struct {
@@ -523,6 +524,10 @@ func (s *Server) configActivitySnapshot() (map[string]time.Time, map[string]Conf
 			if r.Status != "completed" {
 				continue
 			}
+			stTier := r.Summary.SpeedTier
+			if stTier == nil && r.Summary.AvgGenTPS > 0 {
+				stTier = bench.ClassifySpeedTier(r.Summary.AvgGenTPS)
+			}
 			cand := ConfigPerfSummary{
 				ValueScore:      r.Summary.ValueScore,
 				Intelligence:    r.Summary.Intelligence,
@@ -530,6 +535,7 @@ func (s *Server) configActivitySnapshot() (map[string]time.Time, map[string]Conf
 				SpeedScore:      r.Summary.SpeedScore,
 				AvgTTFTMs:       r.Summary.AvgTTFTMs,
 				AvgGenTPS:       r.Summary.AvgGenTPS,
+				SpeedTier:       stTier,
 				SuiteID:         r.SuiteID,
 				SuiteName:       r.SuiteName,
 				IsFullSuite:     r.SuiteID == "all" || r.SuiteID == "practical-rigor" || r.SuiteID == "frontier-hard" || r.SuiteID == "deep-context" || r.SuiteCategory == "rigor" || r.SuiteCategory == "frontier" || r.SuiteCategory == "stress",
