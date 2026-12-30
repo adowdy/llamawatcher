@@ -10,10 +10,48 @@ import (
 )
 
 var (
-	kernel32                 = syscall.NewLazyDLL("kernel32.dll")
-	procGlobalMemoryStatusEx = kernel32.NewProc("GlobalMemoryStatusEx")
-	procGetSystemTimes       = kernel32.NewProc("GetSystemTimes")
+	kernel32                          = syscall.NewLazyDLL("kernel32.dll")
+	procGlobalMemoryStatusEx          = kernel32.NewProc("GlobalMemoryStatusEx")
+	procGetSystemTimes                = kernel32.NewProc("GetSystemTimes")
+	procGetLogicalProcessorInfo       = kernel32.NewProc("GetLogicalProcessorInformation")
 )
+
+const relationProcessorCore = 0
+
+type sysLogicalProcInfo struct {
+	ProcessorMask uintptr
+	Relationship  uint32
+	_             uint32
+	Reserved      [2]uint64
+}
+
+func queryPhysicalCoresWindows() int {
+	var retLen uint32
+	_, _, _ = procGetLogicalProcessorInfo.Call(0, uintptr(unsafe.Pointer(&retLen)))
+	if retLen == 0 {
+		return 0
+	}
+	elemSize := uint32(unsafe.Sizeof(sysLogicalProcInfo{}))
+	if elemSize == 0 || retLen < elemSize {
+		return 0
+	}
+	buf := make([]sysLogicalProcInfo, (retLen+elemSize-1)/elemSize)
+	r1, _, _ := procGetLogicalProcessorInfo.Call(
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&retLen)),
+	)
+	if r1 == 0 {
+		return 0
+	}
+	count := int(retLen / elemSize)
+	cores := 0
+	for i := 0; i < count && i < len(buf); i++ {
+		if buf[i].Relationship == relationProcessorCore {
+			cores++
+		}
+	}
+	return cores
+}
 
 type memoryStatusEx struct {
 	Length               uint32
@@ -82,5 +120,6 @@ func queryPlatform() Snapshot {
 		snap.Available = true
 	}
 
+	snap.PhysicalCores = queryPhysicalCoresWindows()
 	return snap
 }

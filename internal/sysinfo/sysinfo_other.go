@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package sysinfo
 
@@ -76,5 +76,43 @@ func queryPlatform() Snapshot {
 		}
 	}
 
+	if data, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+		snap.PhysicalCores = parseLinuxPhysicalCores(string(data))
+	}
+
 	return snap
+}
+
+func parseLinuxPhysicalCores(cpuinfo string) int {
+	seen := map[string]bool{}
+	physID := ""
+	coreID := ""
+	flush := func() {
+		if coreID != "" {
+			seen[physID+":"+coreID] = true
+		}
+		physID = ""
+		coreID = ""
+	}
+	for _, line := range strings.Split(cpuinfo, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			flush()
+			continue
+		}
+		parts := strings.SplitN(trimmed, ":", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		k := strings.TrimSpace(parts[0])
+		v := strings.TrimSpace(parts[1])
+		switch k {
+		case "physical id":
+			physID = v
+		case "core id":
+			coreID = v
+		}
+	}
+	flush()
+	return len(seen)
 }
