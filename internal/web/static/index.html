@@ -5700,9 +5700,9 @@ tasks:
 
       const caps = res.capabilities || {};
       const gpuLabel = caps.target_gpu
-        ? `${caps.target_gpu.name} (${(caps.target_gpu.total_vram_mib / 1024).toFixed(1)} GiB${caps.multi_gpu ? ' · largest GPU targeted' : ''})`
+        ? `${caps.target_gpu.name} (${(caps.target_gpu.total_vram_mib / 1024).toFixed(1)} GiB${caps.multi_gpu_detected ? ' · largest GPU targeted' : ''})`
         : `${caps.vram_tier_label || 'CPU / Shared Memory'}`;
-      const ramGiB = ((caps.total_ram_mib || 0) / 1024).toFixed(0);
+      const ramGiB = ((caps.ram_total_mib || 0) / 1024).toFixed(0);
       const resvGiB = ((caps.headroom?.vram_reserve_mib || 0) / 1024).toFixed(1);
       const recEng = caps.recommended_engine || 'llama.cpp';
       const installed = payload.installed_engines || {};
@@ -5719,7 +5719,7 @@ tasks:
           </div>
         </div>
         <div class="status-meta" style="white-space:normal;line-height:1.4;">
-          ${escapeHtml(caps.engine_rationale || '')} · Headroom reserve: <code>${resvGiB} GiB</code> (${escapeHtml(caps.headroom?.os_profile || 'windows_desktop')}).
+          ${escapeHtml(caps.recommended_engine_reason || '')} · Headroom reserve: <code>${resvGiB} GiB</code> (${escapeHtml(caps.headroom?.os_profile || 'windows_desktop')}).
         </div>
       `;
 
@@ -5787,7 +5787,7 @@ tasks:
       if (guideBox) {
         guideBox.innerHTML = `
           <div><strong>Your Detected Hardware:</strong> ${escapeHtml(gpuLabel)} · ${ramGiB} GiB RAM · Reserve <code>${resvGiB} GiB</code> (${escapeHtml(caps.headroom?.os_profile || '')})</div>
-          <div class="status-meta" style="white-space:normal;">Recommended Engine: <strong>${escapeHtml(engineDisplayLabel(recEng))}</strong> — ${escapeHtml(caps.engine_rationale || '')}</div>
+          <div class="status-meta" style="white-space:normal;">Recommended Engine: <strong>${escapeHtml(engineDisplayLabel(recEng))}</strong> — ${escapeHtml(caps.recommended_engine_reason || '')}</div>
         `;
       }
     }
@@ -6053,8 +6053,8 @@ tasks:
         const caps = res?.capabilities || {};
         const gpuLabel = caps.target_gpu ? `${caps.target_gpu.name} (${(caps.target_gpu.total_vram_mib / 1024).toFixed(1)} GiB)` : (caps.vram_tier_label || 'CPU');
         sumEl.innerHTML = `
-          <div><strong>Target Hardware:</strong> ${escapeHtml(gpuLabel)} · ${((caps.total_ram_mib || 0) / 1024).toFixed(0)} GiB RAM · Recommended: ${renderEngineBadge(caps.recommended_engine || 'llama.cpp', true)}</div>
-          <div class="status-meta" style="white-space:normal;">${escapeHtml(caps.engine_rationale || '')}</div>
+          <div><strong>Target Hardware:</strong> ${escapeHtml(gpuLabel)} · ${((caps.ram_total_mib || 0) / 1024).toFixed(0)} GiB RAM · Recommended: ${renderEngineBadge(caps.recommended_engine || 'llama.cpp', true)}</div>
+          <div class="status-meta" style="white-space:normal;">${escapeHtml(caps.recommended_engine_reason || '')}</div>
         `;
         const recs = res?.recommendations || [];
         if (recs.length === 0) {
