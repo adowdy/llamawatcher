@@ -319,6 +319,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/system/power/cancel", s.handleCancelPower)
 	mux.HandleFunc("GET /api/gpus", s.handleGPUs)
 	mux.HandleFunc("GET /api/hardware/profile", s.handleHardwareProfile)
+	mux.HandleFunc("GET /api/recommendations", s.handleRecommendations)
+	mux.HandleFunc("POST /api/recommendations/create-config", s.handleCreateRecommendedConfig)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/settings/open-folder", s.handleOpenFolder)
@@ -461,6 +463,239 @@ func (s *Server) handleHardwareProfile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"profile": caps,
 		"presets": recommend.ListHardwarePresets(),
+	})
+}
+
+func (s *Server) loadRecommendationCatalog() (*recommend.Catalog, error) {
+	overridePath := ""
+	if s.settingsStore != nil {
+		overridePath = recommend.DefaultCatalogOverridePath(s.settingsStore.BaseDir())
+	}
+	return recommend.LoadCatalog(overridePath)
+}
+
+func (s *Server) installedEngineMap() map[string]bool {
+	out := map[string]bool{
+		config.EngineLlamaCpp: false,
+		config.EngineBasalt:   false,
+		config.EngineStrata:   false,
+	}
+	rm := s.runtimeMgr()
+	if rm != nil {
+		for eng := range out {
+			if dir := strings.TrimSpace(rm.PreferredRuntimeDir(eng)); dir != "" {
+				if info, err := os.Stat(dir); err == nil && info.IsDir() {
+					out[eng] = true
+				}
+			}
+		}
+	}
+	appCfg := s.currentAppCfg()
+	for eng := range out {
+		if out[eng] {
+			continue
+		}
+		if dir := strings.TrimSpace(appCfg.Defaults.EngineRuntimeDirs[eng]); dir != "" {
+			if info, err := os.Stat(dir); err == nil && info.IsDir() {
+				out[eng] = true
+			}
+		}
+	}
+	if !out[config.EngineLlamaCpp] && strings.TrimSpace(appCfg.Defaults.RuntimeDir) != "" {
+		if info, err := os.Stat(appCfg.Defaults.RuntimeDir); err == nil && info.IsDir() {
+			out[config.EngineLlamaCpp] = true
+		}
+	}
+	return out
+}
+
+func (s *Server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
+	caps := s.detectCapabilities(r.Context())
+	ov := parseHardwareOverrideQuery(r)
+	if ov.Preset != "" || ov.VRAMGiB > 0 || ov.RAMGiB > 0 || ov.Vendor != "" || ov.OSProfile != "" || ov.Blackwell != nil || ov.UnifiedMemory != nil || ov.PhysicalCores > 0 {
+		caps = recommend.ApplyOverride(caps, ov)
+	}
+	cat, err := s.loadRecommendationCatalog()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "load recommendation catalog: "+err.Error())
+		return
+	}
+
+	q := r.URL.Query()
+	includeVision := strings.EqualFold(strings.TrimSpace(q.Get("include_vision")), "true") || strings.TrimSpace(q.Get("include_vision")) == "1"
+	appCfg := s.currentAppCfg()
+	modelsDir := strings.TrimSpace(appCfg.Defaults.ModelsDir)
+	if s.settingsStore != nil {
+		if md := strings.TrimSpace(s.settingsStore.Load().ModelsDir); md != "" {
+			modelsDir = md
+		}
+	}
+	res := recommend.Solve(cat, caps, recommend.SolveOptions{
+		Engine:        strings.TrimSpace(q.Get("engine")),
+		IncludeVision: includeVision,
+		ModelsDir:     modelsDir,
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"result":                res,
+		"presets":               recommend.ListHardwarePresets(),
+		"models_dir":            modelsDir,
+		"models_dir_free_bytes": sysinfo.FreeDiskBytes(modelsDir),
+		"installed_engines":     s.installedEngineMap(),
+	})
+}
+
+func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ModelID           string `json:"model_id"`
+		QuantID           string `json:"quant_id"`
+		Engine            string `json:"engine"`
+		Variant           string `json:"variant"` // baseline_64k | high_intelligence_32k | floor_32k
+		IncludeVision     bool   `json:"include_vision"`
+		Name              string `json:"name"`
+		ID                string `json:"id"`
+		Port              int    `json:"port"`
+		DownloadIfMissing bool   `json:"download_if_missing"`
+		Preset            string `json:"preset"`
+		VRAMGiB           int    `json:"vram_gb"`
+		RAMGiB            int    `json:"ram_gb"`
+		OSProfile         string `json:"os_profile"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+	if strings.TrimSpace(body.ModelID) == "" {
+		writeError(w, http.StatusBadRequest, "model_id is required")
+		return
+	}
+
+	caps := s.detectCapabilities(r.Context())
+	ov := recommend.HardwareOverride{
+		Preset:    strings.TrimSpace(body.Preset),
+		VRAMGiB:   body.VRAMGiB,
+		RAMGiB:    body.RAMGiB,
+		OSProfile: strings.TrimSpace(body.OSProfile),
+	}
+	if ov.Preset != "" || ov.VRAMGiB > 0 || ov.RAMGiB > 0 || ov.OSProfile != "" {
+		caps = recommend.ApplyOverride(caps, ov)
+	}
+	cat, err := s.loadRecommendationCatalog()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "load recommendation catalog: "+err.Error())
+		return
+	}
+
+	appCfg := s.currentAppCfg()
+	modelsDir := strings.TrimSpace(appCfg.Defaults.ModelsDir)
+	if s.settingsStore != nil {
+		if md := strings.TrimSpace(s.settingsStore.Load().ModelsDir); md != "" {
+			modelsDir = md
+		}
+	}
+	res := recommend.Solve(cat, caps, recommend.SolveOptions{
+		Engine:        strings.TrimSpace(body.Engine),
+		IncludeVision: body.IncludeVision,
+		ModelsDir:     modelsDir,
+	})
+
+	var chosen *recommend.Recommendation
+	wantAlt := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantHighIntel32K)
+	for i := range res.Recommendations {
+		rec := &res.Recommendations[i]
+		if wantAlt && rec.ShortContextAlternate != nil && rec.ShortContextAlternate.ModelID == body.ModelID {
+			if body.QuantID == "" || strings.EqualFold(rec.ShortContextAlternate.Quant.ID, body.QuantID) {
+				chosen = rec.ShortContextAlternate
+				break
+			}
+		}
+		if rec.ModelID == body.ModelID && (body.QuantID == "" || strings.EqualFold(rec.Quant.ID, body.QuantID)) {
+			if wantAlt && rec.ShortContextAlternate != nil {
+				chosen = rec.ShortContextAlternate
+			} else {
+				chosen = rec
+			}
+			break
+		}
+		if rec.ShortContextAlternate != nil && rec.ShortContextAlternate.ModelID == body.ModelID &&
+			(body.QuantID == "" || strings.EqualFold(rec.ShortContextAlternate.Quant.ID, body.QuantID)) {
+			chosen = rec.ShortContextAlternate
+			break
+		}
+	}
+	if chosen == nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("recommended model %q (quant %q) is not eligible for the selected hardware/engine", body.ModelID, body.QuantID))
+		return
+	}
+
+	recCopy := *chosen
+	if strings.TrimSpace(body.Name) != "" {
+		recCopy.SuggestedConfigName = strings.TrimSpace(body.Name)
+	}
+
+	targetRuntimeDir := ""
+	if rm := s.runtimeMgr(); rm != nil {
+		targetRuntimeDir = rm.PreferredRuntimeDir(recCopy.Engine)
+	}
+	port := body.Port
+	if port <= 0 {
+		if adapter, aerr := config.ResolveEngine(recCopy.Engine); aerr == nil && adapter.Info().Defaults.Port > 0 {
+			port = adapter.Info().Defaults.Port
+		} else {
+			port = 8080
+		}
+	}
+
+	rawYAML := recommend.RenderRecommendedYAML(recCopy, caps, targetRuntimeDir, port)
+	configsDir := s.currentConfigsDir()
+	_ = os.MkdirAll(configsDir, 0o755)
+
+	newID := strings.TrimSpace(body.ID)
+	if newID == "" {
+		newID = config.NextAvailableID(configsDir, recCopy.SuggestedConfigID)
+	} else if err := config.ValidateID(newID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	rc, err := config.SaveRunConfigYAML(configsDir, newID, rawYAML)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var dlJob any
+	var dlNote string
+	if body.DownloadIfMissing && !recCopy.AlreadyDownloaded {
+		if recCopy.Engine == config.EngineStrata && recCopy.Quant.StrataFamily != "" && recCopy.Quant.StrataModel != "" {
+			dlNote = "Strata automatically downloads and verifies this native pack on first launch."
+		} else if mm := s.modelMgr(); mm != nil && recCopy.Quant.Repo != "" && len(recCopy.Quant.Files) > 0 {
+			files := make([]string, 0, len(recCopy.Quant.Files)+1)
+			for _, f := range recCopy.Quant.Files {
+				files = append(files, f.Path)
+			}
+			if recCopy.IncludeVision && recCopy.MMProj != nil && recCopy.MMProj.Repo == recCopy.Quant.Repo && recCopy.MMProj.File != "" {
+				files = append(files, recCopy.MMProj.File)
+			}
+			job, derr := mm.StartDownload(models.DownloadRequest{
+				Repo:  recCopy.Quant.Repo,
+				Files: files,
+			})
+			if derr != nil {
+				dlNote = "Config saved, but download did not start: " + derr.Error()
+			} else {
+				dlJob = job
+			}
+		}
+	}
+
+	view := s.buildConfigView(appCfg, rc)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"config":         view.Config,
+		"preview":        view.Preview,
+		"recommendation": recCopy,
+		"download_job":   dlJob,
+		"download_note":  dlNote,
 	})
 }
 
