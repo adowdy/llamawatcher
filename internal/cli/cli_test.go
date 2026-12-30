@@ -87,3 +87,47 @@ func TestCLIDiscoveryAuthAndCommands(t *testing.T) {
 		t.Fatalf("logs --tail 2 failed: code=%d out=%q err=%q", code, out.String(), errBuf.String())
 	}
 }
+
+func TestCLIHTTPSInsecureAndCertHint(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/status" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"state":            "stopped",
+				"active_config_id": "",
+				"engine":           "",
+				"endpoint_url":     "",
+				"health_detail":    "idle",
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	// Without --insecure, self-signed TLS must fail with a helpful hint.
+	var out, errBuf bytes.Buffer
+	code := Run([]string{"status", "--url", srv.URL}, &out, &errBuf)
+	if code == 0 {
+		t.Fatalf("expected failure against untrusted self-signed cert, got out=%q", out.String())
+	}
+	if !strings.Contains(errBuf.String(), "--insecure") || !strings.Contains(errBuf.String(), "mkcert -install") {
+		t.Fatalf("expected TLS guidance hint in stderr, got %q", errBuf.String())
+	}
+
+	// With --insecure flag, self-signed HTTPS succeeds.
+	out.Reset()
+	errBuf.Reset()
+	code = Run([]string{"status", "--url", srv.URL, "--insecure"}, &out, &errBuf)
+	if code != 0 || !strings.Contains(out.String(), "state=stopped") {
+		t.Fatalf("expected --insecure to succeed, code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	// With LLAMAWATCHER_INSECURE_TLS=1, self-signed HTTPS succeeds without flag.
+	t.Setenv("LLAMAWATCHER_INSECURE_TLS", "1")
+	out.Reset()
+	errBuf.Reset()
+	code = Run([]string{"status", "--url", srv.URL}, &out, &errBuf)
+	if code != 0 || !strings.Contains(out.String(), "state=stopped") {
+		t.Fatalf("expected LLAMAWATCHER_INSECURE_TLS=1 to succeed, code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+}

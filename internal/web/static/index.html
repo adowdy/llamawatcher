@@ -1602,7 +1602,12 @@
               <button id="btnCreateToken" type="button" class="primary small">Generate Token</button>
             </div>
           </div>
-          <div id="tokenHttpWarning" class="alert warn" style="display:none;margin-top:8px;">Plain HTTP over a non-loopback address sends Bearer tokens unencrypted. Prefer localhost, a mesh VPN (Tailscale/WireGuard), or a TLS reverse proxy.</div>
+          <div id="tokenHttpWarning" class="alert warn" style="display:none;margin-top:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <span>Plain HTTP over a non-loopback address sends login cookies and Bearer tokens unencrypted. Prefer localhost, Tailscale HTTPS, native TLS (<code>tls_cert</code>/<code>tls_key</code>), or a Caddy reverse proxy.</span>
+              <button id="btnOpenHttpsGuide" type="button" class="small">HTTPS Setup Guide</button>
+            </div>
+          </div>
           <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:8px;">
             <div class="form-field" style="flex:1 1 160px;">
               <label for="tokLabel">Token Label</label>
@@ -1675,10 +1680,11 @@
         <div class="bench-card">
           <div class="pane-top">
             <div>
-              <div class="pane-title">Account &amp; Security</div>
-              <div class="status-meta">Manage your LlamaWatcher admin password and active browser session</div>
+              <div class="pane-title">Account &amp; Security <span id="tlsStatusBadge" class="badge" style="margin-left:6px;vertical-align:middle;">HTTP</span></div>
+              <div class="status-meta">Manage your LlamaWatcher admin password, HTTPS/TLS transport, and active browser session</div>
             </div>
             <div class="pane-actions">
+              <button id="btnHttpsGuideSettings" type="button" class="small">HTTPS / TLS Guide</button>
               <button id="btnRunWizard" type="button" class="small">Run Setup Wizard</button>
               <button id="btnAccount" type="button" class="small">Change Password</button>
               <button id="btnLogout" type="button" class="danger small">Sign Out</button>
@@ -1966,7 +1972,7 @@
         <h2>Host Setup Required</h2>
         <div class="status-meta" style="margin-top:6px;white-space:normal;line-height:1.5;">
           For security, initial admin password setup can only be completed locally from the host machine at
-          <code>http://127.0.0.1:7860</code>. Once setup is complete there, refresh this page to sign in.
+          <code id="setupBlockedLocalUrl">http://127.0.0.1:7860</code>. Once setup is complete there, refresh this page to sign in.
         </div>
       </div>
       <button id="btnRetrySetupStatus" type="button" class="primary">Check Again</button>
@@ -2129,6 +2135,50 @@
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button id="btnCancelPowerConfirm" type="button">Cancel</button>
         <button id="btnConfirmPower" type="button" class="danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="httpsGuideModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:680px;max-height:85vh;overflow-y:auto;">
+      <div>
+        <h2>Homelab HTTPS / TLS Setup</h2>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;line-height:1.45;">
+          Plain HTTP on <code>127.0.0.1:7860</code> is fine locally, but LAN or VPN access benefits from HTTPS to remove browser "Not Secure" warnings and encrypt login cookies &amp; Bearer tokens. Full step-by-step guide: <code>docs/https-homelab.md</code>.
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;font-size:12.5px;line-height:1.5;">
+        <div style="padding:10px;border:1px solid var(--border);border-radius:8px;background:#0b1220;">
+          <div style="font-weight:600;margin-bottom:4px;">1. Tailscale HTTPS (Easiest — Zero Cert Setup)</div>
+          <div class="status-meta" style="white-space:normal;margin-bottom:6px;">Keep LlamaWatcher bound to <code>127.0.0.1:7860</code> and let Tailscale terminate HTTPS automatically:</div>
+          <pre style="margin:0;padding:8px 10px;background:#070b14;border:1px solid var(--border);border-radius:6px;font-family:var(--mono);font-size:11.5px;overflow-x:auto;">tailscale serve --bg 7860</pre>
+        </div>
+        <div style="padding:10px;border:1px solid var(--border);border-radius:8px;background:#0b1220;">
+          <div style="font-weight:600;margin-bottom:4px;">2. Trusted LAN Certs with <code>mkcert</code> + Native LlamaWatcher TLS</div>
+          <div class="status-meta" style="white-space:normal;margin-bottom:6px;">Mint a local CA-trusted cert for your hostname, <code>localhost</code>, <code>127.0.0.1</code>, and LAN IP, then add to <code>configs/_app.yaml</code> (or pass <code>--tls-cert</code> / <code>--tls-key</code>):</div>
+          <pre style="margin:0;padding:8px 10px;background:#070b14;border:1px solid var(--border);border-radius:6px;font-family:var(--mono);font-size:11.5px;overflow-x:auto;">mkcert -install
+mkcert -cert-file server.crt -key-file server.key my-host localhost 127.0.0.1 192.168.1.50
+
+# configs/_app.yaml
+server:
+  host: 0.0.0.0
+  port: 7860
+  tls_cert: certs/server.crt
+  tls_key: certs/server.key</pre>
+        </div>
+        <div style="padding:10px;border:1px solid var(--border);border-radius:8px;background:#0b1220;">
+          <div style="font-weight:600;margin-bottom:4px;">3. Minimal 3-Line Caddy Reverse Proxy</div>
+          <pre style="margin:0;padding:8px 10px;background:#070b14;border:1px solid var(--border);border-radius:6px;font-family:var(--mono);font-size:11.5px;overflow-x:auto;">my-host.local {
+    tls internal
+    reverse_proxy 127.0.0.1:7860
+}</pre>
+        </div>
+        <div class="alert warn" style="margin:0;">
+          <strong>Firefox note:</strong> Firefox uses its own root store by default on Windows/macOS. Open <code>about:config</code> and set <code>security.enterprise_roots.enabled</code> to <code>true</code> so it trusts <code>mkcert</code> / OS root certificates automatically.
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="btnCloseHttpsGuide" type="button" class="primary">Close</button>
       </div>
     </div>
   </div>
@@ -2414,7 +2464,8 @@
           const isWildcardBind = st.bind_host === '0.0.0.0' || st.bind_host === '::';
           const remoteBrowser = window.location.hostname && window.location.hostname !== '127.0.0.1' && window.location.hostname !== 'localhost';
           if (isWildcardBind && st.port) {
-            const resolvedUrl = `${window.location.protocol}//${window.location.hostname}:${st.port}`;
+            const epScheme = /^https:/i.test(st.endpoint_url) ? 'https:' : 'http:';
+            const resolvedUrl = `${epScheme}//${window.location.hostname}:${st.port}`;
             ep = ` · <a href="${resolvedUrl}" target="_blank">${resolvedUrl}</a>`;
           } else if (remoteBrowser) {
             ep = ` · <span title="Bound to ${escapeHtml(st.bind_host || '127.0.0.1')} only">${escapeHtml(st.endpoint_url)} (local only)</span>`;
@@ -6121,13 +6172,51 @@ tasks:
       syncTokenFormVisibility();
     }
 
-    async function loadTokens() {
+    function updateHttpsStatusUI() {
+      const host = window.location.hostname;
+      const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+      const isHttps = window.location.protocol === 'https:';
       const warn = el('tokenHttpWarning');
       if (warn) {
-        const host = window.location.hostname;
-        const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
-        warn.style.display = (window.location.protocol === 'http:' && !isLoopback) ? 'block' : 'none';
+        warn.style.display = (!isHttps && !isLoopback) ? 'block' : 'none';
       }
+      const badge = el('tlsStatusBadge');
+      if (badge) {
+        if (isHttps) {
+          badge.textContent = 'HTTPS';
+          badge.className = 'badge healthy';
+        } else if (isLoopback) {
+          badge.textContent = 'HTTP (local)';
+          badge.className = 'badge';
+        } else {
+          badge.textContent = 'HTTP (LAN unencrypted)';
+          badge.className = 'badge starting';
+        }
+      }
+      const localSetupCode = el('setupBlockedLocalUrl');
+      if (localSetupCode) {
+        const port = window.location.port ? `:${window.location.port}` : (isHttps ? '' : ':7860');
+        localSetupCode.textContent = `${window.location.protocol}//127.0.0.1${port}`;
+      }
+    }
+
+    function openHttpsGuideModal() {
+      el('httpsGuideModal')?.classList.add('open');
+    }
+    if (el('btnOpenHttpsGuide')) el('btnOpenHttpsGuide').onclick = openHttpsGuideModal;
+    if (el('btnHttpsGuideSettings')) el('btnHttpsGuideSettings').onclick = openHttpsGuideModal;
+    if (el('btnCloseHttpsGuide')) {
+      el('btnCloseHttpsGuide').onclick = () => el('httpsGuideModal')?.classList.remove('open');
+    }
+    if (el('httpsGuideModal')) {
+      el('httpsGuideModal').onclick = (ev) => {
+        if (ev.target === el('httpsGuideModal')) el('httpsGuideModal').classList.remove('open');
+      };
+    }
+    updateHttpsStatusUI();
+
+    async function loadTokens() {
+      updateHttpsStatusUI();
       try {
         const data = await api('/api/tokens');
         const tokens = data.tokens || [];

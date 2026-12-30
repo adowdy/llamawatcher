@@ -28,6 +28,9 @@ go run .
 # Override home directory (self-contained configs, models, runtimes, and data)
 ./llamawatcher --home /path/to/llamawatcher-home
 
+# Optional native HTTPS/TLS (or set server.tls_cert / server.tls_key in configs/_app.yaml)
+./llamawatcher --host 0.0.0.0 --tls-cert ./certs/server.crt --tls-key ./certs/server.key
+
 # Auto-launch a specific config on startup, or reset stored admin password
 ./llamawatcher --start gemma-4-e2b
 ./llamawatcher --reset-password
@@ -59,9 +62,9 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -DefaultConfig qwen
 - **Controls:** set `"auto_update": false` in `settings.json` to opt out. `llamawatcher version` prints the build, `llamawatcher update` checks the channel (`--apply` installs while the app is stopped), and `llamawatcher autostart enable|disable|status` manages login startup. Plain `go build` binaries are unstamped dev builds and never self-update.
 - **Trust model:** updates are only accepted from `https://github.com/<repo>/releases/download/` and must match the manifest's SHA-256. The manifest comes from the same repo, so repo write access is the trust root; protect `main` accordingly.
 - **Uninstall:** `scripts\install.ps1 -Uninstall` (keeps your data in `%APPDATA%\LlamaWatcher`).
-- **LAN / MeshNet & Remote Agents:** Set `server.host: 0.0.0.0` in `configs/_app.yaml` and allow TCP port `7860` through your firewall. Issue scoped `observer` or `runner` tokens under **Settings → Remote Access Tokens** and approve specific configs with **Allow remote run**.
+- **LAN / MeshNet, HTTPS & Remote Agents:** Set `server.host: 0.0.0.0` in `configs/_app.yaml` and allow TCP port `7860` through your firewall. To eliminate browser "Not Secure" warnings and encrypt login sessions / Bearer tokens over your LAN or VPN, see the [Homelab HTTPS / TLS Setup Guide](docs/https-homelab.md) (Tailscale Serve, `mkcert` + native `--tls-cert`/`--tls-key`, or a 3-line Caddy reverse proxy). Issue scoped `observer` or `runner` tokens under **Settings → Remote Access Tokens** and approve specific configs with **Allow remote run**.
 
-> **Security Model:** Admin sessions can edit run configs and launch local binaries. Keep a strong password, bind to `127.0.0.1` unless you need LAN/VPN access, use `${secret:...}` / `${secret_file:...}` placeholders instead of plaintext keys in YAML, and use a mesh VPN or TLS reverse proxy before exposing port `7860` across untrusted networks.
+> **Security Model:** Admin sessions can edit run configs and launch local binaries. Keep a strong password, bind to `127.0.0.1` unless you need LAN/VPN access, use `${secret:...}` / `${secret_file:...}` placeholders instead of plaintext keys in YAML, and enable [native HTTPS/TLS or a mesh VPN / reverse proxy](docs/https-homelab.md) before exposing port `7860` across untrusted networks.
 
 ## Config Format
 

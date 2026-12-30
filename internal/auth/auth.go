@@ -470,7 +470,11 @@ func (m *Manager) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 
 func (m *Manager) handleSetup(w http.ResponseWriter, r *http.Request) {
 	if !isLoopbackRequest(r) {
-		writeAuthError(w, http.StatusForbidden, "initial setup must be completed from this host at http://127.0.0.1")
+		scheme := "http"
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		writeAuthError(w, http.StatusForbidden, fmt.Sprintf("initial setup must be completed from this host at %s://127.0.0.1", scheme))
 		return
 	}
 	if !m.SetupRequired() {

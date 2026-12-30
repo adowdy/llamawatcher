@@ -25,8 +25,45 @@ type AppConfig struct {
 }
 
 type ServerConfig struct {
-	Host string `yaml:"host" json:"host"`
-	Port int    `yaml:"port" json:"port"`
+	Host    string `yaml:"host" json:"host"`
+	Port    int    `yaml:"port" json:"port"`
+	TLSCert string `yaml:"tls_cert,omitempty" json:"tls_cert,omitempty"`
+	TLSKey  string `yaml:"tls_key,omitempty" json:"tls_key,omitempty"`
+}
+
+// ResolveTLS merges optional CLI flag overrides over ServerConfig.TLSCert and TLSKey,
+// resolves relative paths (against configsDir for _app.yaml values, or CWD for CLI flags),
+// and validates that both cert and key are supplied together when enabling HTTPS.
+func (s ServerConfig) ResolveTLS(flagCert, flagKey, configsDir string) (certPath, keyPath string, enabled bool, err error) {
+	resolvePath := func(flagVal, cfgVal string) string {
+		if v := strings.TrimSpace(flagVal); v != "" {
+			if abs, absErr := filepath.Abs(v); absErr == nil {
+				return abs
+			}
+			return v
+		}
+		v := strings.TrimSpace(cfgVal)
+		if v == "" {
+			return ""
+		}
+		if !filepath.IsAbs(v) && strings.TrimSpace(configsDir) != "" {
+			v = filepath.Join(configsDir, v)
+		}
+		if abs, absErr := filepath.Abs(v); absErr == nil {
+			return abs
+		}
+		return v
+	}
+
+	certPath = resolvePath(flagCert, s.TLSCert)
+	keyPath = resolvePath(flagKey, s.TLSKey)
+	if certPath == "" && keyPath == "" {
+		return "", "", false, nil
+	}
+	if certPath == "" || keyPath == "" {
+		return "", "", false, errors.New("both tls_cert (--tls-cert) and tls_key (--tls-key) must be set together to enable HTTPS")
+	}
+	return certPath, keyPath, true, nil
 }
 
 type DefaultsConfig struct {

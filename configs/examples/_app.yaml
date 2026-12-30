@@ -4,6 +4,9 @@
 server:
   host: 127.0.0.1   # Set to 0.0.0.0 to allow LAN / VPN / MeshNet access
   port: 7860
+  # Optional native HTTPS/TLS (both must be set together; see docs/https-homelab.md):
+  # tls_cert: certs/server.crt
+  # tls_key: certs/server.key
 
 defaults:
   runtime_dir: C:\llamacpp
