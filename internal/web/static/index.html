@@ -216,9 +216,14 @@
 
     .workspace {
       display: grid;
-      grid-template-columns: 275px 1fr;
+      grid-template-columns: 335px 1fr;
       flex: 1;
       min-height: 0;
+    }
+    @media (max-width: 1180px) {
+      .workspace {
+        grid-template-columns: 295px 1fr;
+      }
     }
     aside {
       background: var(--panel);
@@ -1226,7 +1231,7 @@
         top: 0;
         left: 0;
         bottom: 0;
-        width: min(86vw, 320px);
+        width: min(88vw, 350px);
         z-index: 90;
         transform: translateX(-100%);
         transition: transform 0.2s ease;
