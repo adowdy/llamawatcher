@@ -1276,6 +1276,7 @@ func (s *Server) handleAgentContext(w http.ResponseWriter, r *http.Request) {
 	schema := config.LoadRuntimeSchemaForExecutableWithEngine(view.Preview.Engine, view.Preview.ExePath)
 	sysSnap := sysinfo.Query()
 	gpuSnap := gpu.Query(r.Context())
+	caps := s.detectCapabilities(r.Context())
 
 	var b strings.Builder
 	b.WriteString("# LlamaWatcher AI Config Optimization Context\n\n")
@@ -1284,8 +1285,9 @@ func (s *Server) handleAgentContext(w http.ResponseWriter, r *http.Request) {
 	if schema != nil && schema.Version != "" {
 		fmt.Fprintf(&b, "- **Runtime Version**: `%s`\n", schema.Version)
 	}
-	fmt.Fprintf(&b, "- **Host CPU/RAM**: %d logical CPUs (%.1f%% load) · %.1f / %.1f GiB RAM\n",
-		sysSnap.CPUCount, sysSnap.CPUPercent, float64(sysSnap.MemUsedMiB)/1024.0, float64(sysSnap.MemTotalMiB)/1024.0)
+	fmt.Fprintf(&b, "- **Host CPU/RAM**: %d physical / %d logical CPUs (recommended `threads: %d`, %.1f%% load) · %.1f / %.1f GiB RAM (%s band)\n",
+		caps.CPUPhysical, sysSnap.CPUCount, caps.RecommendedThreads, sysSnap.CPUPercent,
+		float64(sysSnap.MemUsedMiB)/1024.0, float64(sysSnap.MemTotalMiB)/1024.0, caps.RAMBand)
 	if gpuSnap.Available && len(gpuSnap.GPUs) > 0 {
 		for _, g := range gpuSnap.GPUs {
 			fmt.Fprintf(&b, "- **GPU %d**: %s (%d / %d MiB VRAM, %d%% util, %d°C)\n",
@@ -1294,6 +1296,25 @@ func (s *Server) handleAgentContext(w http.ResponseWriter, r *http.Request) {
 	} else if names := s.gpuNames(); len(names) > 0 {
 		fmt.Fprintf(&b, "- **GPUs**: %s\n", strings.Join(names, ", "))
 	}
+
+	b.WriteString("\n## Detected Hardware Tier & Default Sizing Constraints\n")
+	if caps.TargetGPU != nil {
+		multiNote := ""
+		if caps.MultiGPUDetected {
+			multiNote = " (single largest GPU targeted by default; secondary GPU left untouched for desktop)"
+		}
+		fmt.Fprintf(&b, "- **Target GPU**: `%s` (GPU %d, %.1f GiB total VRAM)%s\n",
+			caps.TargetGPU.Name, caps.TargetGPU.Index, float64(caps.TargetGPU.TotalVRAMMiB)/1024.0, multiNote)
+	}
+	fmt.Fprintf(&b, "- **Sizing Tier**: `%s` (`%s`)\n", caps.VRAMTier, caps.VRAMTierLabel)
+	fmt.Fprintf(&b, "- **Headroom Reserve (`%s`)**: Reserves %.1f GiB VRAM + %.1f GiB RAM for OS/desktop/browser -> **%.1f GiB usable VRAM** & **%.1f GiB usable RAM** (relaxable on headless Linux or a dedicated GPU).\n",
+		caps.Headroom.OSProfile,
+		float64(caps.Headroom.VRAMReserveMiB)/1024.0,
+		float64(caps.Headroom.RAMReserveMiB)/1024.0,
+		float64(caps.Headroom.UsableVRAMMiB)/1024.0,
+		float64(caps.Headroom.UsableRAMMiB)/1024.0)
+	fmt.Fprintf(&b, "- **Recommended Engine**: `%s` — %s\n", caps.RecommendedEngine, caps.RecommendedEngineReason)
+	b.WriteString("- **Baseline Policy**: `parallel: 1` / `max-running: 1`, 64K agentic context baseline (32K floor on 8 GB or explicit 32K high-intelligence alternate), Q4-class sweet-spot quants.\n")
 
 	b.WriteString("\n## Current YAML Config\n```yaml\n")
 	b.WriteString(strings.TrimRight(secrets.RedactYAML(rc.RawYAML), "\n"))
@@ -1327,9 +1348,70 @@ func (s *Server) handleAgentContext(w http.ResponseWriter, r *http.Request) {
 		if len(matching) > 0 {
 			b.WriteString("\n## Recent Benchmarks for This Config\n")
 			for _, rec := range matching {
-				fmt.Fprintf(&b, "- `%s` (%s): Intelligence=%.1f, Speed=%.1f, Value=%.1f, AvgTTFT=%dms, Gen=%.1f tok/s, Flags=%v\n",
+				tierLabel := ""
+				st := rec.Summary.SpeedTier
+				if st == nil && rec.Summary.AvgGenTPS > 0 {
+					st = bench.ClassifySpeedTier(rec.Summary.AvgGenTPS)
+				}
+				if st != nil {
+					tierLabel = fmt.Sprintf(", SpeedTier=`%s` (%s)", st.Label, st.Range)
+				}
+				vramNote := ""
+				if len(rec.GPUSnapshot) > 0 {
+					bestGPU := rec.GPUSnapshot[0]
+					for _, g := range rec.GPUSnapshot[1:] {
+						if g.MemoryTotalMiB > bestGPU.MemoryTotalMiB {
+							bestGPU = g
+						}
+					}
+					if bestGPU.MemoryTotalMiB > 0 {
+						freeMiB := bestGPU.MemoryTotalMiB - bestGPU.MemoryUsedMiB
+						vramNote = fmt.Sprintf(", ObservedVRAM=%d/%d MiB (%.1f GiB free headroom)",
+							bestGPU.MemoryUsedMiB, bestGPU.MemoryTotalMiB, float64(freeMiB)/1024.0)
+					}
+				}
+				fmt.Fprintf(&b, "- `%s` (%s): Intelligence=%.1f, Speed=%.1f, Value=%.1f, AvgTTFT=%dms, Gen=%.1f tok/s%s%s, Flags=%v\n",
 					rec.SuiteName, rec.Status, rec.Summary.Intelligence, rec.Summary.SpeedScore,
-					rec.Summary.ValueScore, rec.Summary.AvgTTFTMs, rec.Summary.AvgGenTPS, rec.Summary.Flags)
+					rec.Summary.ValueScore, rec.Summary.AvgTTFTMs, rec.Summary.AvgGenTPS, tierLabel, vramNote, rec.Summary.Flags)
+			}
+		}
+	}
+
+	if cat, cerr := s.loadRecommendationCatalog(); cerr == nil {
+		modelsDir := strings.TrimSpace(appCfg.Defaults.ModelsDir)
+		if s.settingsStore != nil {
+			if md := strings.TrimSpace(s.settingsStore.Load().ModelsDir); md != "" {
+				modelsDir = md
+			}
+		}
+		enginesToList := []string{view.Preview.Engine}
+		if caps.RecommendedEngine != "" && caps.RecommendedEngine != view.Preview.Engine {
+			enginesToList = append(enginesToList, caps.RecommendedEngine)
+		}
+		b.WriteString("\n## Catalog Sibling Options for This Hardware\n")
+		for _, eng := range enginesToList {
+			solved := recommend.Solve(cat, caps, recommend.SolveOptions{Engine: eng, ModelsDir: modelsDir})
+			if len(solved.Recommendations) == 0 {
+				continue
+			}
+			fmt.Fprintf(&b, "### Engine: `%s`\n", eng)
+			for _, rec := range solved.Recommendations {
+				vbNote := ""
+				if rec.VerifiedBenchmark != nil && rec.VerifiedBenchmark.AvgGenTPS > 0 {
+					stTag := ""
+					if rec.VerifiedBenchmark.SpeedTier != nil {
+						stTag = fmt.Sprintf(" [%s]", rec.VerifiedBenchmark.SpeedTier.Label)
+					}
+					vbNote = fmt.Sprintf(" · Calibrated: IQ=%.1f, Val=%.1f, %.1f t/s%s, Peak=%.1f GiB",
+						rec.VerifiedBenchmark.Intelligence, rec.VerifiedBenchmark.ValueScore,
+						rec.VerifiedBenchmark.AvgGenTPS, stTag, float64(rec.VerifiedBenchmark.PeakVRAMMiB)/1024.0)
+				}
+				fmt.Fprintf(&b, "- **[%s]** %s (`%s`, %dK ctx, `kv:%s`, `parallel:%d`) — %s%s\n",
+					rec.Slot, rec.ModelName, rec.Quant.ID, rec.ContextSize/1024, rec.KVDtype, rec.Parallel, rec.Memory.Summary, vbNote)
+				if alt := rec.ShortContextAlternate; alt != nil {
+					fmt.Fprintf(&b, "  - *32K Higher-Intelligence Alternate*: %s (`%s`, %dK ctx, `kv:%s`) — %s\n",
+						alt.ModelName, alt.Quant.ID, alt.ContextSize/1024, alt.KVDtype, alt.Memory.Summary)
+				}
 			}
 		}
 	}
@@ -1346,7 +1428,7 @@ func (s *Server) handleAgentContext(w http.ResponseWriter, r *http.Request) {
 		b.WriteString("```\n")
 	}
 
-	b.WriteString("\n## Request\nPlease tune this YAML config for higher throughput/context efficiency and fewer reasoning loops or warnings while keeping it runnable on the hardware above. Return a single updated ```yaml block ready to paste into LlamaWatcher.\n")
+	b.WriteString("\n## Request\nPlease tune this YAML config for higher throughput/context efficiency, better real-world time-to-task-completion, and fewer reasoning loops or warnings while respecting (or explicitly relaxing with justification) the hardware constraints above. Return a single updated ```yaml block ready to paste into LlamaWatcher.\n")
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"config_id": id,

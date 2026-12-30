@@ -1,0 +1,39 @@
+# Strata Tiered VRAM + System RAM MoE Starter
+#
+# Ideal for:
+#   - 12-16 GB VRAM GPUs paired with 32-64+ GB system RAM (caches hot experts in VRAM,
+#     streams cold experts from RAM cleanly across NVIDIA CUDA, AMD HIP, Intel Arc SYCL, or Apple Metal)
+#   - 24-32 GB GPUs wanting fast native MTP speculative decoding without a Blackwell-only dependency
+#
+# Empirical RTX 5090 calibration:
+#   - smoke-fast:      100.0 IQ (479.6 tok/s [agentic-plaid])
+#   - practical-rigor: 100.0 IQ, Value 97.5 (495.9 tok/s [agentic-plaid])
+#   - deep-context:     50.0 IQ (100% on 48K needle at 412.3 tok/s; expected CONTEXT_LIMIT on 112K at 64K ctx)
+#
+# First launch note: `family: qwen4-35b-a3b` + `model: compact` lets Strata automatically download
+# and verify its signed native pack (~14.2 GB .strata + PLE table) into STRATA_DATA_DIR.
+
+engine: strata
+name: "Strata Qwen4-35B-A3B Compact (Tiered MoE · 64K)"
+description: "Verified cross-vendor tiered MoE starter (parallel=1, 64K ctx, desktop VRAM reserve)."
+host: 127.0.0.1
+port: 8085
+priority: normal
+auto_restart: false
+
+env:
+  CUDA_DEVICE_ORDER: "PCI_BUS_ID"
+  CUDA_VISIBLE_DEVICES: "0"
+  # STRATA_RAM_KEEP_GIB: "6"   # Amount of system RAM Strata leaves free for OS/browser (default ~7 GiB)
+  # STRATA_DATA_DIR: "D:/strata-data"
+
+args:
+  family: qwen4-35b-a3b
+  model: compact              # Options: compact (12-16+ GB), balanced (24 GB), ultra (32 GB)
+  context: 64k                # Raise to 128k on 24-32 GB GPUs
+  parallel: 1
+  vision: off
+  tune: skip                  # Skip 20-minute interactive sweep; start serving immediately
+  gpu: 0
+  vram-reserve-mib: 2048      # Reserve 2 GiB VRAM for Windows desktop/browser (set 512 on headless Linux)
+  # api-key: ${secret:engine_api_key}
