@@ -1279,10 +1279,17 @@ func TestExampleConfigsParseCleanly(t *testing.T) {
 		t.Fatalf("LoadAllRunConfigs(%s): %v", exDir, err)
 	}
 	wantIDs := map[string]bool{
-		"qwen4-35b-a3b-windows-desktop":    false,
-		"qwen4-35b-a3b-headless-linux":     false,
-		"multi-gpu-tensor-split-example":   false,
-		"strata-moe-qwen4-35b-compact":     false,
+		"qwen4-35b-a3b-windows-desktop":               false,
+		"qwen4-35b-a3b-headless-linux":                false,
+		"multi-gpu-tensor-split-example":              false,
+		"strata-moe-qwen4-35b-compact":                false,
+		"muse-glimmer-1.5-30b-basalt-nvfp4":           false,
+		"muse-glimmer-1.5-30b-gsq-rco-iq3xxs":         false,
+		"muse-glimmer-1.5-30b-gsq-rco-iq3xxs-dflash":  false,
+		"tier-8gb-gemma4-e4b-64k":                     false,
+		"tier-12gb-gemma4-12b-64k":                    false,
+		"tier-16gb-basalt-gemma4-12b-fp8":             false,
+		"tier-16gb-qwen38-27b-32k-high-intel":         false,
 	}
 	for _, rc := range cfgs {
 		if _, ok := wantIDs[rc.ID]; ok {

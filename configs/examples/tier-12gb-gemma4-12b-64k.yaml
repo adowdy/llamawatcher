@@ -1,0 +1,35 @@
+# Tier Example: 12 GB VRAM Gaming PC (Windows Desktop · 64K Baseline)
+# Repo: https://huggingface.co/unsloth/gemma-4-12b-it-GGUF (6.86 GiB)
+# Empirical RTX 5090 calibration: 8,638 MiB (8.44 GiB) peak VRAM · Deep-Context 50.0 (passes 48K)
+
+engine: llama.cpp
+name: "Tier 12 GB — Gemma-4-12B UD-Q4_K_XL (64K)"
+description: "Verified 12 GB Windows desktop baseline (8.44 GiB peak VRAM, 64K q8_0 KV, parallel=1)."
+host: 0.0.0.0
+port: 8082
+priority: below_normal
+auto_restart: false
+
+env:
+  CUDA_DEVICE_ORDER: "PCI_BUS_ID"
+  CUDA_VISIBLE_DEVICES: "0"
+
+model: gemma-4-12b-it-UD-Q4_K_XL.gguf
+
+args:
+  device: CUDA0
+  main-gpu: 0
+  n-gpu-layers: 999
+  ctx-size: 65536
+  parallel: 1
+  cache-type-k: q8_0
+  cache-type-v: q8_0
+  flash-attn: "on"
+  jinja: true
+  threads: 8
+  batch-size: 512
+  ubatch-size: 512
+  temp: 1.0
+  top-k: 64
+  top-p: 0.95
+  api-key-file: ${secret_file:engine_api_key}
