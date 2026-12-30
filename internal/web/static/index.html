@@ -445,6 +445,7 @@
     .pill.running { color: var(--green); border-color: rgba(34,197,94,0.45); background: var(--green-dim); }
     .pill.warn { color: var(--amber); border-color: rgba(245,158,11,0.45); background: var(--amber-dim); }
     .pill.engine-basalt { color: #a78bfa; border-color: rgba(167, 139, 250, 0.45); background: rgba(139, 92, 246, 0.15); }
+    .pill.engine-strata { color: #34d399; border-color: rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.15); }
     .pill.engine-llamacpp { color: #f472b6; border-color: rgba(244, 114, 182, 0.45); background: rgba(236, 72, 153, 0.15); }
     .pill.engine-default { color: var(--muted); border-color: var(--border); background: var(--panel-2); }
     .pill.score { color: #fde047; border-color: rgba(253, 224, 71, 0.45); background: rgba(234, 179, 8, 0.14); }
@@ -1497,6 +1498,13 @@
               </div>
             </div>
             <div class="form-field">
+              <label for="setStrataRuntimeDir">Strata Runtime Directory (Tiered MoE)</label>
+              <div class="input-action-row">
+                <input id="setStrataRuntimeDir" type="text" style="font-family:var(--mono);" />
+                <button id="btnOpenStrataDir" type="button" class="small">Open</button>
+              </div>
+            </div>
+            <div class="form-field">
               <label for="setModelsDir">Models Directory (GGUF weights)</label>
               <div class="input-action-row">
                 <input id="setModelsDir" type="text" style="font-family:var(--mono);" />
@@ -1843,13 +1851,19 @@
         </div>
         <div class="starter-model-row">
           <div class="asset-info">
-            <div class="asset-title-row"><span>3. Safetensors (<code>.safetensors</code>)</span><span class="pill">vLLM / SGLang / Transformers</span></div>
+            <div class="asset-title-row"><span>3. <code>.strata</code> / GGUF</span><span class="pill engine-strata">Strata</span><span class="pill">Tiered MoE</span></div>
+            <div class="status-meta" style="margin-top:4px;white-space:normal;">Tiered VRAM + system RAM + SSD Mixture-of-Experts packs (<code>.strata</code>) and compatible GGUFs across NVIDIA, AMD, Intel Arc, and Apple Silicon.</div>
+          </div>
+        </div>
+        <div class="starter-model-row">
+          <div class="asset-info">
+            <div class="asset-title-row"><span>4. Safetensors (<code>.safetensors</code>)</span><span class="pill">vLLM / SGLang / Transformers</span></div>
             <div class="status-meta" style="margin-top:4px;white-space:normal;">Standard Hugging Face multi-file checkpoint directories (FP16, BF16, FP8, AWQ, GPTQ) used by high-concurrency Python serving engines.</div>
           </div>
         </div>
         <div class="starter-model-row">
           <div class="asset-info">
-            <div class="asset-title-row"><span>4. MLX (4-bit / 8-bit)</span><span class="pill">mlx-lm / Apple Silicon</span></div>
+            <div class="asset-title-row"><span>5. MLX (4-bit / 8-bit)</span><span class="pill">mlx-lm / Apple Silicon</span></div>
             <div class="status-meta" style="margin-top:4px;white-space:normal;">Unified-memory Safetensors weights converted specifically for Apple M-series Macs using Apple's MLX framework.</div>
           </div>
         </div>
@@ -2089,7 +2103,7 @@
     <form id="importConfigForm" class="modal-card" style="max-width:660px;">
       <div>
         <h2>Import Inference Server CLI Command</h2>
-        <div class="status-meta" style="margin-top:4px;white-space:normal;">Paste a Bash (<code>\</code>) or PowerShell (<code>`</code>) <code>llama-server</code> or <code>basalt serve</code> command. Engine, <code>$env:</code>/env vars, and repeated flags are converted into YAML automatically.</div>
+        <div class="status-meta" style="margin-top:4px;white-space:normal;">Paste a Bash (<code>\</code>) or PowerShell (<code>`</code>) <code>llama-server</code>, <code>basalt serve</code>, or <code>strata launch/serve</code> command. Engine, <code>$env:</code>/env vars, and repeated flags are converted into YAML automatically.</div>
       </div>
       <div id="importError" class="alert error" style="display:none;"></div>
       <div id="importWarnings" class="alerts"></div>
@@ -2355,6 +2369,9 @@
       if (s === 'basalt' || s === 'basalt-server' || s === 'basalt.exe') {
         return 'basalt';
       }
+      if (s === 'strata' || s === 'strata-server' || s === 'strata.exe' || s === 'strata.cmd' || s === 'strata.py') {
+        return 'strata';
+      }
       return s;
     }
 
@@ -2368,6 +2385,7 @@
       const info = engineInfoById(id);
       if (info && info.short_name) return info.short_name;
       if (id === 'basalt') return 'Basalt';
+      if (id === 'strata') return 'Strata';
       return id;
     }
 
@@ -2376,6 +2394,7 @@
       if (!alwaysShow && id === 'llama.cpp') return '';
       let cls = 'pill engine-default';
       if (id === 'basalt') cls = 'pill engine-basalt';
+      else if (id === 'strata') cls = 'pill engine-strata';
       else if (id === 'llama.cpp') cls = 'pill engine-llamacpp';
       return `<span class="${cls}" title="Engine: ${escapeHtml(id)}">${escapeHtml(engineDisplayLabel(id))}</span>`;
     }
@@ -3000,11 +3019,12 @@
 
     const YAML_CONFIG_DOCS = {
       engine: {
-        value_hint: 'llama.cpp | basalt',
+        value_hint: 'llama.cpp | basalt | strata',
         description: 'Inference runtime backend used to launch this profile and build its CLI flags.',
         enum_values: {
           'llama.cpp': 'Standard llama-server runtime supporting .gguf models and multi-GPU splits.',
           basalt: 'Blackwell (RTX 50-series) runtime using self-contained .basalt model packs.',
+          strata: 'Cross-vendor tiered VRAM/RAM MoE engine supporting .strata packs and compatible GGUFs.',
         },
       },
       name: {
@@ -3070,11 +3090,11 @@
       },
       model: {
         value_hint: '<file path or name>',
-        description: 'Model weights path or shorthand filename resolved inside Settings Models Directory (.gguf for llama.cpp, .basalt for Basalt). First shard suffices for multi-part GGUFs.',
+        description: 'Model weights path or shorthand filename resolved inside Settings Models Directory (.gguf for llama.cpp, .basalt for Basalt, .strata/.gguf for Strata). First shard suffices for multi-part GGUFs.',
       },
       mmproj: {
         value_hint: '<file path or name>',
-        description: 'Multimodal vision projector GGUF path or shorthand filename inside Settings Models Directory (e.g. mmproj-BF16.gguf) for llama.cpp. Unused by Basalt.',
+        description: 'Multimodal vision projector GGUF path or shorthand filename inside Settings Models Directory (e.g. mmproj-BF16.gguf) for llama.cpp. Unused by Basalt and Strata.',
       },
       args: {
         value_hint: '<flag: value map>',
@@ -4403,6 +4423,10 @@
           const r = sel ? 7.5 : 5.5;
           const ptsAttr = `${cx.toFixed(1)},${(cy - r).toFixed(1)} ${(cx + r).toFixed(1)},${cy.toFixed(1)} ${cx.toFixed(1)},${(cy + r).toFixed(1)} ${(cx - r).toFixed(1)},${cy.toFixed(1)}`;
           dots += `<polygon points="${ptsAttr}" fill="${col}" stroke="${stroke}" stroke-width="${sw}" style="cursor:pointer;" onclick="window.__selectBenchRun('${p.run.run_id}')"><title>${escapeHtml(label)}</title></polygon>`;
+        } else if (p.eng === 'strata') {
+          const r = sel ? 7.5 : 5.5;
+          const ptsAttr = `${cx.toFixed(1)},${(cy - r).toFixed(1)} ${(cx + r).toFixed(1)},${(cy + r).toFixed(1)} ${(cx - r).toFixed(1)},${(cy + r).toFixed(1)}`;
+          dots += `<polygon points="${ptsAttr}" fill="${col}" stroke="${stroke}" stroke-width="${sw}" style="cursor:pointer;" onclick="window.__selectBenchRun('${p.run.run_id}')"><title>${escapeHtml(label)}</title></polygon>`;
         } else {
           dots += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${sel ? 6.5 : 4.5}" fill="${col}" stroke="${stroke}" stroke-width="${sw}" style="cursor:pointer;" onclick="window.__selectBenchRun('${p.run.run_id}')"><title>${escapeHtml(label)}</title></circle>`;
         }
@@ -4412,7 +4436,9 @@
         const meta = legendMeta[key];
         const marker = meta.engine === 'basalt'
           ? `<span style="width:8px;height:8px;background:${col};display:inline-block;transform:rotate(45deg);"></span>`
-          : `<span style="width:8px;height:8px;border-radius:50%;background:${col};display:inline-block;"></span>`;
+          : meta.engine === 'strata'
+            ? `<span style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid ${col};display:inline-block;"></span>`
+            : `<span style="width:8px;height:8px;border-radius:50%;background:${col};display:inline-block;"></span>`;
         const showEng = hasMultiEngine || meta.engine !== 'llama.cpp';
         const engText = showEng ? ` [${escapeHtml(engineDisplayLabel(meta.engine))}]` : '';
         return `<span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);margin-right:10px;">${marker}${escapeHtml(meta.configId)}${engText}</span>`;
@@ -4750,6 +4776,7 @@ tasks:
         el('setConfigsDir').value = s.configs_dir || '';
         el('setRuntimesDir').value = s.runtimes_dir || '';
         el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
+        if (el('setStrataRuntimeDir')) el('setStrataRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.strata) || '';
         el('setModelsDir').value = s.models_dir || '';
         el('setSuitesDir').value = s.suites_dir || '';
         if (el('setWebhookUrl')) el('setWebhookUrl').value = s.webhook_url || '';
@@ -4798,6 +4825,7 @@ tasks:
           runtimes_dir: el('setRuntimesDir').value.trim(),
           engine_runtime_dirs: {
             basalt: el('setBasaltRuntimeDir').value.trim(),
+            strata: el('setStrataRuntimeDir') ? el('setStrataRuntimeDir').value.trim() : '',
           },
           models_dir: el('setModelsDir').value.trim(),
           suites_dir: el('setSuitesDir').value.trim(),
@@ -4810,6 +4838,7 @@ tasks:
         el('setConfigsDir').value = s.configs_dir || '';
         el('setRuntimesDir').value = s.runtimes_dir || '';
         el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
+        if (el('setStrataRuntimeDir')) el('setStrataRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.strata) || '';
         el('setModelsDir').value = s.models_dir || '';
         el('setSuitesDir').value = s.suites_dir || '';
         state.runtimeSchemas = {};
@@ -4833,6 +4862,7 @@ tasks:
     el('btnOpenConfigsDir').onclick = () => openWorkspaceFolder('configs');
     el('btnOpenRuntimesDir').onclick = () => openWorkspaceFolder('runtimes');
     el('btnOpenBasaltDir').onclick = () => openWorkspaceFolder('basalt');
+    if (el('btnOpenStrataDir')) el('btnOpenStrataDir').onclick = () => openWorkspaceFolder('strata');
     el('btnOpenModelsDir').onclick = () => openWorkspaceFolder('models');
     el('btnOpenSuitesDir').onclick = () => openWorkspaceFolder('suites');
 
@@ -4904,12 +4934,13 @@ tasks:
       if (state.engines && state.engines.length > 0) {
         return state.engines.map((e) => normalizeEngineId(e.id));
       }
-      return ['llama.cpp', 'basalt'];
+      return ['llama.cpp', 'basalt', 'strata'];
     }
 
     function runtimeEngineLabel(eng) {
       const id = normalizeEngineId(eng);
       if (id === 'basalt') return 'Basalt';
+      if (id === 'strata') return 'Strata';
       if (id === 'llama.cpp') return 'llama.cpp';
       const meta = engineMeta(id);
       return (meta && (meta.short_name || meta.name)) || id;
@@ -4978,7 +5009,7 @@ tasks:
       for (const rt of items) {
         const row = document.createElement('div');
         row.className = 'asset-row';
-        const engLabel = rt.engine === 'basalt' ? 'Basalt' : (rt.engine || 'llama.cpp');
+        const engLabel = runtimeEngineLabel(rt.engine || 'llama.cpp');
         const backendText = rt.backend ? `${rt.backend}${rt.cuda_version ? ' ' + rt.cuda_version : ''}` : (rt.managed ? 'managed' : 'unmanaged');
         const compPill = (rt.companions || []).length > 0 ? `<span class="pill">+cudart</span>` : '';
         const tagPill = rt.tag ? `<span class="pill">${escapeHtml(rt.tag)}</span>` : '';
@@ -5186,14 +5217,14 @@ tasks:
       if (!list) return;
       const items = state.localModels || [];
       if (items.length === 0) {
-        list.innerHTML = '<div class="status-meta">No local .gguf or .basalt files found in your Models directory yet.</div>';
+        list.innerHTML = '<div class="status-meta">No local .gguf, .basalt, or .strata files found in your Models directory yet.</div>';
         return;
       }
       list.innerHTML = '';
       for (const m of items) {
         const row = document.createElement('div');
         row.className = 'asset-row';
-        const engLabel = m.engine === 'basalt' ? 'Basalt' : 'llama.cpp';
+        const engLabel = runtimeEngineLabel(m.engine || 'llama.cpp');
         const quantPill = m.quant ? `<span class="pill">${escapeHtml(m.quant)}</span>` : '';
         const shardPill = m.shard_count > 1 ? `<span class="pill">${m.shard_count} shards</span>` : '';
         const mmPill = m.paired_mmproj ? `<span class="pill">+mmproj</span>` : '';

@@ -19,7 +19,7 @@ const (
 )
 
 // ProbeIdle asks the inference server at endpoint whether it is serving requests.
-// It tries Basalt's /v1/status first, then llama.cpp's /slots.
+// It tries Basalt/Strata's /v1/status first (concurrency + activity.in_flight), then llama.cpp's /slots.
 func ProbeIdle(ctx context.Context, hc *http.Client, endpoint, apiKey string) IdleState {
 	u, err := url.Parse(strings.TrimSpace(endpoint))
 	if err != nil || u.Host == "" {

@@ -66,6 +66,8 @@ func NormalizeEngine(raw string) string {
 		return EngineLlamaCpp
 	case "basalt", "basalt-server", "basalt.exe":
 		return EngineBasalt
+	case "strata", "strata-server", "strata.exe", "strata.cmd", "strata.py":
+		return EngineStrata
 	default:
 		return s
 	}
