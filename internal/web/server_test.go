@@ -1101,3 +1101,29 @@ func TestStrataEngineEndpointsAndCreateConfigFromModel(t *testing.T) {
 		t.Fatalf("expected model=%q, got %q", strataPack, view.Config.Model)
 	}
 }
+
+func TestHardwareProfileEndpointAndPresets(t *testing.T) {
+	base := t.TempDir()
+	configsDir := filepath.Join(base, "configs")
+	_ = os.MkdirAll(configsDir, 0o755)
+	store := settings.NewStore(base)
+	appCfg := config.DefaultAppConfig()
+	mgr := runner.NewManager(appCfg, nil)
+	srv := NewServer(configsDir, appCfg, mgr, nil, store)
+
+	rec := doJSONReq(t, srv.Handler(), http.MethodGet, "/api/hardware/profile?preset=win-16gb-64ram", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/hardware/profile status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"vram_tier":"16gb"`, `"ram_band":"64GB"`, `"recommended_engine":"strata"`, `"simulated":true`, `"presets":[`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("hardware profile response missing %s: %s", want, body)
+		}
+	}
+
+	rec5090 := doJSONReq(t, srv.Handler(), http.MethodGet, "/api/hardware/profile?preset=win-32gb-5090", nil)
+	if rec5090.Code != http.StatusOK || !strings.Contains(rec5090.Body.String(), `"recommended_engine":"basalt"`) {
+		t.Fatalf("expected basalt recommendation for 5090 preset, got %d %s", rec5090.Code, rec5090.Body.String())
+	}
+}

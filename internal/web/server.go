@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/gpu"
 	"github.com/adowdy/llamawatcher/internal/models"
 	"github.com/adowdy/llamawatcher/internal/power"
+	"github.com/adowdy/llamawatcher/internal/recommend"
 	"github.com/adowdy/llamawatcher/internal/router"
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/runtimes"
@@ -314,6 +317,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/system/power", s.handleTriggerPower)
 	mux.HandleFunc("POST /api/system/power/cancel", s.handleCancelPower)
 	mux.HandleFunc("GET /api/gpus", s.handleGPUs)
+	mux.HandleFunc("GET /api/hardware/profile", s.handleHardwareProfile)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/settings/open-folder", s.handleOpenFolder)
@@ -406,6 +410,57 @@ func (s *Server) handleSystem(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleGPUs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, gpu.Query(r.Context()))
+}
+
+func (s *Server) detectCapabilities(ctx context.Context) recommend.SystemCapabilities {
+	var hw runtimes.HardwareProfile
+	if rm := s.runtimeMgr(); rm != nil {
+		hw = rm.Hardware(ctx, false)
+	} else {
+		hw = runtimes.DetectHardware(ctx)
+	}
+	gpuSnap := gpu.Query(ctx)
+	sysSnap := sysinfo.Query()
+	return recommend.DetectSystemCapabilities(ctx, hw, gpuSnap, sysSnap)
+}
+
+func parseHardwareOverrideQuery(r *http.Request) recommend.HardwareOverride {
+	q := r.URL.Query()
+	ov := recommend.HardwareOverride{
+		Preset:    strings.TrimSpace(q.Get("preset")),
+		Vendor:    strings.TrimSpace(q.Get("vendor")),
+		OSProfile: strings.TrimSpace(q.Get("os_profile")),
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(q.Get("vram_gb"))); err == nil && v > 0 {
+		ov.VRAMGiB = v
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(q.Get("ram_gb"))); err == nil && v > 0 {
+		ov.RAMGiB = v
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(q.Get("cores"))); err == nil && v > 0 {
+		ov.PhysicalCores = v
+	}
+	if raw := strings.ToLower(strings.TrimSpace(q.Get("blackwell"))); raw == "true" || raw == "1" || raw == "false" || raw == "0" {
+		b := raw == "true" || raw == "1"
+		ov.Blackwell = &b
+	}
+	if raw := strings.ToLower(strings.TrimSpace(q.Get("unified"))); raw == "true" || raw == "1" || raw == "false" || raw == "0" {
+		b := raw == "true" || raw == "1"
+		ov.UnifiedMemory = &b
+	}
+	return ov
+}
+
+func (s *Server) handleHardwareProfile(w http.ResponseWriter, r *http.Request) {
+	caps := s.detectCapabilities(r.Context())
+	ov := parseHardwareOverrideQuery(r)
+	if ov.Preset != "" || ov.VRAMGiB > 0 || ov.RAMGiB > 0 || ov.Vendor != "" || ov.OSProfile != "" || ov.Blackwell != nil || ov.UnifiedMemory != nil || ov.PhysicalCores > 0 {
+		caps = recommend.ApplyOverride(caps, ov)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"profile": caps,
+		"presets": recommend.ListHardwarePresets(),
+	})
 }
 
 func isBetterConfigPerf(cand, cur ConfigPerfSummary) bool {
