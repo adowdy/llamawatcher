@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -38,8 +40,10 @@ func main() {
 	}
 	homeFlag := flag.String("home", "", "Override LlamaWatcher home directory (defaults to LLAMAWATCHER_HOME or OS app data folder)")
 	configsFlag := flag.String("configs", "", "Override path to active run configs directory (defaults to persisted OS config folder)")
-	portFlag := flag.Int("port", 0, "Override dashboard HTTP port")
-	hostFlag := flag.String("host", "", "Override dashboard HTTP host")
+	portFlag := flag.Int("port", 0, "Override dashboard HTTP/HTTPS port")
+	hostFlag := flag.String("host", "", "Override dashboard HTTP/HTTPS host")
+	tlsCertFlag := flag.String("tls-cert", "", "Path to TLS certificate PEM file to enable native HTTPS (requires --tls-key)")
+	tlsKeyFlag := flag.String("tls-key", "", "Path to TLS private key PEM file to enable native HTTPS (requires --tls-cert)")
 	headlessFlag := flag.Bool("headless", false, "Run without system tray icon (for servers / Linux / CLI)")
 	startFlag := flag.String("start", "", "Optional config ID to launch automatically on startup")
 	autostartFlag := flag.Bool("autostart", false, "Launched automatically on OS login (stay quiet in background)")
@@ -80,7 +84,18 @@ func main() {
 		if err := authMgr.ResetPassword(); err != nil {
 			log.Fatalf("reset password: %v", err)
 		}
-		fmt.Println("LlamaWatcher password reset. Open http://127.0.0.1:7860 on this host to set a new admin password.")
+		resetURL := "http://127.0.0.1:7860"
+		if resetCfg, cfgErr := config.LoadAppConfig(configsDir); cfgErr == nil {
+			if *hostFlag != "" {
+				resetCfg.Server.Host = *hostFlag
+			}
+			if *portFlag > 0 {
+				resetCfg.Server.Port = *portFlag
+			}
+			_, _, tlsOn, tlsErr := resetCfg.Server.ResolveTLS(*tlsCertFlag, *tlsKeyFlag, configsDir)
+			resetURL = buildDashboardURL(resetCfg.Server.Host, resetCfg.Server.Port, tlsErr == nil && tlsOn)
+		}
+		fmt.Printf("LlamaWatcher password reset. Open %s on this host to set a new admin password.\n", resetURL)
 		return
 	}
 
@@ -90,9 +105,6 @@ func main() {
 			tray.OpenBrowser(existing.URL)
 		}
 		return
-	}
-	if authMgr.SetupRequired() {
-		log.Printf("[AUTH] First-run setup required — open http://127.0.0.1:%d on this host to create your admin password.", 7860)
 	}
 
 	appCfg, err := config.LoadAppConfig(configsDir)
@@ -105,6 +117,23 @@ func main() {
 	}
 	if *portFlag > 0 {
 		appCfg.Server.Port = *portFlag
+	}
+
+	tlsCertPath, tlsKeyPath, tlsEnabled, err := appCfg.Server.ResolveTLS(*tlsCertFlag, *tlsKeyFlag, configsDir)
+	if err != nil {
+		log.Fatalf("invalid TLS configuration: %v", err)
+	}
+	var serverTLSConfig *tls.Config
+	if tlsEnabled {
+		serverTLSConfig, err = buildServerTLSConfig(tlsCertPath, tlsKeyPath)
+		if err != nil {
+			log.Fatalf("load TLS certificate/key: %v", err)
+		}
+	}
+
+	dashboardURL := buildDashboardURL(appCfg.Server.Host, appCfg.Server.Port, tlsEnabled)
+	if authMgr.SetupRequired() {
+		log.Printf("[AUTH] First-run setup required — open %s on this host to create your admin password.", dashboardURL)
 	}
 
 	stateStore := autostart.NewStateStore(dataDir)
@@ -134,22 +163,18 @@ func main() {
 		},
 	)
 
-	addr := fmt.Sprintf("%s:%d", appCfg.Server.Host, appCfg.Server.Port)
+	addr := net.JoinHostPort(appCfg.Server.Host, strconv.Itoa(appCfg.Server.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		log.Fatalf("listen %s: %v", addr, err)
 	}
 
-	dashboardHost := appCfg.Server.Host
-	if dashboardHost == "0.0.0.0" || dashboardHost == "::" {
-		dashboardHost = "127.0.0.1"
-	}
-	dashboardURL := fmt.Sprintf("http://%s:%d", dashboardHost, appCfg.Server.Port)
 	if err := instance.Write(dataDir, instance.Info{
 		PID:       os.Getpid(),
 		URL:       dashboardURL,
 		Host:      appCfg.Server.Host,
 		Port:      appCfg.Server.Port,
+		TLS:       tlsEnabled,
 		BaseDir:   baseDir,
 		StartedAt: time.Now().UTC(),
 	}); err != nil {
@@ -223,6 +248,7 @@ func main() {
 	srv := &http.Server{
 		Handler:           authMgr.Middleware(webSrv.Handler()),
 		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         serverTLSConfig,
 	}
 
 	launchConfigByID := func(id string) {
@@ -253,6 +279,13 @@ func main() {
 	}
 
 	go func() {
+		if tlsEnabled {
+			log.Printf("LlamaWatcher dashboard listening on %s (HTTPS/TLS enabled, configs: %s)", dashboardURL, configsDir)
+			if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("https server error: %v", err)
+			}
+			return
+		}
 		log.Printf("LlamaWatcher dashboard listening on %s (configs: %s)", dashboardURL, configsDir)
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("http server error: %v", err)
@@ -351,6 +384,32 @@ func main() {
 
 func shouldOpenBrowserOnLaunch(autostart, noBrowser bool) bool {
 	return !autostart && !noBrowser
+}
+
+func buildDashboardURL(host string, port int, tlsEnabled bool) string {
+	dashboardHost := strings.TrimSpace(host)
+	if dashboardHost == "" || dashboardHost == "0.0.0.0" || dashboardHost == "::" {
+		dashboardHost = "127.0.0.1"
+	}
+	scheme := "http"
+	if tlsEnabled {
+		scheme = "https"
+	}
+	if strings.Contains(dashboardHost, ":") && !strings.HasPrefix(dashboardHost, "[") {
+		dashboardHost = "[" + dashboardHost + "]"
+	}
+	return fmt.Sprintf("%s://%s:%d", scheme, dashboardHost, port)
+}
+
+func buildServerTLSConfig(certPath, keyPath string) (*tls.Config, error) {
+	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load TLS cert %q and key %q (see docs/https-homelab.md): %w", certPath, keyPath, err)
+	}
+	return &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{pair},
+	}, nil
 }
 
 func resolveStartupConfigID(flagStart string, st settings.Settings, prev autostart.AppState) string {

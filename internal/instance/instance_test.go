@@ -96,3 +96,38 @@ func TestCheckExistingLiveAndStale(t *testing.T) {
 		t.Fatalf("expected live=true for valid daemon, got live=%v info=%+v", live, got)
 	}
 }
+
+func TestCheckExistingHTTPSLoopback(t *testing.T) {
+	dir := t.TempDir()
+
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/auth/status" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"setup_required": false,
+			"authenticated":  true,
+		})
+	}))
+	defer tlsSrv.Close()
+
+	if err := Write(dir, Info{PID: os.Getpid(), URL: tlsSrv.URL, TLS: true}); err != nil {
+		t.Fatalf("Write https instance: %v", err)
+	}
+	got, live := CheckExisting(context.Background(), dir)
+	if !live || !got.TLS || got.URL != tlsSrv.URL {
+		t.Fatalf("expected live=true and TLS=true for loopback HTTPS daemon, got live=%v info=%+v", live, got)
+	}
+
+	for _, host := range []string{"127.0.0.1", "localhost", "::1", "[::1]"} {
+		if !isLoopbackHost(host) {
+			t.Errorf("expected isLoopbackHost(%q)=true", host)
+		}
+	}
+	for _, host := range []string{"192.168.1.50", "ad-gamerig", "example.com", ""} {
+		if isLoopbackHost(host) {
+			t.Errorf("expected isLoopbackHost(%q)=false", host)
+		}
+	}
+}

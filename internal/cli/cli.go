@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,7 +22,7 @@ import (
 
 const offlineAgentGuide = `# LlamaWatcher CLI & Agent Guide (Offline Reference)
 
-Run against a local daemon (auto-discovered via data/instance.json) or a remote gateway (--url + --token / LLAMAWATCHER_URL + LLAMAWATCHER_TOKEN).
+Run against a local daemon (auto-discovered via data/instance.json) or a remote gateway (--url + --token / LLAMAWATCHER_URL + LLAMAWATCHER_TOKEN). Pass --insecure (or LLAMAWATCHER_INSECURE_TLS=1) when connecting to a self-signed HTTPS endpoint.
 
 ## Subcommands
 - llamawatcher agent-guide          Fetch live /llms.txt guide (or print this reference)
@@ -55,10 +57,11 @@ func IsSubcommand(arg string) bool {
 }
 
 type commonOpts struct {
-	URL     string
-	Token   string
-	Home    string
-	JSONOut bool
+	URL      string
+	Token    string
+	Home     string
+	JSONOut  bool
+	Insecure bool
 }
 
 // Run executes a CLI subcommand and returns a process exit code.
@@ -133,7 +136,16 @@ func registerCommonFlags(fs *flag.FlagSet, opts *commonOpts) map[string]bool {
 	fs.StringVar(&opts.Token, "token", "", "Bearer API token (defaults to LLAMAWATCHER_TOKEN)")
 	fs.StringVar(&opts.Home, "home", "", "LlamaWatcher home directory for instance discovery")
 	fs.BoolVar(&opts.JSONOut, "json", false, "Print raw JSON response")
+	fs.BoolVar(&opts.Insecure, "insecure", false, "Skip TLS certificate verification for self-signed HTTPS endpoints (or set LLAMAWATCHER_INSECURE_TLS=1)")
 	return map[string]bool{"url": true, "token": true, "home": true}
+}
+
+func resolveInsecureTLS(opts commonOpts) bool {
+	if opts.Insecure {
+		return true
+	}
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("LLAMAWATCHER_INSECURE_TLS")))
+	return v == "1" || v == "true" || v == "yes"
 }
 
 func resolveURL(opts commonOpts) string {
@@ -181,8 +193,18 @@ func doAPIRequest(opts commonOpts, method, path string, payload any, timeout tim
 		timeout = 15 * time.Second
 	}
 	client := &http.Client{Timeout: timeout}
+	if resolveInsecureTLS(opts) {
+		tr := &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // explicitly requested via --insecure / LLAMAWATCHER_INSECURE_TLS
+		}
+		defer tr.CloseIdleConnections()
+		client.Transport = tr
+	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if isTLSCertError(err) {
+			return 0, nil, fmt.Errorf("request %s %s: %w (hint: trust your local CA with 'mkcert -install', connect using the certificate hostname via --url, or pass --insecure / LLAMAWATCHER_INSECURE_TLS=1 for self-signed certs)", method, baseURL+path, err)
+		}
 		return 0, nil, fmt.Errorf("request %s %s: %w", method, baseURL+path, err)
 	}
 	defer resp.Body.Close()
@@ -203,6 +225,14 @@ func doAPIRequest(opts commonOpts, method, path string, payload any, timeout tim
 		return resp.StatusCode, data, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
 	return resp.StatusCode, data, nil
+}
+
+func isTLSCertError(err error) bool {
+	var unknownAuth x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	var invalidErr x509.CertificateInvalidError
+	var recordErr tls.RecordHeaderError
+	return errors.As(err, &unknownAuth) || errors.As(err, &hostErr) || errors.As(err, &invalidErr) || errors.As(err, &recordErr)
 }
 
 func runAgentGuide(args []string, stdout io.Writer) error {

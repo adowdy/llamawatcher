@@ -2,10 +2,13 @@ package instance
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +21,7 @@ type Info struct {
 	URL       string    `json:"url"`
 	Host      string    `json:"host"`
 	Port      int       `json:"port"`
+	TLS       bool      `json:"tls,omitempty"`
 	BaseDir   string    `json:"base_dir"`
 	StartedAt time.Time `json:"started_at"`
 }
@@ -91,7 +95,7 @@ func Remove(dataDir string) error {
 	return err
 }
 
-// ProbeLive verifies whether info points to a responsive LlamaWatcher HTTP server.
+// ProbeLive verifies whether info points to a responsive LlamaWatcher HTTP/HTTPS server.
 func ProbeLive(ctx context.Context, info Info) bool {
 	baseURL := strings.TrimRight(strings.TrimSpace(info.URL), "/")
 	if baseURL == "" {
@@ -104,7 +108,16 @@ func ProbeLive(ctx context.Context, info Info) bool {
 	if err != nil {
 		return false
 	}
-	resp, err := (&http.Client{Timeout: 800 * time.Millisecond}).Do(req)
+	client := &http.Client{Timeout: 800 * time.Millisecond}
+	if u, parseErr := url.Parse(baseURL); parseErr == nil && strings.EqualFold(u.Scheme, "https") && isLoopbackHost(u.Hostname()) {
+		// Allow self-signed / LAN-hostname certs when probing our own loopback daemon for single-instance detection.
+		tr := &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // loopback single-instance liveness probe only
+		}
+		defer tr.CloseIdleConnections()
+		client.Transport = tr
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return false
 	}
@@ -119,6 +132,15 @@ func ProbeLive(ctx context.Context, info Info) bool {
 	_, hasSetup := payload["setup_required"].(bool)
 	_, hasAuth := payload["authenticated"].(bool)
 	return hasSetup || hasAuth
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.TrimSpace(strings.Trim(host, "[]"))
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // CheckExisting checks whether a live LlamaWatcher daemon is already recorded in data/instance.json.

@@ -162,3 +162,55 @@ func TestSetAllowRemoteRunYAML(t *testing.T) {
 		t.Fatal("expected AllowRemoteRun=false after disable")
 	}
 }
+
+func TestLoadAppConfigAndResolveTLS(t *testing.T) {
+	dir := t.TempDir()
+
+	// Default _app.yaml absent => plain HTTP.
+	cfg, err := LoadAppConfig(dir)
+	if err != nil {
+		t.Fatalf("LoadAppConfig default: %v", err)
+	}
+	if cert, key, enabled, err := cfg.Server.ResolveTLS("", "", dir); err != nil || enabled || cert != "" || key != "" {
+		t.Fatalf("expected plain HTTP default, got cert=%q key=%q enabled=%v err=%v", cert, key, enabled, err)
+	}
+
+	// Relative tls_cert / tls_key in _app.yaml resolve against configsDir.
+	appYAML := "server:\n  host: 0.0.0.0\n  port: 8443\n  tls_cert: certs/server.crt\n  tls_key: certs/server.key\n"
+	if err := os.WriteFile(filepath.Join(dir, "_app.yaml"), []byte(appYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadAppConfig(dir)
+	if err != nil {
+		t.Fatalf("LoadAppConfig with TLS: %v", err)
+	}
+	if cfg.Server.Host != "0.0.0.0" || cfg.Server.Port != 8443 || cfg.Server.TLSCert != "certs/server.crt" || cfg.Server.TLSKey != "certs/server.key" {
+		t.Fatalf("unexpected parsed ServerConfig: %+v", cfg.Server)
+	}
+	cert, key, enabled, err := cfg.Server.ResolveTLS("", "", dir)
+	if err != nil || !enabled {
+		t.Fatalf("ResolveTLS from _app.yaml failed: enabled=%v err=%v", enabled, err)
+	}
+	wantCert := filepath.Join(dir, "certs", "server.crt")
+	wantKey := filepath.Join(dir, "certs", "server.key")
+	if cert != wantCert || key != wantKey {
+		t.Fatalf("expected resolved paths (%q, %q), got (%q, %q)", wantCert, wantKey, cert, key)
+	}
+
+	// CLI flags override _app.yaml paths.
+	overrideCert := filepath.Join(dir, "override.crt")
+	overrideKey := filepath.Join(dir, "override.key")
+	cert, key, enabled, err = cfg.Server.ResolveTLS(overrideCert, overrideKey, dir)
+	if err != nil || !enabled || cert != overrideCert || key != overrideKey {
+		t.Fatalf("expected CLI override (%q, %q), got (%q, %q) enabled=%v err=%v", overrideCert, overrideKey, cert, key, enabled, err)
+	}
+
+	// Partial configuration (only cert or only key) must fail cleanly.
+	partial := ServerConfig{Host: "127.0.0.1", Port: 7860, TLSCert: "only-cert.pem"}
+	if _, _, _, err := partial.ResolveTLS("", "", dir); err == nil {
+		t.Fatal("expected error when only tls_cert is set")
+	}
+	if _, _, _, err := (ServerConfig{Host: "127.0.0.1", Port: 7860}).ResolveTLS("", "only-key.pem", dir); err == nil {
+		t.Fatal("expected error when only --tls-key is set")
+	}
+}

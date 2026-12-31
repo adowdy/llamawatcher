@@ -275,6 +275,11 @@ func TestUIAssetsAndMultiEngineWorkflow(t *testing.T) {
 		"btnHostShutdown",
 		"powerConfirmModal",
 		"powerBanner",
+		"httpsGuideModal",
+		"btnOpenHttpsGuide",
+		"btnHttpsGuideSettings",
+		"tlsStatusBadge",
+		"docs/https-homelab.md",
 	} {
 		if !strings.Contains(html, marker) {
 			t.Errorf("expected index.html to contain %q", marker)
