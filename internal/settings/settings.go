@@ -18,6 +18,7 @@ type Settings struct {
 	RuntimesDir         string            `json:"runtimes_dir"`
 	EngineRuntimeDirs   map[string]string `json:"engine_runtime_dirs,omitempty"`
 	ModelsDir           string            `json:"models_dir"`
+	ExtraModelsDirs     []string          `json:"extra_models_dirs,omitempty"`
 	SuitesDir           string            `json:"suites_dir"`
 	DefaultConfigID        string            `json:"default_config_id"`
 	AutoStartDefault       bool              `json:"auto_start_default"`
@@ -38,6 +39,53 @@ func (s Settings) AutoUpdateEnabled() bool {
 		return true
 	}
 	return *s.AutoUpdate
+}
+
+// NormalizeExtraModelsDirs cleans and deduplicates additional model library folders,
+// excluding empty paths and duplicates of primaryModelsDir.
+func NormalizeExtraModelsDirs(primaryModelsDir string, extras []string) []string {
+	if len(extras) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(extras)+1)
+	normKey := func(p string) string {
+		clean := filepath.Clean(p)
+		if runtime.GOOS == "windows" {
+			return strings.ToLower(clean)
+		}
+		return clean
+	}
+	if p := strings.TrimSpace(primaryModelsDir); p != "" {
+		seen[normKey(p)] = struct{}{}
+	}
+	out := make([]string, 0, len(extras))
+	for _, raw := range extras {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		clean := filepath.Clean(trimmed)
+		key := normKey(clean)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, clean)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// AllModelsDirs returns the primary ModelsDir followed by any deduplicated ExtraModelsDirs.
+func (s Settings) AllModelsDirs() []string {
+	var dirs []string
+	if p := strings.TrimSpace(s.ModelsDir); p != "" {
+		dirs = append(dirs, filepath.Clean(p))
+	}
+	dirs = append(dirs, NormalizeExtraModelsDirs(s.ModelsDir, s.ExtraModelsDirs)...)
+	return dirs
 }
 
 // RouterSettings configures the built-in OpenAI-compatible /v1 model router proxy.
@@ -201,6 +249,7 @@ func (s *Store) loadLocked() Settings {
 	if strings.TrimSpace(loaded.ModelsDir) == "" {
 		loaded.ModelsDir = def.ModelsDir
 	}
+	loaded.ExtraModelsDirs = NormalizeExtraModelsDirs(loaded.ModelsDir, loaded.ExtraModelsDirs)
 	if loaded.CrashToastEnabled == nil {
 		loaded.CrashToastEnabled = boolPtr(true)
 	}
@@ -229,10 +278,10 @@ func mergeEngineDirDefaults(current, defaults map[string]string) map[string]stri
 func (s *Store) Save(st Settings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.saveLocked(st)
+	return s.saveLocked(&st)
 }
 
-func (s *Store) saveLocked(st Settings) error {
+func (s *Store) saveLocked(st *Settings) error {
 	def := DefaultSettings(s.baseDir)
 	if strings.TrimSpace(st.ConfigsDir) == "" {
 		st.ConfigsDir = def.ConfigsDir
@@ -246,6 +295,7 @@ func (s *Store) saveLocked(st Settings) error {
 	if strings.TrimSpace(st.ModelsDir) == "" {
 		st.ModelsDir = def.ModelsDir
 	}
+	st.ExtraModelsDirs = NormalizeExtraModelsDirs(st.ModelsDir, st.ExtraModelsDirs)
 	st.EngineRuntimeDirs = mergeEngineDirDefaults(st.EngineRuntimeDirs, def.EngineRuntimeDirs)
 	if err := os.MkdirAll(s.baseDir, 0o700); err != nil {
 		return fmt.Errorf("create settings dir %s: %w", s.baseDir, err)
@@ -263,7 +313,7 @@ func (s *Store) Update(fn func(*Settings)) (Settings, error) {
 	defer s.mu.Unlock()
 	st := s.loadLocked()
 	fn(&st)
-	if err := s.saveLocked(st); err != nil {
+	if err := s.saveLocked(&st); err != nil {
 		return Settings{}, err
 	}
 	return st, nil
@@ -278,6 +328,7 @@ func (s *Store) ResetDefaults() (Settings, error) {
 		st.RuntimesDir = def.RuntimesDir
 		st.EngineRuntimeDirs = def.EngineRuntimeDirs
 		st.ModelsDir = def.ModelsDir
+		st.ExtraModelsDirs = nil
 	})
 }
 

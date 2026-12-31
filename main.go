@@ -99,7 +99,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("load app config: %v", err)
 	}
-	appCfg = config.MergeWorkspaceDirs(appCfg, userSettings.RuntimesDir, userSettings.ModelsDir, userSettings.EngineRuntimeDirs)
+	appCfg = config.MergeWorkspaceDirs(appCfg, userSettings.RuntimesDir, userSettings.ModelsDir, userSettings.EngineRuntimeDirs, userSettings.ExtraModelsDirs)
 	if *hostFlag != "" {
 		appCfg.Server.Host = *hostFlag
 	}
@@ -233,7 +233,7 @@ func main() {
 		latestSettings := settingsStore.Load()
 		dir := resolveConfigsDir(*configsFlag, latestSettings.ConfigsDir, baseDir)
 		if latestApp, appErr := config.LoadAppConfig(dir); appErr == nil {
-			latestApp = config.MergeWorkspaceDirs(latestApp, latestSettings.RuntimesDir, latestSettings.ModelsDir, latestSettings.EngineRuntimeDirs)
+			latestApp = config.MergeWorkspaceDirs(latestApp, latestSettings.RuntimesDir, latestSettings.ModelsDir, latestSettings.EngineRuntimeDirs, latestSettings.ExtraModelsDirs)
 			mgr.UpdateAppConfig(latestApp)
 		}
 		configs, err := config.LoadAllRunConfigs(dir)

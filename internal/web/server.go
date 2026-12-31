@@ -118,6 +118,12 @@ func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manag
 		}
 		return filepath.Join(filepath.Dir(configsDir), "models")
 	})
+	s.models.SetExtraModelsDirsFunc(func() []string {
+		if s.settingsStore != nil {
+			return s.settingsStore.Load().ExtraModelsDirs
+		}
+		return s.currentAppCfg().Defaults.ExtraModelsDirs
+	})
 	var rCfg router.Config
 	if s.settingsStore != nil {
 		rs := s.settingsStore.Load().Router
@@ -297,9 +303,60 @@ func (s *Server) currentConfigsDir() string {
 func (s *Server) effectiveAppCfg(base config.AppConfig) config.AppConfig {
 	if s.settingsStore != nil {
 		st := s.settingsStore.Load()
-		return config.MergeWorkspaceDirs(base, st.RuntimesDir, st.ModelsDir, st.EngineRuntimeDirs)
+		return config.MergeWorkspaceDirs(base, st.RuntimesDir, st.ModelsDir, st.EngineRuntimeDirs, st.ExtraModelsDirs)
 	}
 	return base
+}
+
+func (s *Server) currentModelsDirs() (primary string, extras []string) {
+	appCfg := s.currentAppCfg()
+	primary = strings.TrimSpace(appCfg.Defaults.ModelsDir)
+	extras = appCfg.Defaults.ExtraModelsDirs
+	if s.settingsStore != nil {
+		st := s.settingsStore.Load()
+		if md := strings.TrimSpace(st.ModelsDir); md != "" {
+			primary = md
+		}
+		extras = st.ExtraModelsDirs
+	}
+	return primary, settings.NormalizeExtraModelsDirs(primary, extras)
+}
+
+type starterModelStatus struct {
+	Repo      string `json:"repo"`
+	File      string `json:"file"`
+	Name      string `json:"name"`
+	Engine    string `json:"engine"`
+	InLibrary bool   `json:"in_library"`
+	LocalPath string `json:"local_path,omitempty"`
+}
+
+func (s *Server) quickStarterModelStatuses() []starterModelStatus {
+	starters := []starterModelStatus{
+		{
+			Repo:   "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+			File:   "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+			Name:   "Qwen2.5 0.5B Instruct (Q4_K_M, ~400 MB)",
+			Engine: config.EngineLlamaCpp,
+		},
+		{
+			Repo:   "jesdga/Gemma-4-Basalt",
+			File:   "Gemma-4-12B-it-F8.basalt",
+			Name:   "Gemma-4-12B-it (FP8, ~13.4 GB)",
+			Engine: config.EngineBasalt,
+		},
+	}
+	mm := s.modelMgr()
+	if mm == nil {
+		return starters
+	}
+	for i := range starters {
+		if foundPath, ok := mm.FindLocalFile(starters[i].Repo, starters[i].File); ok {
+			starters[i].InLibrary = true
+			starters[i].LocalPath = foundPath
+		}
+	}
+	return starters
 }
 
 func (s *Server) currentAppCfg() config.AppConfig {
@@ -523,23 +580,26 @@ func (s *Server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 
 	q := r.URL.Query()
 	includeVision := strings.EqualFold(strings.TrimSpace(q.Get("include_vision")), "true") || strings.TrimSpace(q.Get("include_vision")) == "1"
-	appCfg := s.currentAppCfg()
-	modelsDir := strings.TrimSpace(appCfg.Defaults.ModelsDir)
-	if s.settingsStore != nil {
-		if md := strings.TrimSpace(s.settingsStore.Load().ModelsDir); md != "" {
-			modelsDir = md
-		}
-	}
+	modelsDir, extraModelsDirs := s.currentModelsDirs()
 	res := recommend.Solve(cat, caps, recommend.SolveOptions{
-		Engine:        strings.TrimSpace(q.Get("engine")),
-		IncludeVision: includeVision,
-		ModelsDir:     modelsDir,
+		Engine:          strings.TrimSpace(q.Get("engine")),
+		IncludeVision:   includeVision,
+		ModelsDir:       modelsDir,
+		ExtraModelsDirs: extraModelsDirs,
 	})
+
+	allDirs := []string{}
+	if modelsDir != "" {
+		allDirs = append(allDirs, modelsDir)
+	}
+	allDirs = append(allDirs, extraModelsDirs...)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"result":                res,
 		"presets":               recommend.ListHardwarePresets(),
 		"models_dir":            modelsDir,
+		"extra_models_dirs":     extraModelsDirs,
+		"all_models_dirs":       allDirs,
 		"models_dir_free_bytes": sysinfo.FreeDiskBytes(modelsDir),
 		"installed_engines":     s.installedEngineMap(),
 	})
@@ -608,15 +668,11 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 	}
 
 	appCfg := s.currentAppCfg()
-	modelsDir := strings.TrimSpace(appCfg.Defaults.ModelsDir)
-	if s.settingsStore != nil {
-		if md := strings.TrimSpace(s.settingsStore.Load().ModelsDir); md != "" {
-			modelsDir = md
-		}
-	}
+	modelsDir, extraModelsDirs := s.currentModelsDirs()
 	unifiedRes := recommend.Solve(cat, caps, recommend.SolveOptions{
-		IncludeVision: body.IncludeVision,
-		ModelsDir:     modelsDir,
+		IncludeVision:   body.IncludeVision,
+		ModelsDir:       modelsDir,
+		ExtraModelsDirs: extraModelsDirs,
 	})
 
 	findChosen := func(solveRes recommend.SolveResponse) *recommend.Recommendation {
@@ -667,9 +723,10 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 	chosen := findChosen(unifiedRes)
 	if chosen == nil && strings.TrimSpace(body.Engine) != "" {
 		engRes := recommend.Solve(cat, caps, recommend.SolveOptions{
-			Engine:        strings.TrimSpace(body.Engine),
-			IncludeVision: body.IncludeVision,
-			ModelsDir:     modelsDir,
+			Engine:          strings.TrimSpace(body.Engine),
+			IncludeVision:   body.IncludeVision,
+			ModelsDir:       modelsDir,
+			ExtraModelsDirs: extraModelsDirs,
 		})
 		chosen = findChosen(engRes)
 	}
@@ -1843,6 +1900,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		RuntimesDir       *string           `json:"runtimes_dir"`
 		EngineRuntimeDirs map[string]string `json:"engine_runtime_dirs"`
 		ModelsDir         *string           `json:"models_dir"`
+		ExtraModelsDirs   *[]string         `json:"extra_models_dirs"`
 		SuitesDir         *string           `json:"suites_dir"`
 		DefaultConfigID        *string           `json:"default_config_id"`
 		AutoStartDefault       *bool             `json:"auto_start_default"`
@@ -1887,6 +1945,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			if body.ModelsDir != nil && strings.TrimSpace(*body.ModelsDir) != "" {
 				st.ModelsDir = strings.TrimSpace(*body.ModelsDir)
+			}
+			if body.ExtraModelsDirs != nil {
+				st.ExtraModelsDirs = settings.NormalizeExtraModelsDirs(st.ModelsDir, *body.ExtraModelsDirs)
 			}
 			if body.SuitesDir != nil && strings.TrimSpace(*body.SuitesDir) != "" {
 				st.SuitesDir = strings.TrimSpace(*body.SuitesDir)
@@ -1933,11 +1994,11 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.configsDir = updated.ConfigsDir
 	if appCfg, appErr := config.LoadAppConfig(updated.ConfigsDir); appErr == nil {
-		appCfg = config.MergeWorkspaceDirs(appCfg, updated.RuntimesDir, updated.ModelsDir, updated.EngineRuntimeDirs)
+		appCfg = config.MergeWorkspaceDirs(appCfg, updated.RuntimesDir, updated.ModelsDir, updated.EngineRuntimeDirs, updated.ExtraModelsDirs)
 		s.appCfg = appCfg
 		s.manager.UpdateAppConfig(appCfg)
 	} else {
-		s.appCfg = config.MergeWorkspaceDirs(s.appCfg, updated.RuntimesDir, updated.ModelsDir, updated.EngineRuntimeDirs)
+		s.appCfg = config.MergeWorkspaceDirs(s.appCfg, updated.RuntimesDir, updated.ModelsDir, updated.EngineRuntimeDirs, updated.ExtraModelsDirs)
 		s.manager.UpdateAppConfig(s.appCfg)
 	}
 	s.mu.Unlock()
@@ -2007,6 +2068,18 @@ func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
 		}
 	case "models":
 		target = st.ModelsDir
+	case "extra_model":
+		wantPath := filepath.Clean(strings.TrimSpace(body.ID))
+		for _, extra := range st.ExtraModelsDirs {
+			if strings.EqualFold(filepath.Clean(extra), wantPath) {
+				target = extra
+				break
+			}
+		}
+		if target == "" {
+			writeError(w, http.StatusBadRequest, "folder is not in configured additional model folders")
+			return
+		}
 	case "suites":
 		target = st.SuitesDir
 	case "basalt":
@@ -2129,14 +2202,14 @@ func (s *Server) handleListModels(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "model manager not initialized")
 		return
 	}
-	modelsDir := ""
-	if s.settingsStore != nil {
-		modelsDir = s.settingsStore.Load().ModelsDir
-	}
+	modelsDir, extraModelsDirs := s.currentModelsDirs()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"models_dir": modelsDir,
-		"local":      mm.ListLocal(),
-		"job":        mm.GetJob(),
+		"models_dir":        modelsDir,
+		"extra_models_dirs": extraModelsDirs,
+		"all_models_dirs":   mm.AllModelsDirs(),
+		"local":             mm.ListLocal(),
+		"starter_models":    s.quickStarterModelStatuses(),
+		"job":               mm.GetJob(),
 	})
 }
 
@@ -2161,12 +2234,33 @@ func (s *Server) handleDownloadModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "model manager not initialized")
 		return
 	}
-	var req models.DownloadRequest
-	if err := decodeJSONBody(w, r, &req); err != nil {
+	var payload struct {
+		models.DownloadRequest
+		RejectIfInLibrary bool `json:"reject_if_in_library"`
+	}
+	if err := decodeJSONBody(w, r, &payload); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid download request")
 		return
 	}
-	job, err := mm.StartDownload(req)
+	if payload.RejectIfInLibrary && len(payload.Files) > 0 {
+		allPresent := true
+		var foundPath string
+		for _, f := range payload.Files {
+			p, ok := mm.FindLocalFile(payload.Repo, f)
+			if !ok {
+				allPresent = false
+				break
+			}
+			if foundPath == "" {
+				foundPath = p
+			}
+		}
+		if allPresent {
+			writeError(w, http.StatusConflict, fmt.Sprintf("model is already in your local model library (%s)", foundPath))
+			return
+		}
+	}
+	job, err := mm.StartDownload(payload.DownloadRequest)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -2195,16 +2289,21 @@ func (s *Server) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		RelPath string `json:"rel_path"`
+		Path    string `json:"path"`
 	}
-	if err := decodeJSONBody(w, r, &body); err != nil || strings.TrimSpace(body.RelPath) == "" {
-		writeError(w, http.StatusBadRequest, "missing rel_path")
+	if err := decodeJSONBody(w, r, &body); err != nil || (strings.TrimSpace(body.RelPath) == "" && strings.TrimSpace(body.Path) == "") {
+		writeError(w, http.StatusBadRequest, "missing rel_path or path")
 		return
 	}
-	if err := mm.DeleteLocal(body.RelPath); err != nil {
+	if err := mm.DeleteLocalByPath(body.RelPath, body.Path); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"deleted": body.RelPath})
+	deleted := body.RelPath
+	if deleted == "" {
+		deleted = body.Path
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": deleted})
 }
 
 func (s *Server) handleCreateConfigFromModel(w http.ResponseWriter, r *http.Request) {
@@ -2592,18 +2691,17 @@ func (s *Server) handleOnboardingStatus(w http.ResponseWriter, r *http.Request) 
 		localModels = mm.ListLocal()
 	}
 
+	starters := s.quickStarterModelStatuses()
+	primaryStarter := starters[0]
 	writeJSON(w, http.StatusOK, map[string]any{
-		"completed":    st.OnboardingCompleted,
-		"has_configs":  len(cfgs) > 0,
-		"has_runtimes": len(installedRuntimes) > 0,
-		"has_models":   len(localModels) > 0,
-		"settings":     st,
-		"hardware":     hw,
-		"starter_model": map[string]string{
-			"repo": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
-			"file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
-			"name": "Qwen2.5 0.5B Instruct (Q4_K_M, ~400 MB)",
-		},
+		"completed":      st.OnboardingCompleted,
+		"has_configs":    len(cfgs) > 0,
+		"has_runtimes":   len(installedRuntimes) > 0,
+		"has_models":     len(localModels) > 0,
+		"settings":       st,
+		"hardware":       hw,
+		"starter_models": starters,
+		"starter_model":  primaryStarter,
 	})
 }
 

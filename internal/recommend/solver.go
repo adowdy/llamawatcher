@@ -33,9 +33,10 @@ const (
 // SolveOptions customizes the hybrid fit solver for a user request.
 type SolveOptions struct {
 	Engine        string `json:"engine,omitempty"`         // llama.cpp | basalt | strata (empty -> caps.RecommendedEngine)
-	IncludeVision bool   `json:"include_vision,omitempty"` // Include mmproj/vision sidecar in VRAM budget
-	ModelsDir     string `json:"models_dir,omitempty"`     // Used to detect already-downloaded local weights
-	RuntimeDir    string `json:"runtime_dir,omitempty"`    // Preferred installed runtime_dir for the target engine
+	IncludeVision   bool     `json:"include_vision,omitempty"`    // Include mmproj/vision sidecar in VRAM budget
+	ModelsDir       string   `json:"models_dir,omitempty"`        // Primary models directory to detect already-downloaded local weights
+	ExtraModelsDirs []string `json:"extra_models_dirs,omitempty"` // Additional model library folders scanned for existing local weights
+	RuntimeDir      string   `json:"runtime_dir,omitempty"`       // Preferred installed runtime_dir for the target engine
 	Port          int    `json:"port,omitempty"`           // Default 8080
 }
 
@@ -800,7 +801,7 @@ func evaluateCandidate(m CatalogModel, q QuantOption, caps SystemCapabilities, o
 		variantIntent = "High-VRAM headroom allows Q4-sweet-spot weights alongside an expansive 128K–256K context window (parallel: 1)."
 	}
 
-	localModelPath, localMMProjPath := findLocalWeights(opts.ModelsDir, q, activeMMProj)
+	localModelPath, localMMProjPath := findLocalWeights(opts.ModelsDir, opts.ExtraModelsDirs, q, activeMMProj)
 
 	cfgID := config.SlugifyID(fmt.Sprintf("%s-%s-%s-%dk", m.Engine, m.Name, q.ID, chosenCtx/1024))
 	cfgName := fmt.Sprintf("%s (%s · %dK)", m.Name, q.ID, chosenCtx/1024)
@@ -1007,13 +1008,14 @@ func estimateKVMiB(m CatalogModel, ctxTokens int, kvDtype string, parallel int) 
 	return int(math.Ceil((totalTokens / 1024.0) * per1K))
 }
 
-func findLocalWeights(modelsDir string, q QuantOption, mm *MMProjSpec) (modelPath, mmprojPath string) {
+func findLocalWeights(modelsDir string, extraModelsDirs []string, q QuantOption, mm *MMProjSpec) (modelPath, mmprojPath string) {
 	dir := strings.TrimSpace(modelsDir)
-	if dir == "" {
+	if dir == "" && len(extraModelsDirs) == 0 {
 		return "", ""
 	}
 	app := config.DefaultAppConfig()
 	app.Defaults.ModelsDir = dir
+	app.Defaults.ExtraModelsDirs = extraModelsDirs
 
 	candidates := append([]string{}, q.LocalFilenameHints...)
 	if len(q.Files) > 0 {

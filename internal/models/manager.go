@@ -19,14 +19,15 @@ import (
 	"github.com/adowdy/llamawatcher/internal/config"
 )
 
-// Manager handles local GGUF/Basalt inventory and resumable Hugging Face downloads.
+// Manager handles local GGUF/Basalt/Strata inventory and resumable Hugging Face downloads.
 type Manager struct {
-	mu              sync.RWMutex
-	modelsDirFn     func() string
-	APIBaseURL      string
-	DownloadBaseURL string
-	metaClient      *http.Client
-	dlClient        *http.Client
+	mu                sync.RWMutex
+	modelsDirFn       func() string
+	extraModelsDirsFn func() []string
+	APIBaseURL        string
+	DownloadBaseURL   string
+	metaClient        *http.Client
+	dlClient          *http.Client
 
 	activeJob    *DownloadJob
 	activeCancel context.CancelFunc
@@ -46,11 +47,48 @@ func NewManager(modelsDirFn func() string) *Manager {
 	}
 }
 
+// SetExtraModelsDirsFunc configures additional local model library folders scanned alongside primary ModelsDir.
+func (m *Manager) SetExtraModelsDirsFunc(fn func() []string) {
+	m.mu.Lock()
+	m.extraModelsDirsFn = fn
+	m.mu.Unlock()
+}
+
 func (m *Manager) modelsDir() string {
 	if m.modelsDirFn == nil {
 		return ""
 	}
 	return strings.TrimSpace(m.modelsDirFn())
+}
+
+// AllModelsDirs returns the primary ModelsDir followed by any deduplicated extra library folders.
+func (m *Manager) AllModelsDirs() []string {
+	m.mu.RLock()
+	extraFn := m.extraModelsDirsFn
+	m.mu.RUnlock()
+
+	var dirs []string
+	seen := map[string]struct{}{}
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		clean := filepath.Clean(trimmed)
+		key := strings.ToLower(clean)
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		dirs = append(dirs, clean)
+	}
+	add(m.modelsDir())
+	if extraFn != nil {
+		for _, d := range extraFn() {
+			add(d)
+		}
+	}
+	return dirs
 }
 
 // BrowseRepo queries Hugging Face Hub files for a repo slug or URL.
@@ -62,98 +100,111 @@ func (m *Manager) BrowseRepo(ctx context.Context, rawInput string) (*HFRepoListi
 	return ListRepoFiles(ctx, m.metaClient, m.APIBaseURL, m.DownloadBaseURL, repo, rev, filterFile)
 }
 
-// ListLocal scans settings.ModelsDir and groups split-GGUF shards into single LocalModel entries.
+// ListLocal scans the primary ModelsDir plus all configured extra model library folders,
+// grouping split-GGUF shards into single LocalModel entries and deduplicating overlapping paths.
 func (m *Manager) ListLocal() []LocalModel {
-	baseDir := m.modelsDir()
-	if baseDir == "" {
+	roots := m.AllModelsDirs()
+	if len(roots) == 0 {
 		return nil
 	}
-	cleanBase := filepath.Clean(baseDir)
 
 	type dirInfo struct {
 		mmprojs []string
 	}
 	mmprojByDir := map[string]dirInfo{}
 	grouped := map[string]*LocalModel{}
+	seenFiles := map[string]struct{}{}
 
-	_ = filepath.WalkDir(cleanBase, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d == nil {
-			return nil
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if p != cleanBase && strings.HasPrefix(name, ".") {
-				return fs.SkipDir
+	for _, cleanBase := range roots {
+		_ = filepath.WalkDir(cleanBase, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d == nil {
+				return nil
+			}
+			name := d.Name()
+			if d.IsDir() {
+				if p != cleanBase && strings.HasPrefix(name, ".") {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			low := strings.ToLower(name)
+			if strings.HasSuffix(low, ".part") {
+				return nil
+			}
+			if !strings.HasSuffix(low, ".gguf") && !strings.HasSuffix(low, ".basalt") && !strings.HasSuffix(low, ".strata") {
+				return nil
+			}
+			cleanPath := filepath.Clean(p)
+			fileKey := strings.ToLower(cleanPath)
+			if _, dup := seenFiles[fileKey]; dup {
+				return nil
+			}
+			seenFiles[fileKey] = struct{}{}
+
+			rel, rerr := filepath.Rel(cleanBase, cleanPath)
+			if rerr != nil {
+				return nil
+			}
+			relSlash := filepath.ToSlash(rel)
+			parent := filepath.Dir(cleanPath)
+			if strings.Contains(low, "mmproj") {
+				di := mmprojByDir[parent]
+				di.mmprojs = append(di.mmprojs, cleanPath)
+				mmprojByDir[parent] = di
+				return nil
+			}
+
+			info, ierr := d.Info()
+			if ierr != nil {
+				return nil
+			}
+
+			eng := config.EngineLlamaCpp
+			if strings.HasSuffix(low, ".basalt") {
+				eng = config.EngineBasalt
+			} else if strings.HasSuffix(low, ".strata") {
+				eng = config.EngineStrata
+			}
+
+			groupKey := strings.ToLower(cleanBase) + "::" + relSlash
+			displayName := name
+			if sm := splitShardRe.FindStringSubmatch(relSlash); len(sm) == 5 {
+				groupKey = strings.ToLower(cleanBase) + "::" + sm[1] + sm[4]
+				displayName = path.Base(sm[1]) + sm[4]
+			}
+
+			lm, ok := grouped[groupKey]
+			if !ok {
+				lm = &LocalModel{
+					RelPath:    relSlash,
+					Path:       cleanPath,
+					LibraryDir: cleanBase,
+					Name:       displayName,
+					Engine:     eng,
+					Quant:      detectQuantLabel(name),
+					ModifiedAt: info.ModTime(),
+				}
+				grouped[groupKey] = lm
+			}
+			lm.ShardPaths = append(lm.ShardPaths, cleanPath)
+			lm.SizeBytes += info.Size()
+			lm.ShardCount = len(lm.ShardPaths)
+			if info.ModTime().After(lm.ModifiedAt) {
+				lm.ModifiedAt = info.ModTime()
 			}
 			return nil
-		}
-		low := strings.ToLower(name)
-		if strings.HasSuffix(low, ".part") {
-			return nil
-		}
-		if !strings.HasSuffix(low, ".gguf") && !strings.HasSuffix(low, ".basalt") && !strings.HasSuffix(low, ".strata") {
-			return nil
-		}
-		rel, rerr := filepath.Rel(cleanBase, p)
-		if rerr != nil {
-			return nil
-		}
-		relSlash := filepath.ToSlash(rel)
-		parent := filepath.Dir(p)
-		if strings.Contains(low, "mmproj") {
-			di := mmprojByDir[parent]
-			di.mmprojs = append(di.mmprojs, p)
-			mmprojByDir[parent] = di
-			return nil
-		}
-
-		info, ierr := d.Info()
-		if ierr != nil {
-			return nil
-		}
-
-		eng := config.EngineLlamaCpp
-		if strings.HasSuffix(low, ".basalt") {
-			eng = config.EngineBasalt
-		} else if strings.HasSuffix(low, ".strata") {
-			eng = config.EngineStrata
-		}
-
-		key := relSlash
-		displayName := name
-		if sm := splitShardRe.FindStringSubmatch(relSlash); len(sm) == 5 {
-			key = sm[1] + sm[4]
-			displayName = path.Base(sm[1]) + sm[4]
-		}
-
-		lm, ok := grouped[key]
-		if !ok {
-			lm = &LocalModel{
-				RelPath:    relSlash,
-				Path:       p,
-				Name:       displayName,
-				Engine:     eng,
-				Quant:      detectQuantLabel(name),
-				ModifiedAt: info.ModTime(),
-			}
-			grouped[key] = lm
-		}
-		lm.ShardPaths = append(lm.ShardPaths, p)
-		lm.SizeBytes += info.Size()
-		lm.ShardCount = len(lm.ShardPaths)
-		if info.ModTime().After(lm.ModifiedAt) {
-			lm.ModifiedAt = info.ModTime()
-		}
-		return nil
-	})
+		})
+	}
 
 	out := make([]LocalModel, 0, len(grouped))
 	for _, lm := range grouped {
 		sort.Strings(lm.ShardPaths)
 		if len(lm.ShardPaths) > 0 {
 			lm.Path = lm.ShardPaths[0]
-			if rel, err := filepath.Rel(cleanBase, lm.Path); err == nil {
-				lm.RelPath = filepath.ToSlash(rel)
+			if lm.LibraryDir != "" {
+				if rel, err := filepath.Rel(lm.LibraryDir, lm.Path); err == nil {
+					lm.RelPath = filepath.ToSlash(rel)
+				}
 			}
 		}
 		if di, ok := mmprojByDir[filepath.Dir(lm.Path)]; ok && len(di.mmprojs) > 0 {
@@ -167,9 +218,51 @@ func (m *Manager) ListLocal() []LocalModel {
 		if !out[i].ModifiedAt.Equal(out[j].ModifiedAt) {
 			return out[i].ModifiedAt.After(out[j].ModifiedAt)
 		}
-		return strings.ToLower(out[i].RelPath) < strings.ToLower(out[j].RelPath)
+		return strings.ToLower(out[i].Path) < strings.ToLower(out[j].Path)
 	})
 	return out
+}
+
+// FindLocalFile searches all configured model library folders for a matching filename or relative path
+// (including optional repo/<file> layout). Returns the first existing full path and true when found.
+func (m *Manager) FindLocalFile(repo, filename string) (string, bool) {
+	roots := m.AllModelsDirs()
+	if len(roots) == 0 {
+		return "", false
+	}
+	want := strings.TrimSpace(filename)
+	if want == "" {
+		return "", false
+	}
+	app := config.DefaultAppConfig()
+	app.Defaults.ModelsDir = roots[0]
+	if len(roots) > 1 {
+		app.Defaults.ExtraModelsDirs = roots[1:]
+	}
+	candidates := []string{want, filepath.Base(want)}
+	if r := strings.TrimSpace(repo); r != "" {
+		repoFolder := strings.ReplaceAll(r, "/", "__")
+		candidates = append([]string{filepath.ToSlash(filepath.Join(repoFolder, want))}, candidates...)
+	}
+	for _, cand := range candidates {
+		resolved := config.ResolveModelPath(app, cand)
+		if info, err := os.Stat(resolved); err == nil && !info.IsDir() {
+			return resolved, true
+		}
+	}
+	// Fallback: check grouped ListLocal entries by basename (covers split shards too).
+	wantBase := strings.ToLower(filepath.Base(want))
+	for _, lm := range m.ListLocal() {
+		if strings.EqualFold(filepath.Base(lm.Path), wantBase) || strings.EqualFold(lm.Name, wantBase) {
+			return lm.Path, true
+		}
+		for _, sp := range lm.ShardPaths {
+			if strings.EqualFold(filepath.Base(sp), wantBase) {
+				return lm.Path, true
+			}
+		}
+	}
+	return "", false
 }
 
 // GetJob returns a snapshot of the active or most recent download job.
@@ -497,29 +590,74 @@ func (m *Manager) downloadResumable(ctx context.Context, rawURL, dstPath string,
 	return written, resumed, serverTotal, nil
 }
 
-// DeleteLocal removes a local model file (and all split shards belonging to it) inside settings.ModelsDir.
+// DeleteLocal removes a local model file (and all split shards belonging to it) inside any configured model folder.
 func (m *Manager) DeleteLocal(relPath string) error {
-	baseDir := m.modelsDir()
-	if baseDir == "" {
+	return m.DeleteLocalByPath(relPath, "")
+}
+
+// DeleteLocalByPath removes a local model (and all split shards) identified by fullPath (preferred)
+// or relPath, strictly enforcing that every deleted file lives inside one of AllModelsDirs().
+func (m *Manager) DeleteLocalByPath(relPath, fullPath string) error {
+	roots := m.AllModelsDirs()
+	if len(roots) == 0 {
 		return errors.New("models directory is not configured")
 	}
-	target, err := safeSubPath(baseDir, relPath)
-	if err != nil {
-		return err
+
+	withinAnyRoot := func(p string) bool {
+		cleanP := filepath.Clean(p)
+		lowP := strings.ToLower(cleanP)
+		for _, root := range roots {
+			cleanRoot := filepath.Clean(root)
+			lowRoot := strings.ToLower(cleanRoot)
+			if lowP != lowRoot && strings.HasPrefix(lowP, lowRoot+string(filepath.Separator)) {
+				return true
+			}
+		}
+		return false
 	}
-	cleanBase := filepath.Clean(baseDir)
+
+	cleanFull := ""
+	if strings.TrimSpace(fullPath) != "" {
+		cleanFull = filepath.Clean(strings.TrimSpace(fullPath))
+		if !withinAnyRoot(cleanFull) {
+			return fmt.Errorf("model path %q is outside configured model library folders", fullPath)
+		}
+	}
+
+	var primaryTarget string
+	if strings.TrimSpace(relPath) != "" {
+		if t, err := safeSubPath(roots[0], relPath); err == nil {
+			primaryTarget = t
+		} else if cleanFull == "" {
+			return err
+		}
+	}
+
+	wantRel := filepath.ToSlash(strings.TrimSpace(relPath))
 	for _, lm := range m.ListLocal() {
-		if filepath.Clean(lm.Path) == target || lm.RelPath == filepath.ToSlash(relPath) {
-			for _, shard := range lm.ShardPaths {
-				cleanShard := filepath.Clean(shard)
-				if strings.HasPrefix(cleanShard, cleanBase+string(filepath.Separator)) {
-					if rerr := os.Remove(cleanShard); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-						return rerr
-					}
+		matched := (cleanFull != "" && strings.EqualFold(filepath.Clean(lm.Path), cleanFull)) ||
+			(cleanFull == "" && primaryTarget != "" && strings.EqualFold(filepath.Clean(lm.Path), primaryTarget)) ||
+			(cleanFull == "" && wantRel != "" && lm.RelPath == wantRel)
+		if !matched {
+			continue
+		}
+		for _, shard := range lm.ShardPaths {
+			cleanShard := filepath.Clean(shard)
+			if withinAnyRoot(cleanShard) {
+				if rerr := os.Remove(cleanShard); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+					return rerr
 				}
 			}
-			return nil
 		}
+		return nil
+	}
+
+	target := cleanFull
+	if target == "" {
+		target = primaryTarget
+	}
+	if target == "" || !withinAnyRoot(target) {
+		return errors.New("model file not found in configured model library folders")
 	}
 	info, err := os.Stat(target)
 	if err != nil {

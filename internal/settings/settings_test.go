@@ -77,3 +77,45 @@ func TestResolveBaseDirAndCustomHomeSelfContained(t *testing.T) {
 		t.Fatalf("expected self-contained dirs under custom home, got %+v", def)
 	}
 }
+
+func TestExtraModelsDirsNormalizationPersistenceAndReset(t *testing.T) {
+	base := t.TempDir()
+	store := NewStore(base)
+	primary := filepath.Join(base, "weights-c")
+	extra1 := filepath.Join(base, "weights-e")
+	extra2 := filepath.Join(base, "weights-d")
+
+	updated, err := store.Update(func(st *Settings) {
+		st.ModelsDir = primary
+		st.ExtraModelsDirs = []string{
+			" ",
+			primary, // duplicate of primary -> excluded
+			extra1,
+			extra1 + string(filepath.Separator), // duplicate -> excluded
+			extra2,
+		}
+	})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if len(updated.ExtraModelsDirs) != 2 || updated.ExtraModelsDirs[0] != extra1 || updated.ExtraModelsDirs[1] != extra2 {
+		t.Fatalf("unexpected ExtraModelsDirs: %+v", updated.ExtraModelsDirs)
+	}
+	all := updated.AllModelsDirs()
+	if len(all) != 3 || all[0] != primary || all[1] != extra1 || all[2] != extra2 {
+		t.Fatalf("unexpected AllModelsDirs: %+v", all)
+	}
+
+	reloaded := NewStore(base).Load()
+	if len(reloaded.ExtraModelsDirs) != 2 || reloaded.ExtraModelsDirs[0] != extra1 {
+		t.Fatalf("expected persisted ExtraModelsDirs on reload, got %+v", reloaded.ExtraModelsDirs)
+	}
+
+	reset, err := store.ResetDefaults()
+	if err != nil {
+		t.Fatalf("ResetDefaults: %v", err)
+	}
+	if len(reset.ExtraModelsDirs) != 0 {
+		t.Fatalf("expected ExtraModelsDirs cleared on ResetDefaults, got %+v", reset.ExtraModelsDirs)
+	}
+}

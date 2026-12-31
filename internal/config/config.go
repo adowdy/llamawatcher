@@ -33,6 +33,7 @@ type DefaultsConfig struct {
 	RuntimeDir        string            `yaml:"runtime_dir" json:"runtime_dir"`
 	RuntimesDir       string            `yaml:"runtimes_dir,omitempty" json:"runtimes_dir,omitempty"`
 	ModelsDir         string            `yaml:"models_dir,omitempty" json:"models_dir,omitempty"`
+	ExtraModelsDirs   []string          `yaml:"extra_models_dirs,omitempty" json:"extra_models_dirs,omitempty"`
 	EngineRuntimeDirs map[string]string `yaml:"engine_runtime_dirs,omitempty" json:"engine_runtime_dirs,omitempty"`
 	Binary            string            `yaml:"binary" json:"binary"`
 	HealthPath        string `yaml:"health_path" json:"health_path"`
@@ -173,14 +174,38 @@ func MergeEngineRuntimeDirs(app AppConfig, dirs map[string]string) AppConfig {
 	return app
 }
 
-// MergeWorkspaceDirs merges persisted runtimes_dir, models_dir, and per-engine runtime directories into AppConfig.Defaults.
-func MergeWorkspaceDirs(app AppConfig, runtimesDir, modelsDir string, engineRuntimeDirs map[string]string) AppConfig {
+// MergeWorkspaceDirs merges persisted runtimes_dir, models_dir, per-engine runtime directories,
+// and optional extra_models_dirs into AppConfig.Defaults.
+func MergeWorkspaceDirs(app AppConfig, runtimesDir, modelsDir string, engineRuntimeDirs map[string]string, extraModelsDirs ...[]string) AppConfig {
 	app = MergeEngineRuntimeDirs(app, engineRuntimeDirs)
 	if trimmed := strings.TrimSpace(runtimesDir); trimmed != "" {
 		app.Defaults.RuntimesDir = trimmed
 	}
 	if trimmed := strings.TrimSpace(modelsDir); trimmed != "" {
 		app.Defaults.ModelsDir = trimmed
+	}
+	if len(extraModelsDirs) > 0 {
+		var merged []string
+		seen := map[string]struct{}{}
+		if primary := strings.TrimSpace(app.Defaults.ModelsDir); primary != "" {
+			seen[strings.ToLower(filepath.Clean(primary))] = struct{}{}
+		}
+		for _, list := range extraModelsDirs {
+			for _, raw := range list {
+				trimmed := strings.TrimSpace(raw)
+				if trimmed == "" {
+					continue
+				}
+				clean := filepath.Clean(trimmed)
+				key := strings.ToLower(clean)
+				if _, ok := seen[key]; ok {
+					continue
+				}
+				seen[key] = struct{}{}
+				merged = append(merged, clean)
+			}
+		}
+		app.Defaults.ExtraModelsDirs = merged
 	}
 	return app
 }

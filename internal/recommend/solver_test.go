@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -234,6 +235,61 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	res5070 := Solve(cat, caps5070, SolveOptions{})
 	if res5070.SelectedEngine == config.EngineBasalt || len(res5070.Recommendations) == 0 {
 		t.Fatalf("12 GB Blackwell expected non-Basalt recommendations, got engine=%q count=%d", res5070.SelectedEngine, len(res5070.Recommendations))
+	}
+}
+
+func TestSolveDetectsWeightsAcrossExtraModelsDirsIncludingPair(t *testing.T) {
+	cat, err := LoadEmbeddedCatalog()
+	if err != nil {
+		t.Fatalf("LoadEmbeddedCatalog: %v", err)
+	}
+
+	tmp := t.TempDir()
+	primaryDir := filepath.Join(tmp, "weights-c")
+	extraDir := filepath.Join(tmp, "weights-e")
+	if err := os.MkdirAll(primaryDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(extraDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Put Qwen4 Basalt in primary, and Glimmer NVFP4 + Gemma 4 E4B in extra folder (mirroring C:\weights + E:\weights).
+	qwenPath := filepath.Join(primaryDir, "Qwen4-35B-A3B-NVFP4.basalt")
+	glimmerPath := filepath.Join(extraDir, "Muse-Glimmer-1.5-30B-NVFP4.basalt")
+	e4bPath := filepath.Join(extraDir, "gemma-4-E4B-it-UD-Q4_K_XL.gguf")
+	for _, p := range []string{qwenPath, glimmerPath, e4bPath} {
+		if err := os.WriteFile(p, []byte("weights"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	caps5090 := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: "win-32gb-5090"})
+	res := Solve(cat, caps5090, SolveOptions{
+		ModelsDir:       primaryDir,
+		ExtraModelsDirs: []string{extraDir},
+	})
+
+	var foundSlot1, foundPair bool
+	for _, r := range res.Recommendations {
+		if r.Slot == SlotIntelligence {
+			foundSlot1 = true
+			if !r.AlreadyDownloaded || r.LocalModelPath != glimmerPath {
+				t.Fatalf("expected Slot 1 Glimmer detected in ExtraModelsDirs (%q), got downloaded=%v path=%q", glimmerPath, r.AlreadyDownloaded, r.LocalModelPath)
+			}
+		}
+		if r.Slot == SlotPair {
+			foundPair = true
+			if !r.AlreadyDownloaded || r.LocalModelPath != glimmerPath {
+				t.Fatalf("expected Slot 5 Pair Planner detected in ExtraModelsDirs (%q), got downloaded=%v path=%q", glimmerPath, r.AlreadyDownloaded, r.LocalModelPath)
+			}
+			if r.PairCompanion == nil || !r.PairCompanion.AlreadyDownloaded || r.PairCompanion.LocalModelPath != e4bPath {
+				t.Fatalf("expected Slot 5 Pair Subagent detected in ExtraModelsDirs (%q), got %+v", e4bPath, r.PairCompanion)
+			}
+		}
+	}
+	if !foundSlot1 || !foundPair {
+		t.Fatalf("expected Slot 1 and Slot 5 Pair in 5090 recommendations, foundSlot1=%v foundPair=%v", foundSlot1, foundPair)
 	}
 }
 

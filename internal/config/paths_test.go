@@ -142,3 +142,40 @@ func TestResolveRuntimeDirShorthandWithEngineRuntimeDirs(t *testing.T) {
 		t.Fatalf("expected full path %q preserved, got %q", basaltVer, got)
 	}
 }
+
+func TestResolveModelPathAcrossExtraModelsDirs(t *testing.T) {
+	tmp := t.TempDir()
+	primaryDir := filepath.Join(tmp, "weights-c")
+	extraDir := filepath.Join(tmp, "weights-e")
+	extraNested := filepath.Join(extraDir, "org__glimmer")
+	if err := os.MkdirAll(primaryDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(extraNested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	inPrimary := filepath.Join(primaryDir, "shared.gguf")
+	inExtraDirect := filepath.Join(extraDir, "Muse-Glimmer-1.5-30B-NVFP4.basalt")
+	inExtraNested := filepath.Join(extraNested, "gemma-4-E4B-it-UD-Q4_K_XL.gguf")
+	inExtraShadow := filepath.Join(extraDir, "shared.gguf")
+	for _, p := range []string{inPrimary, inExtraDirect, inExtraNested, inExtraShadow} {
+		if err := os.WriteFile(p, []byte("stub"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	app := MergeWorkspaceDirs(DefaultAppConfig(), "", primaryDir, nil, []string{extraDir})
+
+	// Primary folder wins when both primary and extra hold the same filename.
+	if got := ResolveModelPath(app, "shared.gguf"); got != inPrimary {
+		t.Fatalf("expected primary model %q, got %q", inPrimary, got)
+	}
+	// Extra folder direct and nested models resolve cleanly.
+	if got := ResolveModelPath(app, "Muse-Glimmer-1.5-30B-NVFP4.basalt"); got != inExtraDirect {
+		t.Fatalf("expected extra direct %q, got %q", inExtraDirect, got)
+	}
+	if got := ResolveModelPath(app, "gemma-4-E4B-it-UD-Q4_K_XL.gguf"); got != inExtraNested {
+		t.Fatalf("expected extra nested %q, got %q", inExtraNested, got)
+	}
+}
