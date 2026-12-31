@@ -16,14 +16,20 @@ func TestSettingsStorePersistenceAndDefaults(t *testing.T) {
 	if def.SuitesDir != filepath.Join(base, "suites") {
 		t.Fatalf("unexpected default SuitesDir: %s", def.SuitesDir)
 	}
-	if def.EngineRuntimeDirs["basalt"] != filepath.Join(LocalDataDir(base), "runtimes", "basalt") {
-		t.Fatalf("unexpected default basalt runtime dir: %+v", def.EngineRuntimeDirs)
+	if def.RuntimesDir != filepath.Join(LocalDataDir(base), "engines") {
+		t.Fatalf("unexpected default engines dir: %s", def.RuntimesDir)
+	}
+	if len(def.EngineRuntimeDirs) != 0 {
+		t.Fatalf("expected empty default EngineRuntimeDirs, got %+v", def.EngineRuntimeDirs)
 	}
 
 	customConfigs := filepath.Join(base, "custom-configs")
 	customBasalt := filepath.Join(base, "custom-basalt")
 	updated, err := store.Update(func(st *Settings) {
 		st.ConfigsDir = customConfigs
+		if st.EngineRuntimeDirs == nil {
+			st.EngineRuntimeDirs = map[string]string{}
+		}
 		st.EngineRuntimeDirs["basalt"] = customBasalt
 		st.DefaultConfigID = "gemma-4-e2b"
 		st.AutoStartDefault = true
@@ -47,8 +53,8 @@ func TestSettingsStorePersistenceAndDefaults(t *testing.T) {
 	if reset.ConfigsDir != filepath.Join(base, "configs") {
 		t.Fatalf("expected reset ConfigsDir, got %s", reset.ConfigsDir)
 	}
-	if reset.EngineRuntimeDirs["basalt"] != filepath.Join(LocalDataDir(base), "runtimes", "basalt") {
-		t.Fatalf("expected reset basalt runtime dir, got %+v", reset.EngineRuntimeDirs)
+	if reset.RuntimesDir != filepath.Join(LocalDataDir(base), "engines") || len(reset.EngineRuntimeDirs) != 0 {
+		t.Fatalf("expected reset single parent engines dir and empty EngineRuntimeDirs, got dir=%s engineDirs=%+v", reset.RuntimesDir, reset.EngineRuntimeDirs)
 	}
 	if reset.DefaultConfigID != "gemma-4-e2b" {
 		t.Fatalf("expected DefaultConfigID preserved across path reset, got %s", reset.DefaultConfigID)
@@ -73,7 +79,7 @@ func TestResolveBaseDirAndCustomHomeSelfContained(t *testing.T) {
 		t.Fatalf("expected LocalDataDir to stay inside custom home %q, got %q", flagHome, got)
 	}
 	def := DefaultSettings(flagHome)
-	if def.ModelsDir != filepath.Join(flagHome, "models") || def.RuntimesDir != filepath.Join(flagHome, "runtimes") {
+	if def.ModelsDir != filepath.Join(flagHome, "models") || def.RuntimesDir != filepath.Join(flagHome, "engines") {
 		t.Fatalf("expected self-contained dirs under custom home, got %+v", def)
 	}
 }

@@ -1648,24 +1648,10 @@
 
           <div class="suite-grid">
             <div class="form-field">
-              <label for="setRuntimesDir">Runtimes Directory (llama.cpp builds)</label>
+              <label for="setRuntimesDir">Primary Engines Directory (llama.cpp, Basalt &amp; Strata builds live here as child folders)</label>
               <div class="input-action-row">
                 <input id="setRuntimesDir" type="text" style="font-family:var(--mono);" />
                 <button id="btnOpenRuntimesDir" type="button" class="small">Open</button>
-              </div>
-            </div>
-            <div class="form-field">
-              <label for="setBasaltRuntimeDir">Basalt Runtime Directory (RTX 50-series)</label>
-              <div class="input-action-row">
-                <input id="setBasaltRuntimeDir" type="text" style="font-family:var(--mono);" />
-                <button id="btnOpenBasaltDir" type="button" class="small">Open</button>
-              </div>
-            </div>
-            <div class="form-field">
-              <label for="setStrataRuntimeDir">Strata Runtime Directory (Tiered MoE)</label>
-              <div class="input-action-row">
-                <input id="setStrataRuntimeDir" type="text" style="font-family:var(--mono);" />
-                <button id="btnOpenStrataDir" type="button" class="small">Open</button>
               </div>
             </div>
             <div class="form-field">
@@ -1685,12 +1671,12 @@
           </div>
           <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:10px;display:flex;flex-direction:column;gap:8px;">
             <div>
-              <label for="setNewExtraRuntimeDir" style="font-size:12px;color:var(--muted);display:block;margin-bottom:2px;">Additional Runtime Library Folders (scanned for installed engines across drives)</label>
-              <div class="status-meta" style="white-space:normal;">Configs and the Engine Manager check every configured runtime folder equally so existing <code>llama.cpp</code>, <code>Basalt</code>, or <code>Strata</code> binaries on other drives work automatically.</div>
+              <label for="setNewExtraRuntimeDir" style="font-size:12px;color:var(--muted);display:block;margin-bottom:2px;">Additional Engine Library Folders (scanned for installed engines across drives)</label>
+              <div class="status-meta" style="white-space:normal;">Configs and the Engine Manager check every configured engine folder equally so existing <code>llama.cpp</code>, <code>Basalt</code>, or <code>Strata</code> builds on other drives work automatically.</div>
             </div>
             <div id="extraRuntimesDirsList" style="display:flex;flex-direction:column;gap:6px;"></div>
             <div class="input-action-row">
-              <input id="setNewExtraRuntimeDir" type="text" placeholder="e.g. D:\runtimes or /opt/ai-runtimes" style="font-family:var(--mono);" />
+              <input id="setNewExtraRuntimeDir" type="text" placeholder="e.g. D:\engines or /opt/ai-engines" style="font-family:var(--mono);" />
               <button id="btnAddExtraRuntimeDir" type="button" class="small primary">Add Folder</button>
             </div>
           </div>
@@ -2541,14 +2527,14 @@ server:
             <input id="wizConfigsDir" type="text" style="font-family:var(--mono);" />
           </div>
           <div class="form-field">
-            <label for="wizRuntimesDir">Primary Runtimes Directory (engines downloaded here)</label>
+            <label for="wizRuntimesDir">Primary Engines Directory (all engine builds install here as child folders)</label>
             <input id="wizRuntimesDir" type="text" style="font-family:var(--mono);" />
           </div>
           <div style="display:flex;flex-direction:column;gap:5px;">
-            <div class="status-meta">Additional Runtime Folders (checked equally by configs &amp; Engine Manager)</div>
+            <div class="status-meta">Additional Engine Folders (checked equally by configs &amp; Engine Manager)</div>
             <div id="wizExtraRuntimesList" style="display:flex;flex-direction:column;gap:5px;"></div>
             <div class="input-action-row">
-              <input id="wizNewExtraRuntimeDir" type="text" placeholder="Optional extra runtimes folder (e.g. D:\runtimes)" style="font-family:var(--mono);" />
+              <input id="wizNewExtraRuntimeDir" type="text" placeholder="Optional extra engines folder (e.g. D:\engines)" style="font-family:var(--mono);" />
               <button id="btnWizAddExtraRuntime" type="button" class="small">Add</button>
             </div>
           </div>
@@ -5294,7 +5280,7 @@ tasks:
         state.runtimesDir = s.runtimes_dir || '';
         state.extraRuntimesDirs = Array.isArray(s.extra_runtimes_dirs) ? s.extra_runtimes_dirs.slice() : [];
         renderExtraRuntimesDirsList();
-        el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
+        if (el('setBasaltRuntimeDir')) el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
         if (el('setStrataRuntimeDir')) el('setStrataRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.strata) || '';
         el('setModelsDir').value = s.models_dir || '';
         state.modelsDir = s.models_dir || '';
@@ -5357,7 +5343,7 @@ tasks:
       if (!container) return;
       const dirs = state.extraRuntimesDirs || [];
       if (dirs.length === 0) {
-        container.innerHTML = '<div class="status-meta">No additional runtime folders configured yet.</div>';
+        container.innerHTML = '<div class="status-meta">No additional engine folders configured yet.</div>';
         return;
       }
       container.innerHTML = '';
@@ -5391,7 +5377,7 @@ tasks:
         await loadRuntimesState(true);
         await loadConfigs(false);
         if (recUiState.data) loadRecommendations(true);
-        showToast('Runtime library folders updated');
+        showToast('Engine library folders updated');
       } catch (e) { showToast(e.message, true); }
     }
 
@@ -5499,10 +5485,6 @@ tasks:
           configs_dir: el('setConfigsDir').value.trim(),
           runtimes_dir: el('setRuntimesDir').value.trim(),
           extra_runtimes_dirs: extraRtDirs,
-          engine_runtime_dirs: {
-            basalt: el('setBasaltRuntimeDir').value.trim(),
-            strata: el('setStrataRuntimeDir') ? el('setStrataRuntimeDir').value.trim() : '',
-          },
           models_dir: el('setModelsDir').value.trim(),
           extra_models_dirs: extraDirs,
           suites_dir: el('setSuitesDir').value.trim(),
@@ -5517,7 +5499,7 @@ tasks:
         state.runtimesDir = s.runtimes_dir || '';
         state.extraRuntimesDirs = Array.isArray(s.extra_runtimes_dirs) ? s.extra_runtimes_dirs.slice() : [];
         renderExtraRuntimesDirsList();
-        el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
+        if (el('setBasaltRuntimeDir')) el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
         if (el('setStrataRuntimeDir')) el('setStrataRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.strata) || '';
         el('setModelsDir').value = s.models_dir || '';
         state.modelsDir = s.models_dir || '';
@@ -5546,7 +5528,7 @@ tasks:
     el('btnResetSettingsPaths').onclick = () => saveWorkspaceSettings(true);
     el('btnOpenConfigsDir').onclick = () => openWorkspaceFolder('configs');
     el('btnOpenRuntimesDir').onclick = () => openWorkspaceFolder('runtimes');
-    el('btnOpenBasaltDir').onclick = () => openWorkspaceFolder('basalt');
+    if (el('btnOpenBasaltDir')) el('btnOpenBasaltDir').onclick = () => openWorkspaceFolder('basalt');
     if (el('btnOpenStrataDir')) el('btnOpenStrataDir').onclick = () => openWorkspaceFolder('strata');
     el('btnOpenModelsDir').onclick = () => openWorkspaceFolder('models');
     el('btnOpenSuitesDir').onclick = () => openWorkspaceFolder('suites');
@@ -5687,7 +5669,7 @@ tasks:
       if (!list) return;
       const items = state.installedRuntimes || [];
       if (items.length === 0) {
-        list.innerHTML = '<div class="status-meta">No runtimes found in your Runtimes Directories yet. Pick a release above and click Pull &amp; Install Latest.</div>';
+        list.innerHTML = '<div class="status-meta">No engines found in your Engines Directory yet. Pick a release above and click Pull &amp; Install Latest.</div>';
         return;
       }
       list.innerHTML = '';
@@ -5734,10 +5716,10 @@ tasks:
         const delBtn = row.querySelector('[data-del-rt]');
         if (delBtn) {
           delBtn.onclick = async () => {
-            if (!confirm(`Delete runtime folder "${rt.id}" from disk?`)) return;
+            if (!confirm(`Delete engine folder "${rt.id}" from disk?`)) return;
             try {
               await api(`/api/runtimes/${encodeURIComponent(rt.id)}`, { method: 'DELETE' });
-              showToast(`Deleted runtime ${rt.id}`);
+              showToast(`Deleted engine ${rt.id}`);
               await loadRuntimesState(false);
               renderRuntimeCatalog();
             } catch (e) { showToast(e.message, true); }
@@ -6764,7 +6746,7 @@ tasks:
         const hw = onboardingState.hardware || {};
         el('wizHwNote').textContent = `Detected hardware: ${hw.primary_gpu || hw.primary_vendor || 'CPU'} (${hw.os || ''}/${hw.arch || ''}${hw.cuda_version ? ', CUDA ' + hw.cuda_version : ''})`;
         const hasRt = !!onboardingState.has_runtimes;
-        el('wizRuntimeState').textContent = hasRt ? 'Engine runtime detected across your runtime folders ✓' : 'No engine runtime installed yet — click Install Engine to auto-fetch llama.cpp';
+        el('wizRuntimeState').textContent = hasRt ? 'Engine detected across your engine folders ✓' : 'No engines installed yet — click Install Engine to auto-fetch llama.cpp';
         if (el('wizRuntimeInstalledPill')) el('wizRuntimeInstalledPill').style.display = hasRt ? 'inline-flex' : 'none';
         if (el('btnWizPullRuntime')) el('btnWizPullRuntime').textContent = hasRt ? 'Re-install / Update' : 'Install Engine';
 

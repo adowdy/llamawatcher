@@ -209,26 +209,46 @@ func (m *Manager) ListInstalled(engineID string) []InstalledRuntime {
 	}
 
 	seenDirs := map[string]bool{}
+	seenBinaries := map[string]bool{}
 	var out []InstalledRuntime
-	addCandidate := func(dir, baseDir, hintEngine string) {
+	addCandidate := func(dir, baseDir, hintEngine string) bool {
 		clean := filepath.Clean(dir)
 		key := strings.ToLower(clean)
 		if seenDirs[key] {
-			return
+			return false
 		}
 		seenDirs[key] = true
 		rt, ok := inspectInstalledDir(clean, baseDir, hintEngine)
 		if !ok {
-			return
+			return false
 		}
+		binKey := strings.ToLower(filepath.Clean(rt.BinaryPath))
+		if seenBinaries[binKey] {
+			return false
+		}
+		seenBinaries[binKey] = true
 		if wantEng != "" && rt.Engine != wantEng {
-			return
+			return true
 		}
 		out = append(out, rt)
+		return true
 	}
 
-	// Scan subdirectories across all base dirs first so engine-root folders (like runtimes/basalt) don't swallow _root.
+	// Inspect each baseDir first so a direct engine build folder (e.g. basalt-v0.12.0/ with bin/basalt.exe
+	// or strata-probe/control/ with strata.py + bin/strata.cmd) is never duplicated by scanning its child bin/.
+	engineRoots := map[string]bool{}
 	for _, spec := range baseSpecs {
+		cleanBase := filepath.Clean(spec.dir)
+		if addCandidate(cleanBase, cleanBase, spec.engine) {
+			engineRoots[strings.ToLower(cleanBase)] = true
+		}
+	}
+
+	// Scan child directories across all container base dirs (e.g. engines/llama-*, engines/basalt-*, engines/strata-*).
+	for _, spec := range baseSpecs {
+		if engineRoots[strings.ToLower(filepath.Clean(spec.dir))] {
+			continue
+		}
 		entries, err := os.ReadDir(spec.dir)
 		if err != nil {
 			continue
@@ -239,7 +259,7 @@ func (m *Manager) ListInstalled(engineID string) []InstalledRuntime {
 			}
 			cand := filepath.Join(spec.dir, e.Name())
 			hint := spec.engine
-			// Avoid mis-IDing e.g. RuntimesDir/basalt if that subdir IS another engine's base dir directly containing binary.
+			// Avoid mis-IDing a child folder if it is also registered as another engine's base dir.
 			for _, other := range baseSpecs {
 				if strings.EqualFold(filepath.Clean(cand), other.dir) {
 					hint = other.engine
@@ -248,10 +268,6 @@ func (m *Manager) ListInstalled(engineID string) []InstalledRuntime {
 			}
 			addCandidate(cand, spec.dir, hint)
 		}
-	}
-	// Also inspect each baseDir directly in case user dropped binaries right into RuntimesDir or EngineRuntimeDirs[engine].
-	for _, spec := range baseSpecs {
-		addCandidate(spec.dir, spec.dir, spec.engine)
 	}
 
 	sort.SliceStable(out, func(i, j int) bool {
@@ -334,14 +350,18 @@ func inspectInstalledDir(dir, baseDir, hintEngine string) (InstalledRuntime, boo
 		return InstalledRuntime{}, false
 	}
 
-	id := filepath.Base(dir)
+	baseName := filepath.Base(dir)
+	id := baseName
 	if filepath.Clean(dir) == filepath.Clean(baseDir) {
-		if eng != "" && eng != config.EngineLlamaCpp {
-			id = "_root_" + sanitizeInstallDirName(eng)
-		} else if hintEngine != "" && hintEngine != config.EngineLlamaCpp {
-			id = "_root_" + sanitizeInstallDirName(hintEngine)
-		} else {
-			id = "_root"
+		lowBase := strings.ToLower(baseName)
+		if lowBase == "engines" || lowBase == "runtimes" {
+			if eng != "" && eng != config.EngineLlamaCpp {
+				id = "_root_" + sanitizeInstallDirName(eng)
+			} else if hintEngine != "" && hintEngine != config.EngineLlamaCpp {
+				id = "_root_" + sanitizeInstallDirName(hintEngine)
+			} else {
+				id = "_root"
+			}
 		}
 	}
 

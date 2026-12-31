@@ -212,13 +212,9 @@ func LocalDataDir(baseDir string) string {
 func DefaultSettings(baseDir string) Settings {
 	localDir := LocalDataDir(baseDir)
 	return Settings{
-		ConfigsDir:  filepath.Join(baseDir, "configs"),
-		SuitesDir:   filepath.Join(baseDir, "suites"),
-		RuntimesDir: filepath.Join(localDir, "runtimes"),
-		EngineRuntimeDirs: map[string]string{
-			"basalt": filepath.Join(localDir, "runtimes", "basalt"),
-			"strata": filepath.Join(localDir, "runtimes", "strata"),
-		},
+		ConfigsDir:        filepath.Join(baseDir, "configs"),
+		SuitesDir:         filepath.Join(baseDir, "suites"),
+		RuntimesDir:       filepath.Join(localDir, "engines"),
 		ModelsDir:         filepath.Join(localDir, "models"),
 		CrashToastEnabled: boolPtr(true),
 	}
@@ -282,6 +278,9 @@ func (s *Store) loadLocked() Settings {
 }
 
 func mergeEngineDirDefaults(current, defaults map[string]string) map[string]string {
+	if len(current) == 0 && len(defaults) == 0 {
+		return nil
+	}
 	merged := make(map[string]string, len(defaults)+len(current))
 	for k, v := range defaults {
 		merged[k] = v
@@ -294,6 +293,9 @@ func mergeEngineDirDefaults(current, defaults map[string]string) map[string]stri
 		if trimmed := strings.TrimSpace(v); trimmed != "" {
 			merged[key] = trimmed
 		}
+	}
+	if len(merged) == 0 {
+		return nil
 	}
 	return merged
 }
@@ -352,7 +354,7 @@ func (s *Store) ResetDefaults() (Settings, error) {
 		st.SuitesDir = def.SuitesDir
 		st.RuntimesDir = def.RuntimesDir
 		st.ExtraRuntimesDirs = nil
-		st.EngineRuntimeDirs = def.EngineRuntimeDirs
+		st.EngineRuntimeDirs = nil
 		st.ModelsDir = def.ModelsDir
 		st.ExtraModelsDirs = nil
 	})

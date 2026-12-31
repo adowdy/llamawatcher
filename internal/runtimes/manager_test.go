@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -550,5 +551,68 @@ func TestListInstalledScansExtraRuntimesDirs(t *testing.T) {
 	}
 	if rt, ok := mgr.FindInstalledByID("basalt-v0.10.2"); !ok || rt.Path != extraBasalt {
 		t.Fatalf("FindInstalledByID(basalt-v0.10.2) = %+v, %v", rt, ok)
+	}
+}
+
+func TestListInstalledDeduplicatesDirectBasaltAndStrataBinSubdirs(t *testing.T) {
+	tmp := t.TempDir()
+	enginesRoot := filepath.Join(tmp, "engines")
+	llamaBuild := filepath.Join(enginesRoot, "llama-b13385-win-cuda-13.5-x64")
+	basaltBuild := filepath.Join(tmp, "basalt-v0.12.0")
+	strataBuild := filepath.Join(tmp, "strata-v0.2.45")
+	for _, d := range []string{
+		llamaBuild,
+		filepath.Join(basaltBuild, "bin"),
+		filepath.Join(strataBuild, "bin"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	llamaAdapter, _ := config.ResolveEngine(config.EngineLlamaCpp)
+	basaltAdapter, _ := config.ResolveEngine(config.EngineBasalt)
+	strataAdapter, _ := config.ResolveEngine(config.EngineStrata)
+
+	if err := os.WriteFile(filepath.Join(llamaBuild, llamaAdapter.DefaultBinary()), []byte("llama"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(basaltBuild, "bin", basaltAdapter.DefaultBinary()), []byte("basalt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(strataBuild, "strata.py"), []byte("# strata"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(strataBuild, "bin", strataAdapter.DefaultBinary()), []byte("strata"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(func() string { return enginesRoot })
+	mgr.SetEngineRuntimesDirFunc(func(eng string) string {
+		switch eng {
+		case config.EngineBasalt:
+			return basaltBuild
+		case config.EngineStrata:
+			return strataBuild
+		default:
+			return enginesRoot
+		}
+	})
+
+	all := mgr.ListInstalled("")
+	if len(all) != 3 {
+		t.Fatalf("expected exactly 3 deduplicated engine entries (no duplicate bin/ entries), got %d: %+v", len(all), all)
+	}
+	ids := map[string]bool{}
+	for _, rt := range all {
+		if rt.ID == "bin" || strings.HasPrefix(rt.ID, "_root") {
+			t.Fatalf("expected clean build-folder ID instead of %q: %+v", rt.ID, rt)
+		}
+		ids[rt.ID] = true
+	}
+	for _, want := range []string{"llama-b13385-win-cuda-13.5-x64", "basalt-v0.12.0", "strata-v0.2.45"} {
+		if !ids[want] {
+			t.Fatalf("missing expected engine %q in %+v", want, all)
+		}
 	}
 }

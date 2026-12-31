@@ -259,7 +259,8 @@ func TestUIAssetsAndMultiEngineWorkflow(t *testing.T) {
 	for _, marker := range []string{
 		"newCfgEnginePicker",
 		"newCfgEngineNote",
-		"setBasaltRuntimeDir",
+		"setRuntimesDir",
+		"extraRuntimesDirsList",
 		"/api/engines",
 		"/api/configs/templates?engine=",
 		"${eng}|${exe}",
