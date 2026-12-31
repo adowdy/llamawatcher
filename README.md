@@ -37,7 +37,7 @@ No terminal required: download the app, double-click, follow the 4-step **Guided
 - **Hardware-Aware Recommendations (Engine-Agnostic)**: Automatically detects your largest GPU, system RAM, and Windows/Linux desktop headroom to pick the best engine (`llama.cpp`, `Basalt`, or `Strata`) and fill curated slots — **Best Intelligence** (≥64K), **High Context** (128K+), **Max Speed**, **Best Subagent** (32K), **Shared-Weights `parallel: 2` Dual-Profile**, and **Dual-Model Pairs** — with staggered startup to prevent RAM spikes on 32 GB hosts (see [`docs/hardware-sizing-guide.md`](docs/hardware-sizing-guide.md)).
 - **Multi-Folder Runtimes & Models Libraries**: Keep `llama.cpp` / `Basalt` / `Strata` binaries and model weights across multiple drives (`C:\`, `D:\`, `E:\`, NAS mounts). Configs, Engine Manager, Recommended picks, and Quick Smoke-Test starters scan every configured folder equally and show **`✓ In Library`** instead of re-downloading.
 - **Easy-to-Edit YAML Run Configs & Live CLI Preview**: Any engine flag works out of the box with live `--help` schema validation, hover tooltips, portable shorthand filenames, and **Copy AI Context** / **Paste & Test** agent tuning loops.
-- **Measured-Only Speed-Tier Badges**: Run real benchmarks to earn honest speed tags (`too-slow`, `human-reading`, `agentic-poor`, `agentic-medium`, `fast` [50–90 tok/s], and CSS tartan **`xfast`** [90+ tok/s]).
+- **Measured-Only Speed-Tier Badges**: Run real benchmarks to earn honest speed tags (`xslow`, `slow`, `medium`, `med-high`, `fast` [50–90 tok/s], and CSS tartan **`xfast`** [90+ tok/s]).
 - **Built-in & Custom Benchmark Suites**: Speed vs. Intelligence scoring, thinking-loop detection, Pareto plot, Tier 3/4 stress suites, external adapters (`llama-benchy`, `SACB`, `Toolery`), and config-hashed run history.
 - **Process Supervision & Crash Forensics**: Direct child spawning, `/health` polling, auto-restart circuit breaker, webhook alerts, optional desktop toasts, and OS-native teardown.
 - **Live Server Logs (SSE) & Multi-Vendor GPU Telemetry**: NVIDIA (`nvidia-smi`), AMD (`amd-smi` / `rocm-smi`), Intel Arc (`xpu-smi`), and Apple Silicon (unified memory / Metal).
@@ -161,7 +161,7 @@ Every run tracks three primary numbers plus diagnostic flags:
 - **Speed Score (`0–100`):** Computed from real wall-clock **Time-to-Answer** (including `<think>` tokens and TTFT), not raw decode tok/s alone.
 - **Thinking Efficiency (`40%–100%`):** Flags and penalizes `TRUNCATED` responses, `OVERTHINK` token burn, and `LOOP` repetition spirals (aborted automatically during streaming).
 - **Value Score (`0–200`):** `Intelligence * (0.75 + 0.25 * SpeedScore/100) * Efficiency` — accuracy gates speed so a fast-but-wrong model never beats a smart one.
-- **Measured Speed-Tier Badges:** `<5 tok/s` `too-slow`, `5–15` `human-reading`, `15–30` `agentic-poor`, `30–50` `agentic-medium`, `50–90` `fast`, `90+` **`xfast`** (CSS tartan plaid badge).
+- **Measured Speed-Tier Badges:** `<5 tok/s` `xslow`, `5–15` `slow`, `15–30` `medium`, `30–50` `med-high`, `50–90` `fast`, `90+` **`xfast`** (CSS tartan plaid badge).
 - **Pareto Chart:** Plots **Speed vs. Intelligence** for real workloads (`smoke` suites excluded by default), dynamically scaling its Y-axis above `100` when Tier 3/4 runs are present.
 
 ### 4. Plugging In External Benchmark Tools (Developers)

@@ -305,14 +305,14 @@ func TestClassifySpeedTierBoundariesAndHistoryBackfill(t *testing.T) {
 	}{
 		{-5.0, ""},
 		{0.0, ""},
-		{0.1, "too-slow"},
-		{4.99, "too-slow"},
-		{5.0, "human-reading"},
-		{14.99, "human-reading"},
-		{15.0, "agentic-poor"},
-		{29.99, "agentic-poor"},
-		{30.0, "agentic-medium"},
-		{49.99, "agentic-medium"},
+		{0.1, "xslow"},
+		{4.99, "xslow"},
+		{5.0, "slow"},
+		{14.99, "slow"},
+		{15.0, "medium"},
+		{29.99, "medium"},
+		{30.0, "med-high"},
+		{49.99, "med-high"},
 		{50.0, "fast"},
 		{89.99, "fast"},
 		{90.0, "xfast"},
@@ -372,7 +372,7 @@ func TestClassifySpeedTierBoundariesAndHistoryBackfill(t *testing.T) {
 	if hist[2].Summary.SpeedTier != nil {
 		t.Fatalf("expected nil SpeedTier for legacy 0 tok/s run, got %+v", hist[2].Summary.SpeedTier)
 	}
-	if hist[3].Summary.SpeedTier == nil || hist[3].Summary.SpeedTier.ID != "agentic-medium" {
-		t.Fatalf("expected backfilled agentic-medium for 42.5 tok/s run, got %+v", hist[3].Summary.SpeedTier)
+	if hist[3].Summary.SpeedTier == nil || hist[3].Summary.SpeedTier.ID != "med-high" || hist[3].Summary.SpeedTier.Label != "med-high" {
+		t.Fatalf("expected backfilled med-high for 42.5 tok/s run, got %+v", hist[3].Summary.SpeedTier)
 	}
 }
