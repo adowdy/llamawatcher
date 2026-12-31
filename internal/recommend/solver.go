@@ -80,11 +80,10 @@ type Recommendation struct {
 	SuggestedConfigID     string             `json:"suggested_config_id"`
 	SuggestedConfigName   string             `json:"suggested_config_name"`
 	FitRationale          string             `json:"fit_rationale"`
+	EstimatedNote         string             `json:"estimated_note,omitempty"`
 	YAML                  string             `json:"yaml"`
 	VerifiedBenchmark     *VerifiedBenchmark `json:"verified_benchmark,omitempty"`
 	ShortContextAlternate *Recommendation    `json:"short_context_alternate,omitempty"`
-	CoResidentWithSlot1   bool               `json:"co_resident_with_slot1,omitempty"`
-	CoResidentSummary     string             `json:"co_resident_summary,omitempty"`
 }
 
 // SolveResponse bundles the detected hardware profile, engine recommendation, and up to 3 curated slots.
@@ -221,10 +220,10 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 		resp.Recommendations[lastIdx].VariantIntent = fmt.Sprintf("Combines %dK context with peak MoE prefill/decode speed at minimal intelligence sacrifice (parallel: 1).", slot2.ContextSize/1024)
 	}
 
-	// Slot 4: Best Subagent (32K scoped orchestration worker).
-	// Designed to pair synergistically with Slot 1 (co-resident in VRAM when headroom allows) OR run standalone
-	// alongside a frontier cloud planner to keep discrete tool/file/JSON tasks fast and out of planner context.
-	if sub, ok4 := pickBestSubagent(candidatePool, caps, opts, slot1, ok1, port); ok4 {
+	// Slot 4: Best Subagent (Standalone / Cloud-Paired, 32K scoped context).
+	// Uses the FULL GPU memory budget (zero co-residency tax) so a frontier cloud model (Claude / Gemini / Codex)
+	// gets the fastest, most reliable local subtask completer your hardware can run.
+	if sub, ok4 := pickBestSubagent(candidatePool, caps, opts, port); ok4 {
 		resp.Recommendations = append(resp.Recommendations, sub)
 	}
 
@@ -329,88 +328,24 @@ func pickStronger32KAlternate(pool []CatalogModel, baseline Recommendation, caps
 	return best.rec, true
 }
 
-func pickBestSubagent(pool []CatalogModel, caps SystemCapabilities, opts SolveOptions, slot1 Recommendation, hasSlot1 bool, port int) (Recommendation, bool) {
-	excludeModels := map[string]bool{}
-	excludeBase := map[string]bool{}
-	if hasSlot1 {
-		excludeModels[slot1.ModelID] = true
-		excludeBase[baseModelKey(slot1.ModelID)] = true
-	}
-
-	usableVRAM := caps.Headroom.UsableVRAMMiB
-	usableRAM := caps.Headroom.UsableRAMMiB
-	if caps.UnifiedMemory {
-		if usableVRAM <= 0 {
-			usableVRAM = usableRAM
-		}
-		usableRAM = usableVRAM
-	}
-
-	// Pass 1: Synergistic co-residency alongside Slot 1 (if >=4.3 GiB usable VRAM remains after Slot 1).
-	if hasSlot1 && usableVRAM > 0 {
-		remVRAM := usableVRAM - slot1.Memory.TotalEstVRAMMiB
-		remRAM := usableRAM - slot1.Memory.EstRAMMiB
-		if caps.UnifiedMemory {
-			remRAM = remVRAM
-		}
-		if remVRAM >= 4400 && (caps.UnifiedMemory || remRAM >= 1024) {
-			coCaps := caps
-			coCaps.Headroom.UsableVRAMMiB = remVRAM
-			coCaps.Headroom.UsableRAMMiB = remRAM
-			if sub, ok := pickSubagentCandidate(pool, coCaps, opts, excludeModels, excludeBase, true); ok {
-				// Restore full-host usable budget in MemoryBreakdown so VRAM bar reflects actual host utilization cleanly.
-				sub.Memory.UsableVRAMMiB = usableVRAM
-				sub.Memory.VRAMHeadroomMiB = usableVRAM - sub.Memory.TotalEstVRAMMiB
-				sub.Memory.UsableRAMMiB = usableRAM
-				sub.Memory.Summary = fmt.Sprintf("Est. %.1f / %.1f GiB usable VRAM (32K subagent, %s KV; %.1f GiB combined w/ Slot 1)",
-					float64(sub.Memory.TotalEstVRAMMiB)/1024.0, float64(usableVRAM)/1024.0, sub.KVDtype,
-					float64(slot1.Memory.TotalEstVRAMMiB+sub.Memory.TotalEstVRAMMiB)/1024.0)
-				sub.CoResidentWithSlot1 = true
-				sub.CoResidentSummary = fmt.Sprintf("Co-resident with Slot 1 (%s): %.1f + %.1f = %.1f / %.1f GiB VRAM — run simultaneously on a second port (e.g. :8083) or standalone.",
-					slot1.ModelName,
-					float64(slot1.Memory.TotalEstVRAMMiB)/1024.0,
-					float64(sub.Memory.TotalEstVRAMMiB)/1024.0,
-					float64(slot1.Memory.TotalEstVRAMMiB+sub.Memory.TotalEstVRAMMiB)/1024.0,
-					float64(usableVRAM)/1024.0)
-				finalizeSubagentRecommendation(&sub, caps, opts.RuntimeDir, port)
-				return sub, true
-			}
-		}
-	}
-
-	// Pass 2: Standalone / cloud-paired 32K subagent (on 8–16 GB rigs where Slot 1 fills most of VRAM).
-	sub, ok := pickSubagentCandidate(pool, caps, opts, excludeModels, excludeBase, false)
-	if !ok {
-		return Recommendation{}, false
-	}
-	sub.CoResidentWithSlot1 = false
-	sub.CoResidentSummary = "Standalone / cloud-paired 32K worker — pair with a frontier cloud planner or hot-swap via LlamaWatcher's /v1 router (too tight to co-reside alongside Slot 1 on this VRAM tier)."
-	finalizeSubagentRecommendation(&sub, caps, opts.RuntimeDir, port)
-	return sub, true
-}
-
-func pickSubagentCandidate(pool []CatalogModel, budgetCaps SystemCapabilities, opts SolveOptions, excludeModels, excludeBase map[string]bool, coResident bool) (Recommendation, bool) {
+func pickBestSubagent(pool []CatalogModel, caps SystemCapabilities, opts SolveOptions, port int) (Recommendation, bool) {
 	var best *scoredCandidate
 	for _, m := range pool {
-		if excludeModels[m.ID] || excludeBase[baseModelKey(m.ID)] {
-			continue
-		}
 		// Heavy dense models (>14B active) are Planner-class, not fast lightweight subagent workers.
 		if m.Architecture == "dense" && m.ActiveParamsB > 14.0 {
 			continue
 		}
+		// Skip giant multi-shard RAM-streamed frontier models (e.g. 120B/400B) for fast discrete subtask work.
+		if m.TotalParamsB >= 80.0 {
+			continue
+		}
 		for _, q := range m.Quants {
-			// Enforce 32K scoped context window for fast, low-clutter subagent execution.
-			cand, ok := evaluateCandidate(m, q, budgetCaps, opts, FloorMinContext, FloorMinContext)
+			// Enforce 32K scoped context window for fast, low-clutter discrete coding/tool subtasks.
+			cand, ok := evaluateCandidate(m, q, caps, opts, FloorMinContext, FloorMinContext)
 			if !ok {
 				continue
 			}
-			// In co-resident mode, require 100% VRAM residency (or unified memory) so the subagent does not
-			// contend for PCIe/host RAM bandwidth while Slot 1 is loaded.
-			if coResident && !cand.Memory.FitsInVRAM && !budgetCaps.UnifiedMemory {
-				continue
-			}
-			sc := rankForSubagent(m, q, cand, budgetCaps, coResident)
+			sc := rankForSubagent(m, q, cand, caps)
 			if best == nil || sc > best.score {
 				cp := cand
 				best = &scoredCandidate{rec: cp, score: sc}
@@ -420,29 +355,27 @@ func pickSubagentCandidate(pool []CatalogModel, budgetCaps SystemCapabilities, o
 	if best == nil {
 		return Recommendation{}, false
 	}
-	return best.rec, true
-}
-
-func finalizeSubagentRecommendation(sub *Recommendation, caps SystemCapabilities, runtimeDir string, port int) {
+	sub := best.rec
 	sub.Slot = SlotSubagent
-	sub.SlotTitle = "Slot 4 · Best Subagent (32K)"
+	sub.SlotTitle = "Slot 4 · Best Subagent (32K · Cloud-Paired)"
 	sub.Variant = VariantSubagent32K
-	sub.VariantLabel = "32K Orchestration Subagent"
-	sub.VariantIntent = "Fast, reliable 32K worker for discrete subagent tasks (file scans, JSON extraction, focused edits) to keep context clutter out of your planner."
+	sub.VariantLabel = "32K Standalone Subagent Worker"
+	sub.VariantIntent = "Uses your full GPU as a fast, reliable 32K subtask completer for a frontier cloud planner (file scans, JSON extraction, focused edits; parallel: 1 baseline — 32K KV leaves room to bump parallel in YAML)."
 	sub.SuggestedConfigID = config.SlugifyID(fmt.Sprintf("%s-%s-%s-subagent-32k", sub.Engine, sub.ModelName, sub.Quant.ID))
 	sub.SuggestedConfigName = fmt.Sprintf("%s (%s · Subagent 32K)", sub.ModelName, sub.Quant.ID)
-	sub.FitRationale = fmt.Sprintf("Scoped to 32K context (%s) for low-latency discrete subagent tasks. %s", sub.KVDtype, sub.CoResidentSummary)
-	sub.YAML = RenderRecommendedYAML(*sub, caps, runtimeDir, port)
+	sub.FitRationale = fmt.Sprintf("Full-GPU 32K scoped subagent (%s, %s KV): maximizes discrete tool-calling reliability and decode speed when directed by a frontier cloud planner.", sub.Engine, sub.KVDtype)
+	sub.YAML = RenderRecommendedYAML(sub, caps, opts.RuntimeDir, port)
+	return sub, true
 }
 
-func rankForSubagent(m CatalogModel, q QuantOption, rec Recommendation, caps SystemCapabilities, coResident bool) float64 {
+func rankForSubagent(m CatalogModel, q QuantOption, rec Recommendation, caps SystemCapabilities) float64 {
 	activeB := m.ActiveParamsB
 	if activeB <= 0 {
 		activeB = 8.0
 	}
-	// Balance reliability ("just smart enough for clean tool/JSON execution") with high throughput & compact footprint.
-	score := float64(m.IntelligenceTier) * 520.0
-	score += (900.0 / math.Max(activeB, 3.0)) * 1.8
+	// Balance reliability ("just smart enough for clean tool/JSON execution") with peak decode/prefill throughput.
+	score := float64(m.IntelligenceTier) * 580.0
+	score += (900.0 / math.Max(activeB, 3.0)) * 2.0
 	score += engineSpeedBonus(m, caps) + quantHardwareAdjustment(m, q, caps)
 
 	// Avoid <=2.5B ultra-light models for orchestration unless nothing more reliable fits.
@@ -452,26 +385,23 @@ func rankForSubagent(m CatalogModel, q QuantOption, rec Recommendation, caps Sys
 
 	if rec.Memory.FitsInVRAM {
 		score += 240.0
-		if coResident {
-			score += 120.0
-		}
 	} else if rec.Memory.UsesRAMOffload {
-		score -= 220.0
+		score -= 120.0
 	}
 
-	// Ground subagent reliability directly in our calibrated benchmark results whenever available:
-	// reward clean IQ/efficiency/speed and penalize schema/loop failures that break tool-calling harnesses.
+	// Ground subagent reliability directly in calibrated benchmark results whenever available:
+	// reward high IQ, clean efficiency, and speed; penalize schema/loop failures that break tool-calling harnesses.
 	if rec.VerifiedBenchmark != nil {
 		vb := rec.VerifiedBenchmark
-		score += vb.Intelligence * 9.0
-		score += vb.Efficiency * 150.0
-		score += math.Min(vb.AvgGenTPS, 600.0) * 0.45
+		score += vb.Intelligence * 10.0
+		score += vb.Efficiency * 160.0
+		score += math.Min(vb.AvgGenTPS, 800.0) * 0.45
 		for _, fl := range vb.Flags {
 			switch strings.ToUpper(fl) {
 			case "SCHEMA_ERROR":
-				score -= 160.0
+				score -= 180.0
 			case "LOOP":
-				score -= 240.0
+				score -= 260.0
 			case "OVERTHINK":
 				score -= 80.0
 			}
@@ -481,7 +411,7 @@ func rankForSubagent(m CatalogModel, q QuantOption, rec Recommendation, caps Sys
 	if q.Q4SweetSpot {
 		score += 80.0
 	}
-	score += float64(q.QualityRank) * 2.0
+	score += float64(q.QualityRank) * 2.5
 	return score
 }
 
@@ -578,15 +508,15 @@ func evaluateCandidate(m CatalogModel, q QuantOption, caps SystemCapabilities, o
 		if usableRAM < ramReq {
 			return Recommendation{}, false
 		}
-		// Never recommend giant RAM-streamed models (e.g. 120B Qwen3.8-Flash-Next with 37-45 GiB of streamed experts)
-		// on discrete desktop GPUs where combined memory would page to SSD or PCIe/DDR streaming degrades speed
-		// below practical agentic rates. Reserve them for 48 GB+ workstation GPUs or high-bandwidth unified pools.
+		// Allow high-RAM tiered MoE models (e.g. 120B Qwen3.8-Flash-Next on Strata) whenever combined usable
+		// VRAM + RAM cleanly holds the full model without SSD swapping and GPU VRAM >= 16 GB keeps hot experts warm.
+		// Strictly gate out on 32 GB RAM rigs (e.g. 32/32) where 63-71 GiB weights would page to SSD.
 		if q.RAMWeightsMiB >= 28*1024 {
 			diskMiB := int(q.TotalSizeBytes / (1024 * 1024))
-			if usableVRAM+usableRAM < diskMiB+4096 {
+			if usableVRAM+usableRAM < diskMiB+2048 {
 				return Recommendation{}, false
 			}
-			if caps.TargetGPU == nil || caps.TargetGPU.TotalVRAMMiB < 44*1024 {
+			if caps.TargetGPU == nil || caps.TargetGPU.TotalVRAMMiB < 14*1024 {
 				return Recommendation{}, false
 			}
 		}
@@ -709,6 +639,12 @@ func evaluateCandidate(m CatalogModel, q QuantOption, caps SystemCapabilities, o
 		rationale += fmt.Sprintf(" Streams ~%.1f GiB overflow/PLE data in host RAM (%.1f GiB usable).", float64(chosenMem.EstRAMMiB)/1024.0, float64(chosenMem.UsableRAMMiB)/1024.0)
 	}
 
+	vb := findBestVerifiedBenchmark(q.VerifiedBenchmarks, caps.VRAMTier, chosenCtx)
+	estimatedNote := ""
+	if vb == nil && (q.RAMWeightsMiB >= 28*1024 || m.UnifiedPreferred) {
+		estimatedNote = "Hypothetical high-RAM Strata recommendation based on community sentiment (~30–60+ t/s on 24/64+ rigs) — not yet empirically benchmarked on a 64 GB+ host."
+	}
+
 	rec := Recommendation{
 		Slot:                m.Slot,
 		SlotTitle:           m.SlotTitle,
@@ -735,7 +671,8 @@ func evaluateCandidate(m CatalogModel, q QuantOption, caps SystemCapabilities, o
 		SuggestedConfigID:   cfgID,
 		SuggestedConfigName: cfgName,
 		FitRationale:        rationale,
-		VerifiedBenchmark:   findBestVerifiedBenchmark(q.VerifiedBenchmarks, caps.VRAMTier, chosenCtx),
+		EstimatedNote:       estimatedNote,
+		VerifiedBenchmark:   vb,
 	}
 	return rec, true
 }

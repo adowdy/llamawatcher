@@ -82,8 +82,8 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 		}
 	}
 
-	// 1. RTX 5090 (32 GB / 32 GB) picks Basalt for Slots 1 & 2 (Dense Glimmer NVFP4 + Qwen4-35B NVFP4 256K & Peak Speed)
-	//    plus a Co-Resident 32K Subagent (Slot 4) fitting cleanly inside remaining VRAM alongside Slot 1.
+	// 1. RTX 5090 (32 GB / 32 GB) settles on Basalt: Dense Glimmer NVFP4 (Slot 1), Qwen4-35B NVFP4 256K & Peak Speed (Slot 2),
+	//    and full-GPU Qwen4-35B NVFP4 32K Standalone Cloud-Paired Subagent (Slot 4) — no RAM-thrashing 120B flash-next!
 	caps5090 := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: "win-32gb-5090"})
 	res5090 := Solve(cat, caps5090, SolveOptions{})
 	if res5090.SelectedEngine != config.EngineBasalt {
@@ -92,10 +92,10 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	if len(res5090.Recommendations) < 3 {
 		t.Fatalf("5090 expected >=3 slots (Slots 1, 2 + Slot 4 Subagent), got %d", len(res5090.Recommendations))
 	}
-	if res5090.Recommendations[0].Engine != config.EngineBasalt || res5090.Recommendations[1].Engine != config.EngineBasalt {
-		t.Fatalf("5090 Slots 1 & 2 expected Basalt, got [%s, %s]", res5090.Recommendations[0].Engine, res5090.Recommendations[1].Engine)
-	}
 	for _, r := range res5090.Recommendations {
+		if r.Engine != config.EngineBasalt {
+			t.Fatalf("5090 expected Basalt across all standalone slots, got %q for %s (%s)", r.Engine, r.ModelID, r.Slot)
+		}
 		if strings.Contains(r.ModelID, "flash-next") {
 			t.Fatalf("32/32 RTX 5090 must not recommend RAM-thrashing 120B flash-next")
 		}
@@ -105,59 +105,33 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 			res5090.Recommendations[0].ModelID, res5090.Recommendations[1].ModelID)
 	}
 	sub5090 := res5090.Recommendations[len(res5090.Recommendations)-1]
-	if sub5090.Slot != SlotSubagent || sub5090.ContextSize != FloorMinContext || !sub5090.CoResidentWithSlot1 {
-		t.Fatalf("5090 Slot 4 expected co-resident 32K subagent, got %+v", sub5090)
-	}
-	if res5090.Recommendations[0].Memory.TotalEstVRAMMiB+sub5090.Memory.TotalEstVRAMMiB > caps5090.Headroom.UsableVRAMMiB {
-		t.Fatalf("5090 Slot 1 + Slot 4 exceeded usable VRAM: %d + %d > %d",
-			res5090.Recommendations[0].Memory.TotalEstVRAMMiB, sub5090.Memory.TotalEstVRAMMiB, caps5090.Headroom.UsableVRAMMiB)
+	if sub5090.Slot != SlotSubagent || sub5090.ContextSize != FloorMinContext || sub5090.ModelID != "basalt-qwen4-35b-a3b" {
+		t.Fatalf("5090 Slot 4 expected full-GPU Basalt Qwen4-35B 32K subagent, got %+v", sub5090)
 	}
 
-	// 2. 24 GB VRAM + 64 GB RAM (Headless Linux): engine-agnostic competition gives dense Muse-Glimmer (llama.cpp UD-Q4_K_XL, 256K)
-	//    AND Qwen4-35B-A3B Balanced (Strata, 128K) utilizing the 64 GB RAM hot-expert pool!
+	// 2. 24 GB VRAM + 64 GB RAM (Headless Linux): hypothetical Strata Qwen3.8-Flash-Next IQ3_XXS wins Slot 1 (Tier 5)
+	//    with explicit EstimatedNote, paired with full-VRAM dense Glimmer (256K) and full-GPU Strata Qwen4 Subagent (32K)!
 	caps24x64 := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: "linux-24gb-headless"})
 	res24x64 := Solve(cat, caps24x64, SolveOptions{})
-	if len(res24x64.Recommendations) < 2 {
-		t.Fatalf("24GB+64RAM expected >=2 slots, got %d", len(res24x64.Recommendations))
+	if len(res24x64.Recommendations) < 3 {
+		t.Fatalf("24GB+64RAM expected >=3 slots, got %d", len(res24x64.Recommendations))
 	}
-	hasGlimmerLlama := false
-	hasQwenStrata := false
-	for _, r := range res24x64.Recommendations {
-		if r.ModelID == "llamacpp-muse-glimmer-1.5-30b" && r.Quant.ID == "UD-Q4_K_XL" {
-			hasGlimmerLlama = true
-		}
-		if r.ModelID == "strata-qwen4-35b-a3b" && r.Engine == config.EngineStrata {
-			hasQwenStrata = true
-		}
-		if strings.Contains(r.ModelID, "flash-next") {
-			t.Fatalf("24/64 discrete GPU must not recommend slow PCIe-streamed 120B flash-next")
-		}
-	}
-	if !hasGlimmerLlama || !hasQwenStrata {
-		t.Fatalf("24/64 expected both dense Glimmer (llama.cpp UD-Q4_K_XL) and Qwen4 MoE (Strata), got %+v", res24x64.Recommendations)
+	if res24x64.Recommendations[0].ModelID != "strata-qwen38-flash-next" || res24x64.Recommendations[0].EstimatedNote == "" {
+		t.Fatalf("24/64 Slot 1 expected hypothetical strata-qwen38-flash-next with EstimatedNote, got %+v", res24x64.Recommendations[0])
 	}
 	sub24x64 := res24x64.Recommendations[len(res24x64.Recommendations)-1]
-	if sub24x64.Slot != SlotSubagent || sub24x64.ContextSize != FloorMinContext || !sub24x64.CoResidentWithSlot1 {
-		t.Fatalf("24/64 Slot 4 expected co-resident 32K subagent, got %+v", sub24x64)
-	}
-	if res24x64.Recommendations[0].Memory.TotalEstVRAMMiB+sub24x64.Memory.TotalEstVRAMMiB > caps24x64.Headroom.UsableVRAMMiB {
-		t.Fatalf("24/64 Slot 1 + Slot 4 exceeded usable VRAM")
+	if sub24x64.Slot != SlotSubagent || sub24x64.ContextSize != FloorMinContext || sub24x64.ModelID != "strata-qwen4-35b-a3b" {
+		t.Fatalf("24/64 Slot 4 expected full-GPU Strata Qwen4 32K subagent, got %+v", sub24x64)
 	}
 
-	// 3. 16 GB VRAM + 64 GB RAM pairs dense Glimmer (llama.cpp IQ3_XXS) with Strata Qwen4-35B Compact (128K)!
+	// 3. 16 GB VRAM + 64 GB RAM unlocks hypothetical Strata Qwen3.8-Flash-Next IQ2_XS in Slot 1 + Strata Qwen4 in Slots 2/4!
 	caps16x64 := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: "win-16gb-64ram"})
 	res16x64 := Solve(cat, caps16x64, SolveOptions{})
-	if len(res16x64.Recommendations) < 2 {
-		t.Fatalf("16GB+64RAM expected >=2 slots, got %d", len(res16x64.Recommendations))
+	if len(res16x64.Recommendations) < 3 {
+		t.Fatalf("16GB+64RAM expected >=3 slots, got %d", len(res16x64.Recommendations))
 	}
-	hasStrata16 := false
-	for _, r := range res16x64.Recommendations {
-		if r.ModelID == "strata-qwen4-35b-a3b" {
-			hasStrata16 = true
-		}
-	}
-	if !hasStrata16 {
-		t.Fatalf("expected Strata Qwen4-35B-A3B Compact on 16GB+64RAM, got %+v", res16x64.Recommendations)
+	if res16x64.Recommendations[0].ModelID != "strata-qwen38-flash-next" || res16x64.Recommendations[0].Quant.ID != "IQ2_XS" {
+		t.Fatalf("expected hypothetical Strata Qwen3.8-Flash-Next IQ2_XS in Slot 1 on 16GB+64RAM, got %+v", res16x64.Recommendations[0])
 	}
 
 	// 4. 128 GB DGX Spark puts DeepSeek-V4.1-Flash frontier pick in Slot 1 + Qwen4-35B-A3B Ultra 256K in Slot 2!
@@ -208,10 +182,6 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	seenBase := map[string]bool{}
 	for _, r := range res5080.Recommendations {
 		if r.Slot == SlotSubagent {
-			// Slot 4 is intentionally allowed to re-tune a non-Slot-1 model to 32K for orchestration.
-			if baseModelKey(r.ModelID) == baseModelKey(res5080.Recommendations[0].ModelID) {
-				t.Fatalf("Slot 4 subagent must be distinct from Slot 1 planner: %q", r.ModelID)
-			}
 			continue
 		}
 		bk := baseModelKey(r.ModelID)

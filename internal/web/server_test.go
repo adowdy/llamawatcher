@@ -1429,8 +1429,8 @@ func TestUnifiedRecommendationsUIHasNoEngineTabs(t *testing.T) {
 	if !strings.Contains(html, "res.profile") || !strings.Contains(html, "res.selected_engine") {
 		t.Fatal("expected UI to read res.profile and res.selected_engine from /api/recommendations")
 	}
-	if !strings.Contains(html, "Co-resident w/ Slot 1") || !strings.Contains(html, "Best Subagent") {
-		t.Fatal("expected UI to render Slot 4 Best Subagent and co-residency synergy pill")
+	if !strings.Contains(html, "Cloud-Paired") || !strings.Contains(html, "Best Subagent") {
+		t.Fatal("expected UI to render Slot 4 Cloud-Paired Best Subagent pill")
 	}
 
 	// Verify creating Slot 4 (subagent_32k) produces a 32K subagent config cleanly even when the same model appears in Slot 2 at 64K.

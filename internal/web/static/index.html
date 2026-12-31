@@ -5649,12 +5649,13 @@ tasks:
         : (cur.engine === 'strata' && cur.quant?.strata_family ? 'Create Config (Strata Auto-Pack)' : `Download (${formatBytes(cur.quant?.total_size_bytes || 0)}) & Create Config`);
       const offloadBadge = mem.uses_ram_offload ? `<span class="pill" title="Streams overflow/PLE tensors via system RAM">RAM +${(mem.est_ram_mib / 1024).toFixed(1)} GiB</span>` : '';
       const subagentBadge = cur.slot === 'subagent'
-        ? (cur.co_resident_with_slot1
-            ? `<span class="pill" style="color:#67e8f9;border-color:rgba(34,211,238,0.45);background:rgba(8,51,68,0.35);" title="${escapeHtml(cur.co_resident_summary || '')}">Co-resident w/ Slot 1 ✓</span>`
-            : `<span class="pill" style="color:#c4b5fd;border-color:rgba(167,139,250,0.45);background:rgba(46,16,101,0.32);" title="${escapeHtml(cur.co_resident_summary || '')}">Standalone / Cloud-Paired</span>`)
+        ? `<span class="pill" style="color:#c4b5fd;border-color:rgba(167,139,250,0.45);background:rgba(46,16,101,0.32);">Cloud-Paired · Full GPU 32K</span>`
         : '';
-      const coResNoteHtml = cur.co_resident_summary
-        ? `<div class="status-meta" style="white-space:normal;line-height:1.4;color:${cur.co_resident_with_slot1 ? '#a5f3fc' : 'var(--muted)'};">${escapeHtml(cur.co_resident_summary)}</div>`
+      const estBadge = cur.estimated_note
+        ? `<span class="pill warn" title="${escapeHtml(cur.estimated_note)}">Estimated · Unverified</span>`
+        : '';
+      const estNoteHtml = cur.estimated_note
+        ? `<div class="status-meta" style="white-space:normal;line-height:1.4;color:#fcd34d;">${escapeHtml(cur.estimated_note)}</div>`
         : '';
       return `
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
@@ -5669,13 +5670,14 @@ tasks:
               <span class="pill">parallel:${cur.parallel || 1}</span>
               ${offloadBadge}
               ${subagentBadge}
+              ${estBadge}
             </div>
           </div>
           <button type="button" class="small primary" data-rec-create data-model-id="${escapeHtml(cur.model_id)}" data-quant-id="${escapeHtml(cur.quant?.id || '')}" data-engine="${escapeHtml(cur.engine)}" data-variant="${escapeHtml(cur.variant)}" data-already="${cur.already_downloaded ? '1' : '0'}">${btnText}</button>
         </div>
         ${altToggleHtml}
         <div class="status-meta" style="white-space:normal;line-height:1.4;">${escapeHtml(cur.variant_intent || cur.summary || '')}</div>
-        ${coResNoteHtml}
+        ${estNoteHtml}
         <div>
           <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:3px;">
             <span>${escapeHtml(mem.summary || '')}</span>

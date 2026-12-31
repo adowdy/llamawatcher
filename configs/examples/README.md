@@ -15,5 +15,6 @@ Copy any of these starter files into your active LlamaWatcher Run Configs direct
 - `muse-glimmer-1.5-30b-gsq-rco-iq3xxs.yaml` — Minimal-footprint `llama.cpp` sweet spot for **Muse-Glimmer-1.5-30B GSQ-RCO `IQ3_XXS`** (`10.8 GiB` peak at 64K, `99.7%` BF16 retention, `100.0` IQ across all 4 suites).
 - `muse-glimmer-1.5-30b-gsq-rco-iq3xxs-dflash.yaml` — 16 GB `llama.cpp` rocket pairing **GSQ-RCO `IQ3_XXS` + `DFlash-2 Q4_K`** drafter (`13.86 GiB` peak at `128K`, `326–374 tok/s`, `100.0` IQ across all 4 suites).
 - `tier-8gb-gemma4-e4b-64k.yaml`, `tier-12gb-gemma4-12b-64k.yaml`, `tier-16gb-basalt-gemma4-12b-fp8.yaml`, `tier-16gb-qwen38-27b-32k-high-intel.yaml` — Empirically calibrated reference configs spanning the 8 GB floor, 12 GB, and 16 GB tiers (all pre-wired for `0.0.0.0:8082` + `${secret_file:engine_api_key}`; change `host: 127.0.0.1` if local-only).
+- `tier-24gb-64ram-strata-qwen38-flash-next.yaml` — Hypothetical (unverified) **24 GB VRAM + 64 GB RAM** Strata config for `Qwen3.8-Flash-Next` (`IQ3_XXS`, 128K) based on community high-RAM Strata guidance (requires 64 GB system RAM).
 
 See also [`docs/hardware-sizing-guide.md`](../../docs/hardware-sizing-guide.md) for the full default-constraints rationale and RTX 5090 empirical calibration matrix (8 GB – 32 GB).
