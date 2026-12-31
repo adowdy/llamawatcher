@@ -92,8 +92,9 @@ type SolveResponse struct {
 
 // Solve runs the hybrid lookup + deterministic memory-compute fit solver for the selected engine.
 func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveResponse {
+	explicitEngine := strings.TrimSpace(opts.Engine) != ""
 	selectedEngine := config.NormalizeEngine(opts.Engine)
-	if strings.TrimSpace(opts.Engine) == "" {
+	if !explicitEngine {
 		selectedEngine = caps.RecommendedEngine
 		if selectedEngine == "" {
 			selectedEngine = config.EngineLlamaCpp
@@ -116,7 +117,7 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 		resp.EngineNotice = "Basalt requires an NVIDIA Blackwell (RTX 50-series / SM 120+) GPU. Showing Blackwell picks for reference; switch to llama.cpp or Strata to run on this host."
 	}
 
-	// Collect models for the selected engine grouped by canonical 3 slots.
+	// Collect models for the winning engine grouped by canonical 3 slots.
 	slotOrder := []string{"flagship", "fast", "specialist"}
 	bySlot := map[string][]CatalogModel{}
 	allEngineModels := make([]CatalogModel, 0)
@@ -128,21 +129,50 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 		allEngineModels = append(allEngineModels, m)
 	}
 
+	// In unified auto mode (no explicit engine filter), prepare ordered fallback engine pools
+	// solely to backfill any slot where the winning engine has no fitting pack (e.g. 16 GB Blackwell).
+	var fallbackEngines []string
+	if !explicitEngine {
+		fallbackEngines = orderedFallbackEngines(caps, selectedEngine)
+	}
+
 	usedModelIDs := map[string]bool{}
+	usedBaseModels := map[string]bool{}
 	for _, slot := range slotOrder {
 		pool := bySlot[slot]
-		// If a slot has no fitting entry for this hardware (e.g., Basalt on 16 GB where only 12B fits),
-		// allow distinct fallback picks from the remaining engine catalog so we still surface the best valid options.
-		primary, ok := pickBestForPool(pool, caps, opts, BaselineMinContext, usedModelIDs)
+		// Primary pass: fill from the hardware-winning engine first.
+		primary, ok := pickBestForPool(pool, caps, opts, BaselineMinContext, usedModelIDs, usedBaseModels)
 		if !ok {
 			// Fall back to 32K floor (e.g., 8 GB VRAM floor where weights + 64K cannot coexist cleanly).
-			primary, ok = pickBestForPool(pool, caps, opts, FloorMinContext, usedModelIDs)
+			primary, ok = pickBestForPool(pool, caps, opts, FloorMinContext, usedModelIDs, usedBaseModels)
 		}
 		if !ok {
-			primary, ok = pickBestForPool(allEngineModels, caps, opts, BaselineMinContext, usedModelIDs)
+			primary, ok = pickBestForPool(allEngineModels, caps, opts, BaselineMinContext, usedModelIDs, usedBaseModels)
 		}
 		if !ok {
-			primary, ok = pickBestForPool(allEngineModels, caps, opts, FloorMinContext, usedModelIDs)
+			primary, ok = pickBestForPool(allEngineModels, caps, opts, FloorMinContext, usedModelIDs, usedBaseModels)
+		}
+		activeSlotPool := pool
+		activeEnginePool := allEngineModels
+		if !ok && len(fallbackEngines) > 0 {
+			for _, fbEng := range fallbackEngines {
+				fbSlotPool, fbAllPool := filterCatalogByEngineAndSlot(cat, fbEng, slot)
+				primary, ok = pickBestForPool(fbSlotPool, caps, opts, BaselineMinContext, usedModelIDs, usedBaseModels)
+				if !ok {
+					primary, ok = pickBestForPool(fbSlotPool, caps, opts, FloorMinContext, usedModelIDs, usedBaseModels)
+				}
+				if !ok {
+					primary, ok = pickBestForPool(fbAllPool, caps, opts, BaselineMinContext, usedModelIDs, usedBaseModels)
+				}
+				if !ok {
+					primary, ok = pickBestForPool(fbAllPool, caps, opts, FloorMinContext, usedModelIDs, usedBaseModels)
+				}
+				if ok {
+					activeSlotPool = fbSlotPool
+					activeEnginePool = fbAllPool
+					break
+				}
+			}
 		}
 		if !ok {
 			continue
@@ -151,10 +181,11 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 		// Ensure slot label reflects the canonical slot role even when filled from another model entry.
 		primary.Slot = slot
 		usedModelIDs[primary.ModelID] = true
+		usedBaseModels[baseModelKey(primary.ModelID)] = true
 
 		// Check whether shrinking context from 64K -> 32K unlocks a meaningfully smarter model or higher quant!
 		if primary.ContextSize >= BaselineMinContext {
-			if alt, hasAlt := pickStronger32KAlternate(pool, allEngineModels, primary, caps, opts); hasAlt {
+			if alt, hasAlt := pickStronger32KAlternate(activeSlotPool, activeEnginePool, primary, caps, opts); hasAlt {
 				alt.Slot = slot
 				alt.Variant = VariantHighIntel32K
 				alt.VariantLabel = "32K High-Intelligence / One-Shot"
@@ -174,15 +205,64 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 	return resp
 }
 
+func orderedFallbackEngines(caps SystemCapabilities, primaryEngine string) []string {
+	eligibleSet := map[string]bool{}
+	for _, e := range caps.EligibleEngines {
+		eligibleSet[config.NormalizeEngine(e)] = true
+	}
+	if len(eligibleSet) == 0 {
+		eligibleSet[config.EngineLlamaCpp] = true
+	}
+	// Prefer Strata next when RAM is abundant (>=48 GiB), otherwise llama.cpp first for universal GGUF coverage.
+	order := []string{config.EngineLlamaCpp, config.EngineStrata, config.EngineBasalt}
+	if caps.RAMTotalMiB >= 48*1024 {
+		order = []string{config.EngineStrata, config.EngineLlamaCpp, config.EngineBasalt}
+	}
+	var out []string
+	for _, e := range order {
+		if e == primaryEngine || !eligibleSet[e] {
+			continue
+		}
+		if e == config.EngineBasalt && (caps.TargetGPU == nil || !caps.TargetGPU.Blackwell) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func filterCatalogByEngineAndSlot(cat *Catalog, engine, slot string) (slotPool, allPool []CatalogModel) {
+	for _, m := range cat.Models {
+		if m.Engine != engine {
+			continue
+		}
+		allPool = append(allPool, m)
+		if m.Slot == slot {
+			slotPool = append(slotPool, m)
+		}
+	}
+	return slotPool, allPool
+}
+
+func baseModelKey(modelID string) string {
+	low := strings.ToLower(strings.TrimSpace(modelID))
+	for _, prefix := range []string{"basalt-", "llamacpp-", "strata-"} {
+		if strings.HasPrefix(low, prefix) {
+			return strings.TrimPrefix(low, prefix)
+		}
+	}
+	return low
+}
+
 type scoredCandidate struct {
 	rec   Recommendation
 	score float64
 }
 
-func pickBestForPool(pool []CatalogModel, caps SystemCapabilities, opts SolveOptions, minCtx int, excludeModels map[string]bool) (Recommendation, bool) {
+func pickBestForPool(pool []CatalogModel, caps SystemCapabilities, opts SolveOptions, minCtx int, excludeModels map[string]bool, excludeBaseModels map[string]bool) (Recommendation, bool) {
 	var best *scoredCandidate
 	for _, m := range pool {
-		if excludeModels[m.ID] {
+		if excludeModels[m.ID] || excludeBaseModels[baseModelKey(m.ID)] {
 			continue
 		}
 		for _, q := range m.Quants {

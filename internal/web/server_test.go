@@ -1415,3 +1415,18 @@ func TestDottedConfigIDSaveRenameDelete(t *testing.T) {
 		t.Fatalf("expected %s.yaml removed from disk, err=%v", renamedID, err)
 	}
 }
+
+func TestUnifiedRecommendationsUIHasNoEngineTabs(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	idxRec := doJSONReq(t, srv.Handler(), http.MethodGet, "/", nil)
+	if idxRec.Code != http.StatusOK {
+		t.Fatalf("GET / status=%d", idxRec.Code)
+	}
+	html := idxRec.Body.String()
+	if strings.Contains(html, "recEngineTabs") {
+		t.Fatal("expected #recEngineTabs selector removed from unified Recommended for Your PC panel")
+	}
+	if !strings.Contains(html, "res.profile") || !strings.Contains(html, "res.selected_engine") {
+		t.Fatal("expected UI to read res.profile and res.selected_engine from /api/recommendations")
+	}
+}

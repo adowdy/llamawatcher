@@ -620,29 +620,36 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 		ModelsDir:     modelsDir,
 	})
 
-	var chosen *recommend.Recommendation
-	wantAlt := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantHighIntel32K)
-	for i := range res.Recommendations {
-		rec := &res.Recommendations[i]
-		if wantAlt && rec.ShortContextAlternate != nil && rec.ShortContextAlternate.ModelID == body.ModelID {
-			if body.QuantID == "" || strings.EqualFold(rec.ShortContextAlternate.Quant.ID, body.QuantID) {
-				chosen = rec.ShortContextAlternate
-				break
+	findChosen := func(solveRes recommend.SolveResponse) *recommend.Recommendation {
+		wantAlt := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantHighIntel32K)
+		for i := range solveRes.Recommendations {
+			rec := &solveRes.Recommendations[i]
+			if wantAlt && rec.ShortContextAlternate != nil && rec.ShortContextAlternate.ModelID == body.ModelID {
+				if body.QuantID == "" || strings.EqualFold(rec.ShortContextAlternate.Quant.ID, body.QuantID) {
+					return rec.ShortContextAlternate
+				}
+			}
+			if rec.ModelID == body.ModelID && (body.QuantID == "" || strings.EqualFold(rec.Quant.ID, body.QuantID)) {
+				if wantAlt && rec.ShortContextAlternate != nil {
+					return rec.ShortContextAlternate
+				}
+				return rec
+			}
+			if rec.ShortContextAlternate != nil && rec.ShortContextAlternate.ModelID == body.ModelID &&
+				(body.QuantID == "" || strings.EqualFold(rec.ShortContextAlternate.Quant.ID, body.QuantID)) {
+				return rec.ShortContextAlternate
 			}
 		}
-		if rec.ModelID == body.ModelID && (body.QuantID == "" || strings.EqualFold(rec.Quant.ID, body.QuantID)) {
-			if wantAlt && rec.ShortContextAlternate != nil {
-				chosen = rec.ShortContextAlternate
-			} else {
-				chosen = rec
-			}
-			break
-		}
-		if rec.ShortContextAlternate != nil && rec.ShortContextAlternate.ModelID == body.ModelID &&
-			(body.QuantID == "" || strings.EqualFold(rec.ShortContextAlternate.Quant.ID, body.QuantID)) {
-			chosen = rec.ShortContextAlternate
-			break
-		}
+		return nil
+	}
+
+	chosen := findChosen(res)
+	if chosen == nil && strings.TrimSpace(body.Engine) != "" {
+		unifiedRes := recommend.Solve(cat, caps, recommend.SolveOptions{
+			IncludeVision: body.IncludeVision,
+			ModelsDir:     modelsDir,
+		})
+		chosen = findChosen(unifiedRes)
 	}
 	if chosen == nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("recommended model %q (quant %q) is not eligible for the selected hardware/engine", body.ModelID, body.QuantID))

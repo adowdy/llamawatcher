@@ -648,9 +648,9 @@ func recommendEngine(caps SystemCapabilities) (eligible []string, recommended, r
 		return eligible, config.EngineStrata, fmt.Sprintf("Large unified memory pool (%.0f GiB) detected — Strata unlocks tiered frontier MoE models (DeepSeek-V4.1-Flash / Qwen Flash-Next) alongside fast Qwen4 daily drivers; llama.cpp is also a strong universal choice.", vramGiB)
 	}
 
-	// 2. NVIDIA RTX 50-series / Blackwell discrete GPU -> Basalt!
-	if target.Blackwell && !caps.UnifiedMemory {
-		return eligible, config.EngineBasalt, fmt.Sprintf("NVIDIA Blackwell GPU (%s, %.0f GiB) detected — Basalt delivers native NVFP4/FP8 kernels for top real-world speed and large context windows; llama.cpp and Strata are also available.", target.Name, vramGiB)
+	// 2. NVIDIA RTX 50-series / Blackwell discrete GPU (16 GB+ where official .basalt packs fit) -> Basalt!
+	if target.Blackwell && !caps.UnifiedMemory && vramGiB >= 14 {
+		return eligible, config.EngineBasalt, fmt.Sprintf("NVIDIA Blackwell GPU (%s, %.0f GiB) detected — Basalt delivers native NVFP4/FP8 kernels for top real-world speed and large context windows.", target.Name, vramGiB)
 	}
 
 	// 3. Lower/Mid VRAM (<=16 GB) paired with High System RAM (>=48 GB) -> Strata with MoE!

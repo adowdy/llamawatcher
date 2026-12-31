@@ -132,6 +132,47 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 			t.Fatalf("8 GB recommendation %s exceeded usable VRAM (%d > %d)", r.ModelID, r.Memory.TotalEstVRAMMiB, caps8.Headroom.UsableVRAMMiB)
 		}
 	}
+
+	// 6. Unified auto mode on 16 GB Blackwell picks Basalt flagship and backfills empty slots cleanly without duplicate models.
+	blackwellTrue := true
+	caps5080 := ApplyOverride(SystemCapabilities{}, HardwareOverride{
+		VRAMGiB:   16,
+		RAMGiB:    32,
+		Vendor:    "nvidia",
+		Blackwell: &blackwellTrue,
+		OSProfile: OSProfileWindowsDesktop,
+	})
+	res5080 := Solve(cat, caps5080, SolveOptions{})
+	if res5080.SelectedEngine != config.EngineBasalt {
+		t.Fatalf("16 GB Blackwell SelectedEngine = %q, want basalt", res5080.SelectedEngine)
+	}
+	if len(res5080.Recommendations) != 3 {
+		t.Fatalf("16 GB Blackwell unified mode expected 3 slots, got %d", len(res5080.Recommendations))
+	}
+	if res5080.Recommendations[0].Engine != config.EngineBasalt {
+		t.Fatalf("16 GB Blackwell flagship expected basalt, got %q", res5080.Recommendations[0].Engine)
+	}
+	seenBase := map[string]bool{}
+	for _, r := range res5080.Recommendations {
+		bk := baseModelKey(r.ModelID)
+		if seenBase[bk] {
+			t.Fatalf("duplicate model across unified slots: %q in %+v", bk, res5080.Recommendations)
+		}
+		seenBase[bk] = true
+	}
+
+	// 7. 12 GB Blackwell falls back cleanly to llama.cpp since no <14 GB official Basalt pack exists yet.
+	caps5070 := ApplyOverride(SystemCapabilities{}, HardwareOverride{
+		VRAMGiB:   12,
+		RAMGiB:    32,
+		Vendor:    "nvidia",
+		Blackwell: &blackwellTrue,
+		OSProfile: OSProfileWindowsDesktop,
+	})
+	res5070 := Solve(cat, caps5070, SolveOptions{})
+	if res5070.SelectedEngine != config.EngineLlamaCpp || len(res5070.Recommendations) == 0 {
+		t.Fatalf("12 GB Blackwell expected llama.cpp recommendations, got engine=%q count=%d", res5070.SelectedEngine, len(res5070.Recommendations))
+	}
 }
 
 func TestCatalogHuggingFaceLinksLive(t *testing.T) {

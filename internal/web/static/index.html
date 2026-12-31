@@ -1863,7 +1863,7 @@
               <div class="pane-top">
                 <div>
                   <div class="pane-title">Recommended for Your PC</div>
-                  <div class="status-meta" style="white-space:normal;">3 curated slots sized to your largest GPU with desktop headroom reserved (<code>parallel: 1</code>, 64K baseline)</div>
+                  <div class="status-meta" style="white-space:normal;">Top 3 configs sized to your largest GPU — engine, quant, and context picked automatically from your hardware profile (<code>parallel: 1</code>, 64K baseline)</div>
                 </div>
                 <div class="pane-actions">
                   <button id="btnRefreshRecs" type="button" class="small">Refresh</button>
@@ -1875,16 +1875,13 @@
               </div>
 
               <div class="rec-controls-row">
-                <div id="recEngineTabs" class="engine-picker" style="flex:1 1 220px;"></div>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                  <select id="recPresetSelect" class="ui-select" style="padding:5px 8px;font-size:12px;" title="Simulate another hardware profile">
-                    <option value="">Detected Hardware</option>
-                  </select>
-                  <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;" title="Reserve VRAM for multimodal vision sidecar (mmproj / dynamic vision)">
-                    <input id="recVisionToggle" type="checkbox" />
-                    <span>+ Vision</span>
-                  </label>
-                </div>
+                <select id="recPresetSelect" class="ui-select" style="flex:1 1 220px;padding:5px 8px;font-size:12px;" title="Simulate another hardware profile">
+                  <option value="">Detected Hardware</option>
+                </select>
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;" title="Reserve VRAM for multimodal vision sidecar (mmproj / dynamic vision)">
+                  <input id="recVisionToggle" type="checkbox" />
+                  <span>+ Vision</span>
+                </label>
               </div>
 
               <div id="recDiskWarn" class="alert warn" style="display:none;"></div>
@@ -3878,12 +3875,13 @@
         const res = data?.result;
         const top = (res?.recommendations || [])[0];
         if (!res || !top) return;
-        const gpuLabel = res.capabilities?.target_gpu?.name || res.capabilities?.vram_tier_label || 'your hardware';
+        const prof = res.profile || {};
+        const gpuLabel = prof.target_gpu?.name || prof.vram_tier_label || 'your hardware';
         const verifiedPill = top.verified_benchmark ? renderSpeedTierBadge(top.verified_benchmark, top.verified_benchmark.avg_gen_tps) : '';
         strip.innerHTML = `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
             <div style="min-width:0;flex:1;">
-              <div><strong>Hardware-sized pick (${escapeHtml(gpuLabel)}):</strong> ${escapeHtml(top.model_name)} <span class="pill">${escapeHtml(top.quant.id)}</span> <span class="pill">${Math.round(top.context_size / 1024)}K</span> ${verifiedPill}</div>
+              <div><strong>Hardware-sized pick (${escapeHtml(gpuLabel)}):</strong> ${escapeHtml(top.model_name)} ${renderEngineBadge(top.engine, true)} <span class="pill">${escapeHtml(top.quant.id)}</span> <span class="pill">${Math.round(top.context_size / 1024)}K</span> ${verifiedPill}</div>
               <div class="status-meta" style="margin-top:2px;white-space:normal;">${escapeHtml(top.memory.summary)} · <code>parallel: 1</code>${top.already_downloaded ? ' · local weights ready ✓' : ''}</div>
             </div>
             <button id="btnUseNewCfgRec" type="button" class="small primary">${top.already_downloaded ? 'Create Hardware-Sized Config' : 'Download &amp; Create'}</button>
@@ -5595,7 +5593,6 @@ tasks:
     }
     const recUiState = {
       data: null,
-      engine: '',
       preset: '',
       includeVision: false,
       slotVariantMode: {}, // slot -> 'baseline' | 'alt32k'
@@ -5603,10 +5600,8 @@ tasks:
 
     function buildRecQueryParams(overrides) {
       const p = new URLSearchParams();
-      const eng = overrides?.engine !== undefined ? overrides.engine : recUiState.engine;
       const preset = overrides?.preset !== undefined ? overrides.preset : recUiState.preset;
       const vis = overrides?.includeVision !== undefined ? overrides.includeVision : recUiState.includeVision;
-      if (eng) p.set('engine', eng);
       if (preset) p.set('preset', preset);
       if (vis) p.set('include_vision', 'true');
       return p.toString();
@@ -5659,6 +5654,7 @@ tasks:
             <div class="status-meta" style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.04em;color:#7dd3fc;">${escapeHtml(slotLabel)}</div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;">
               <strong style="font-size:13.5px;">${escapeHtml(cur.model_name)}</strong>
+              ${renderEngineBadge(cur.engine, true)}
               <span class="pill">${escapeHtml(cur.quant?.id || '')}</span>
               <span class="pill">${Math.round((cur.context_size || 0) / 1024)}K ctx</span>
               <span class="pill">kv:${escapeHtml(cur.kv_dtype || '')}</span>
@@ -5725,19 +5721,18 @@ tasks:
       const payload = recUiState.data;
       const res = payload?.result;
       const banner = el('recHwBanner');
-      const tabs = el('recEngineTabs');
       const list = el('recCardsList');
       const presetSel = el('recPresetSelect');
       const diskWarn = el('recDiskWarn');
-      if (!banner || !tabs || !list || !res) return;
+      if (!banner || !list || !res) return;
 
-      const caps = res.capabilities || {};
+      const caps = res.profile || {};
       const gpuLabel = caps.target_gpu
         ? `${caps.target_gpu.name} (${(caps.target_gpu.total_vram_mib / 1024).toFixed(1)} GiB${caps.multi_gpu_detected ? ' · largest GPU targeted' : ''})`
         : `${caps.vram_tier_label || 'CPU / Shared Memory'}`;
       const ramGiB = ((caps.ram_total_mib || 0) / 1024).toFixed(0);
       const resvGiB = ((caps.headroom?.vram_reserve_mib || 0) / 1024).toFixed(1);
-      const recEng = caps.recommended_engine || 'llama.cpp';
+      const recEng = res.selected_engine || caps.recommended_engine || 'llama.cpp';
       const installed = payload.installed_engines || {};
 
       banner.innerHTML = `
@@ -5747,7 +5742,7 @@ tasks:
             ${caps.simulated ? ' <span class="pill warn">Simulated Preset</span>' : ''}
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <span class="status-meta">Recommended engine:</span>
+            <span class="status-meta">Best engine for this PC:</span>
             ${renderEngineBadge(recEng, true)}
           </div>
         </div>
@@ -5767,26 +5762,13 @@ tasks:
         presetSel.value = recUiState.preset || '';
       }
 
-      // Engine switcher pills
-      const activeEng = res.engine || recEng;
-      tabs.innerHTML = '';
-      for (const engId of ['llama.cpp', 'basalt', 'strata']) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'engine-pill-btn' + (engId === activeEng ? ' active' : '');
-        const star = engId === recEng ? ' ★' : '';
-        const readyDot = installed[engId] ? '' : ' (not installed)';
-        btn.textContent = `${engineDisplayLabel(engId)}${star}${readyDot}`;
-        btn.onclick = () => {
-          recUiState.engine = engId;
-          loadRecommendations(true);
-        };
-        tabs.appendChild(btn);
-      }
-
+      const recs = res.recommendations || [];
       if (diskWarn) {
-        if (!installed[activeEng]) {
-          diskWarn.textContent = `${engineDisplayLabel(activeEng)} runtime is not installed yet — pull it from Engine Manager on the left before launching.`;
+        const neededEngines = Array.from(new Set(recs.length > 0 ? recs.map((r) => r.engine).filter(Boolean) : [recEng]));
+        const missingEngines = neededEngines.filter((engId) => !installed[engId]);
+        if (missingEngines.length > 0) {
+          const names = missingEngines.map((e) => engineDisplayLabel(e)).join(' / ');
+          diskWarn.textContent = `${names} runtime is not installed yet — pull it from Engine Manager on the left before launching.`;
           diskWarn.style.display = 'block';
         } else {
           diskWarn.style.display = 'none';
@@ -5794,9 +5776,8 @@ tasks:
       }
 
       list.innerHTML = '';
-      const recs = res.recommendations || [];
       if (recs.length === 0) {
-        const reason = (res.notes || []).join(' ') || `No curated ${engineDisplayLabel(activeEng)} models fit this hardware profile.`;
+        const reason = res.engine_notice || `No curated models fit this hardware profile.`;
         list.innerHTML = `<div class="alert warn">${escapeHtml(reason)}</div>`;
       } else {
         for (const rec of recs) {
@@ -5834,9 +5815,6 @@ tasks:
         const qs = buildRecQueryParams();
         const data = await api('/api/recommendations' + (qs ? '?' + qs : ''));
         recUiState.data = data;
-        if (!recUiState.engine && data?.result?.engine) {
-          recUiState.engine = data.result.engine;
-        }
         renderRecommendationsPanel();
       } catch (e) {
         const list = el('recCardsList');
@@ -5848,7 +5826,7 @@ tasks:
     if (el('recPresetSelect')) {
       el('recPresetSelect').onchange = () => {
         recUiState.preset = el('recPresetSelect').value || '';
-        recUiState.engine = ''; // let recommended engine adapt to selected preset
+        recUiState.slotVariantMode = {};
         loadRecommendations(true);
       };
     }
@@ -6083,10 +6061,10 @@ tasks:
       try {
         const data = await api('/api/recommendations');
         const res = data?.result;
-        const caps = res?.capabilities || {};
+        const caps = res?.profile || {};
         const gpuLabel = caps.target_gpu ? `${caps.target_gpu.name} (${(caps.target_gpu.total_vram_mib / 1024).toFixed(1)} GiB)` : (caps.vram_tier_label || 'CPU');
         sumEl.innerHTML = `
-          <div><strong>Target Hardware:</strong> ${escapeHtml(gpuLabel)} · ${((caps.ram_total_mib || 0) / 1024).toFixed(0)} GiB RAM · Recommended: ${renderEngineBadge(caps.recommended_engine || 'llama.cpp', true)}</div>
+          <div><strong>Target Hardware:</strong> ${escapeHtml(gpuLabel)} · ${((caps.ram_total_mib || 0) / 1024).toFixed(0)} GiB RAM · Best engine: ${renderEngineBadge(res?.selected_engine || caps.recommended_engine || 'llama.cpp', true)}</div>
           <div class="status-meta" style="white-space:normal;">${escapeHtml(caps.recommended_engine_reason || '')}</div>
         `;
         const recs = res?.recommendations || [];
