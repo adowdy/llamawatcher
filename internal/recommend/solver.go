@@ -17,9 +17,11 @@ const (
 	SlotIntelligence        = "intelligence"
 	SlotContext             = "context"
 	SlotSpeed               = "speed"
+	SlotSubagent            = "subagent"
 	VariantBaseline64K      = "baseline_64k"
 	VariantHighIntel32K     = "high_intelligence_32k"
 	VariantFloor32K         = "floor_32k"
+	VariantSubagent32K      = "subagent_32k"
 	BaselineMinContext      = 65536
 	HighContextTarget       = 131072
 	FloorMinContext         = 32768
@@ -81,6 +83,8 @@ type Recommendation struct {
 	YAML                  string             `json:"yaml"`
 	VerifiedBenchmark     *VerifiedBenchmark `json:"verified_benchmark,omitempty"`
 	ShortContextAlternate *Recommendation    `json:"short_context_alternate,omitempty"`
+	CoResidentWithSlot1   bool               `json:"co_resident_with_slot1,omitempty"`
+	CoResidentSummary     string             `json:"co_resident_summary,omitempty"`
 }
 
 // SolveResponse bundles the detected hardware profile, engine recommendation, and up to 3 curated slots.
@@ -217,6 +221,13 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 		resp.Recommendations[lastIdx].VariantIntent = fmt.Sprintf("Combines %dK context with peak MoE prefill/decode speed at minimal intelligence sacrifice (parallel: 1).", slot2.ContextSize/1024)
 	}
 
+	// Slot 4: Best Subagent (32K scoped orchestration worker).
+	// Designed to pair synergistically with Slot 1 (co-resident in VRAM when headroom allows) OR run standalone
+	// alongside a frontier cloud planner to keep discrete tool/file/JSON tasks fast and out of planner context.
+	if sub, ok4 := pickBestSubagent(candidatePool, caps, opts, slot1, ok1, port); ok4 {
+		resp.Recommendations = append(resp.Recommendations, sub)
+	}
+
 	return resp
 }
 
@@ -316,6 +327,162 @@ func pickStronger32KAlternate(pool []CatalogModel, baseline Recommendation, caps
 		return Recommendation{}, false
 	}
 	return best.rec, true
+}
+
+func pickBestSubagent(pool []CatalogModel, caps SystemCapabilities, opts SolveOptions, slot1 Recommendation, hasSlot1 bool, port int) (Recommendation, bool) {
+	excludeModels := map[string]bool{}
+	excludeBase := map[string]bool{}
+	if hasSlot1 {
+		excludeModels[slot1.ModelID] = true
+		excludeBase[baseModelKey(slot1.ModelID)] = true
+	}
+
+	usableVRAM := caps.Headroom.UsableVRAMMiB
+	usableRAM := caps.Headroom.UsableRAMMiB
+	if caps.UnifiedMemory {
+		if usableVRAM <= 0 {
+			usableVRAM = usableRAM
+		}
+		usableRAM = usableVRAM
+	}
+
+	// Pass 1: Synergistic co-residency alongside Slot 1 (if >=4.3 GiB usable VRAM remains after Slot 1).
+	if hasSlot1 && usableVRAM > 0 {
+		remVRAM := usableVRAM - slot1.Memory.TotalEstVRAMMiB
+		remRAM := usableRAM - slot1.Memory.EstRAMMiB
+		if caps.UnifiedMemory {
+			remRAM = remVRAM
+		}
+		if remVRAM >= 4400 && (caps.UnifiedMemory || remRAM >= 1024) {
+			coCaps := caps
+			coCaps.Headroom.UsableVRAMMiB = remVRAM
+			coCaps.Headroom.UsableRAMMiB = remRAM
+			if sub, ok := pickSubagentCandidate(pool, coCaps, opts, excludeModels, excludeBase, true); ok {
+				// Restore full-host usable budget in MemoryBreakdown so VRAM bar reflects actual host utilization cleanly.
+				sub.Memory.UsableVRAMMiB = usableVRAM
+				sub.Memory.VRAMHeadroomMiB = usableVRAM - sub.Memory.TotalEstVRAMMiB
+				sub.Memory.UsableRAMMiB = usableRAM
+				sub.Memory.Summary = fmt.Sprintf("Est. %.1f / %.1f GiB usable VRAM (32K subagent, %s KV; %.1f GiB combined w/ Slot 1)",
+					float64(sub.Memory.TotalEstVRAMMiB)/1024.0, float64(usableVRAM)/1024.0, sub.KVDtype,
+					float64(slot1.Memory.TotalEstVRAMMiB+sub.Memory.TotalEstVRAMMiB)/1024.0)
+				sub.CoResidentWithSlot1 = true
+				sub.CoResidentSummary = fmt.Sprintf("Co-resident with Slot 1 (%s): %.1f + %.1f = %.1f / %.1f GiB VRAM — run simultaneously on a second port (e.g. :8083) or standalone.",
+					slot1.ModelName,
+					float64(slot1.Memory.TotalEstVRAMMiB)/1024.0,
+					float64(sub.Memory.TotalEstVRAMMiB)/1024.0,
+					float64(slot1.Memory.TotalEstVRAMMiB+sub.Memory.TotalEstVRAMMiB)/1024.0,
+					float64(usableVRAM)/1024.0)
+				finalizeSubagentRecommendation(&sub, caps, opts.RuntimeDir, port)
+				return sub, true
+			}
+		}
+	}
+
+	// Pass 2: Standalone / cloud-paired 32K subagent (on 8–16 GB rigs where Slot 1 fills most of VRAM).
+	sub, ok := pickSubagentCandidate(pool, caps, opts, excludeModels, excludeBase, false)
+	if !ok {
+		return Recommendation{}, false
+	}
+	sub.CoResidentWithSlot1 = false
+	sub.CoResidentSummary = "Standalone / cloud-paired 32K worker — pair with a frontier cloud planner or hot-swap via LlamaWatcher's /v1 router (too tight to co-reside alongside Slot 1 on this VRAM tier)."
+	finalizeSubagentRecommendation(&sub, caps, opts.RuntimeDir, port)
+	return sub, true
+}
+
+func pickSubagentCandidate(pool []CatalogModel, budgetCaps SystemCapabilities, opts SolveOptions, excludeModels, excludeBase map[string]bool, coResident bool) (Recommendation, bool) {
+	var best *scoredCandidate
+	for _, m := range pool {
+		if excludeModels[m.ID] || excludeBase[baseModelKey(m.ID)] {
+			continue
+		}
+		// Heavy dense models (>14B active) are Planner-class, not fast lightweight subagent workers.
+		if m.Architecture == "dense" && m.ActiveParamsB > 14.0 {
+			continue
+		}
+		for _, q := range m.Quants {
+			// Enforce 32K scoped context window for fast, low-clutter subagent execution.
+			cand, ok := evaluateCandidate(m, q, budgetCaps, opts, FloorMinContext, FloorMinContext)
+			if !ok {
+				continue
+			}
+			// In co-resident mode, require 100% VRAM residency (or unified memory) so the subagent does not
+			// contend for PCIe/host RAM bandwidth while Slot 1 is loaded.
+			if coResident && !cand.Memory.FitsInVRAM && !budgetCaps.UnifiedMemory {
+				continue
+			}
+			sc := rankForSubagent(m, q, cand, budgetCaps, coResident)
+			if best == nil || sc > best.score {
+				cp := cand
+				best = &scoredCandidate{rec: cp, score: sc}
+			}
+		}
+	}
+	if best == nil {
+		return Recommendation{}, false
+	}
+	return best.rec, true
+}
+
+func finalizeSubagentRecommendation(sub *Recommendation, caps SystemCapabilities, runtimeDir string, port int) {
+	sub.Slot = SlotSubagent
+	sub.SlotTitle = "Slot 4 · Best Subagent (32K)"
+	sub.Variant = VariantSubagent32K
+	sub.VariantLabel = "32K Orchestration Subagent"
+	sub.VariantIntent = "Fast, reliable 32K worker for discrete subagent tasks (file scans, JSON extraction, focused edits) to keep context clutter out of your planner."
+	sub.SuggestedConfigID = config.SlugifyID(fmt.Sprintf("%s-%s-%s-subagent-32k", sub.Engine, sub.ModelName, sub.Quant.ID))
+	sub.SuggestedConfigName = fmt.Sprintf("%s (%s · Subagent 32K)", sub.ModelName, sub.Quant.ID)
+	sub.FitRationale = fmt.Sprintf("Scoped to 32K context (%s) for low-latency discrete subagent tasks. %s", sub.KVDtype, sub.CoResidentSummary)
+	sub.YAML = RenderRecommendedYAML(*sub, caps, runtimeDir, port)
+}
+
+func rankForSubagent(m CatalogModel, q QuantOption, rec Recommendation, caps SystemCapabilities, coResident bool) float64 {
+	activeB := m.ActiveParamsB
+	if activeB <= 0 {
+		activeB = 8.0
+	}
+	// Balance reliability ("just smart enough for clean tool/JSON execution") with high throughput & compact footprint.
+	score := float64(m.IntelligenceTier) * 520.0
+	score += (900.0 / math.Max(activeB, 3.0)) * 1.8
+	score += engineSpeedBonus(m, caps) + quantHardwareAdjustment(m, q, caps)
+
+	// Avoid <=2.5B ultra-light models for orchestration unless nothing more reliable fits.
+	if activeB <= 2.5 {
+		score -= 700.0
+	}
+
+	if rec.Memory.FitsInVRAM {
+		score += 240.0
+		if coResident {
+			score += 120.0
+		}
+	} else if rec.Memory.UsesRAMOffload {
+		score -= 220.0
+	}
+
+	// Ground subagent reliability directly in our calibrated benchmark results whenever available:
+	// reward clean IQ/efficiency/speed and penalize schema/loop failures that break tool-calling harnesses.
+	if rec.VerifiedBenchmark != nil {
+		vb := rec.VerifiedBenchmark
+		score += vb.Intelligence * 9.0
+		score += vb.Efficiency * 150.0
+		score += math.Min(vb.AvgGenTPS, 600.0) * 0.45
+		for _, fl := range vb.Flags {
+			switch strings.ToUpper(fl) {
+			case "SCHEMA_ERROR":
+				score -= 160.0
+			case "LOOP":
+				score -= 240.0
+			case "OVERTHINK":
+				score -= 80.0
+			}
+		}
+	}
+
+	if q.Q4SweetSpot {
+		score += 80.0
+	}
+	score += float64(q.QualityRank) * 2.0
+	return score
 }
 
 // isMeaningfullyFasterSpeedSlot checks the "if applicable" rule for Slot 3:

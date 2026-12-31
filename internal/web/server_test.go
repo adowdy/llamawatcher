@@ -1429,4 +1429,23 @@ func TestUnifiedRecommendationsUIHasNoEngineTabs(t *testing.T) {
 	if !strings.Contains(html, "res.profile") || !strings.Contains(html, "res.selected_engine") {
 		t.Fatal("expected UI to read res.profile and res.selected_engine from /api/recommendations")
 	}
+	if !strings.Contains(html, "Co-resident w/ Slot 1") || !strings.Contains(html, "Best Subagent") {
+		t.Fatal("expected UI to render Slot 4 Best Subagent and co-residency synergy pill")
+	}
+
+	// Verify creating Slot 4 (subagent_32k) produces a 32K subagent config cleanly even when the same model appears in Slot 2 at 64K.
+	subRec := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/recommendations/create-config", map[string]any{
+		"model_id":            "llamacpp-gemma4-e4b",
+		"quant_id":            "UD-Q4_K_XL",
+		"engine":              "llama.cpp",
+		"variant":             "subagent_32k",
+		"preset":              "win-8gb-16ram",
+		"download_if_missing": false,
+	})
+	if subRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/recommendations/create-config (subagent_32k) status=%d body=%s", subRec.Code, subRec.Body.String())
+	}
+	if !strings.Contains(subRec.Body.String(), "32768") || !strings.Contains(subRec.Body.String(), "subagent") {
+		t.Fatalf("expected 32K subagent config created, got: %s", subRec.Body.String())
+	}
 }

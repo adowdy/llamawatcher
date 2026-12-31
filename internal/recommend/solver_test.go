@@ -82,20 +82,20 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 		}
 	}
 
-	// 1. RTX 5090 (32 GB / 32 GB) settles on Basalt: Dense Glimmer NVFP4 (Slot 1) + Qwen4-35B NVFP4 256K & Peak Speed (Slot 2),
-	//    with no slow RAM-thrashing 120B model and no slower filler Slot 3.
+	// 1. RTX 5090 (32 GB / 32 GB) picks Basalt for Slots 1 & 2 (Dense Glimmer NVFP4 + Qwen4-35B NVFP4 256K & Peak Speed)
+	//    plus a Co-Resident 32K Subagent (Slot 4) fitting cleanly inside remaining VRAM alongside Slot 1.
 	caps5090 := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: "win-32gb-5090"})
 	res5090 := Solve(cat, caps5090, SolveOptions{})
 	if res5090.SelectedEngine != config.EngineBasalt {
 		t.Fatalf("5090 SelectedEngine = %q, want basalt", res5090.SelectedEngine)
 	}
-	if len(res5090.Recommendations) < 2 {
-		t.Fatalf("5090 expected >=2 Basalt slots, got %d", len(res5090.Recommendations))
+	if len(res5090.Recommendations) < 3 {
+		t.Fatalf("5090 expected >=3 slots (Slots 1, 2 + Slot 4 Subagent), got %d", len(res5090.Recommendations))
+	}
+	if res5090.Recommendations[0].Engine != config.EngineBasalt || res5090.Recommendations[1].Engine != config.EngineBasalt {
+		t.Fatalf("5090 Slots 1 & 2 expected Basalt, got [%s, %s]", res5090.Recommendations[0].Engine, res5090.Recommendations[1].Engine)
 	}
 	for _, r := range res5090.Recommendations {
-		if r.Engine != config.EngineBasalt {
-			t.Fatalf("5090 expected Basalt across all slots, got %q for %s", r.Engine, r.ModelID)
-		}
 		if strings.Contains(r.ModelID, "flash-next") {
 			t.Fatalf("32/32 RTX 5090 must not recommend RAM-thrashing 120B flash-next")
 		}
@@ -103,6 +103,14 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	if res5090.Recommendations[0].ModelID != "basalt-muse-glimmer-1.5-30b" || res5090.Recommendations[1].ModelID != "basalt-qwen4-35b-a3b" {
 		t.Fatalf("5090 slots = [%s, %s], want [basalt-muse-glimmer-1.5-30b, basalt-qwen4-35b-a3b]",
 			res5090.Recommendations[0].ModelID, res5090.Recommendations[1].ModelID)
+	}
+	sub5090 := res5090.Recommendations[len(res5090.Recommendations)-1]
+	if sub5090.Slot != SlotSubagent || sub5090.ContextSize != FloorMinContext || !sub5090.CoResidentWithSlot1 {
+		t.Fatalf("5090 Slot 4 expected co-resident 32K subagent, got %+v", sub5090)
+	}
+	if res5090.Recommendations[0].Memory.TotalEstVRAMMiB+sub5090.Memory.TotalEstVRAMMiB > caps5090.Headroom.UsableVRAMMiB {
+		t.Fatalf("5090 Slot 1 + Slot 4 exceeded usable VRAM: %d + %d > %d",
+			res5090.Recommendations[0].Memory.TotalEstVRAMMiB, sub5090.Memory.TotalEstVRAMMiB, caps5090.Headroom.UsableVRAMMiB)
 	}
 
 	// 2. 24 GB VRAM + 64 GB RAM (Headless Linux): engine-agnostic competition gives dense Muse-Glimmer (llama.cpp UD-Q4_K_XL, 256K)
@@ -127,6 +135,13 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	}
 	if !hasGlimmerLlama || !hasQwenStrata {
 		t.Fatalf("24/64 expected both dense Glimmer (llama.cpp UD-Q4_K_XL) and Qwen4 MoE (Strata), got %+v", res24x64.Recommendations)
+	}
+	sub24x64 := res24x64.Recommendations[len(res24x64.Recommendations)-1]
+	if sub24x64.Slot != SlotSubagent || sub24x64.ContextSize != FloorMinContext || !sub24x64.CoResidentWithSlot1 {
+		t.Fatalf("24/64 Slot 4 expected co-resident 32K subagent, got %+v", sub24x64)
+	}
+	if res24x64.Recommendations[0].Memory.TotalEstVRAMMiB+sub24x64.Memory.TotalEstVRAMMiB > caps24x64.Headroom.UsableVRAMMiB {
+		t.Fatalf("24/64 Slot 1 + Slot 4 exceeded usable VRAM")
 	}
 
 	// 3. 16 GB VRAM + 64 GB RAM pairs dense Glimmer (llama.cpp IQ3_XXS) with Strata Qwen4-35B Compact (128K)!
@@ -192,6 +207,13 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	}
 	seenBase := map[string]bool{}
 	for _, r := range res5080.Recommendations {
+		if r.Slot == SlotSubagent {
+			// Slot 4 is intentionally allowed to re-tune a non-Slot-1 model to 32K for orchestration.
+			if baseModelKey(r.ModelID) == baseModelKey(res5080.Recommendations[0].ModelID) {
+				t.Fatalf("Slot 4 subagent must be distinct from Slot 1 planner: %q", r.ModelID)
+			}
+			continue
+		}
 		bk := baseModelKey(r.ModelID)
 		if seenBase[bk] {
 			t.Fatalf("duplicate model across unified slots: %q in %+v", bk, res5080.Recommendations)

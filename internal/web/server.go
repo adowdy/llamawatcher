@@ -614,14 +614,24 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 			modelsDir = md
 		}
 	}
-	res := recommend.Solve(cat, caps, recommend.SolveOptions{
-		Engine:        strings.TrimSpace(body.Engine),
+	unifiedRes := recommend.Solve(cat, caps, recommend.SolveOptions{
 		IncludeVision: body.IncludeVision,
 		ModelsDir:     modelsDir,
 	})
 
 	findChosen := func(solveRes recommend.SolveResponse) *recommend.Recommendation {
 		wantAlt := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantHighIntel32K)
+		wantSubagent := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantSubagent32K)
+		if wantSubagent {
+			for i := range solveRes.Recommendations {
+				rec := &solveRes.Recommendations[i]
+				if rec.Slot == recommend.SlotSubagent && rec.ModelID == body.ModelID &&
+					(body.QuantID == "" || strings.EqualFold(rec.Quant.ID, body.QuantID)) {
+					return rec
+				}
+			}
+			return nil
+		}
 		for i := range solveRes.Recommendations {
 			rec := &solveRes.Recommendations[i]
 			if wantAlt && rec.ShortContextAlternate != nil && rec.ShortContextAlternate.ModelID == body.ModelID {
@@ -643,13 +653,14 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 		return nil
 	}
 
-	chosen := findChosen(res)
+	chosen := findChosen(unifiedRes)
 	if chosen == nil && strings.TrimSpace(body.Engine) != "" {
-		unifiedRes := recommend.Solve(cat, caps, recommend.SolveOptions{
+		engRes := recommend.Solve(cat, caps, recommend.SolveOptions{
+			Engine:        strings.TrimSpace(body.Engine),
 			IncludeVision: body.IncludeVision,
 			ModelsDir:     modelsDir,
 		})
-		chosen = findChosen(unifiedRes)
+		chosen = findChosen(engRes)
 	}
 	if chosen == nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("recommended model %q (quant %q) is not eligible for the selected hardware/engine", body.ModelID, body.QuantID))
