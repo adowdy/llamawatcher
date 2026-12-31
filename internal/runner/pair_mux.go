@@ -21,16 +21,19 @@ import (
 )
 
 type pairBackendConfig struct {
-	Alias      string
-	Engine     string
-	BaseURL    string
-	HealthURL  string
-	ModelHint  string
+	Alias                 string
+	Engine                string
+	BaseURL               string
+	HealthURL             string
+	ModelHint             string
+	ReasoningEffort       string
+	ReasoningBudgetTokens int
 }
 
 type pairMuxServer struct {
 	bindAddr       string
 	expectedAPIKey string
+	sharedWeights  bool
 	planner        pairBackendConfig
 	subagent       pairBackendConfig
 
@@ -99,13 +102,21 @@ func startPairMux(bindHost string, bindPort int, expectedAPIKey string, planner,
 		return p
 	}
 
+	shared := strings.EqualFold(strings.TrimRight(planner.BaseURL, "/"), strings.TrimRight(subagent.BaseURL, "/"))
+	pProxy := makeProxy(pURL)
+	sProxy := pProxy
+	if !shared {
+		sProxy = makeProxy(sURL)
+	}
+
 	pm := &pairMuxServer{
 		bindAddr:       ln.Addr().String(),
 		expectedAPIKey: strings.TrimSpace(expectedAPIKey),
+		sharedWeights:  shared,
 		planner:        planner,
 		subagent:       subagent,
-		plannerProxy:   makeProxy(pURL),
-		subagentProxy:  makeProxy(sURL),
+		plannerProxy:   pProxy,
+		subagentProxy:  sProxy,
 		probeClient:    &http.Client{Timeout: 2 * time.Second},
 		ln:             ln,
 	}
@@ -145,7 +156,10 @@ func (pm *pairMuxServer) SetHealth(plannerReady, subagentReady bool) {
 
 func (pm *pairMuxServer) RefreshModels(ctx context.Context) {
 	pID := pm.fetchFirstUpstreamModel(ctx, pm.planner.BaseURL)
-	sID := pm.fetchFirstUpstreamModel(ctx, pm.subagent.BaseURL)
+	sID := pID
+	if !pm.sharedWeights {
+		sID = pm.fetchFirstUpstreamModel(ctx, pm.subagent.BaseURL)
+	}
 	pm.mu.Lock()
 	if pID != "" {
 		pm.plannerUpstreamID = pID
@@ -242,21 +256,29 @@ func (pm *pairMuxServer) handleHealth(w http.ResponseWriter) {
 		status = http.StatusServiceUnavailable
 		label = "loading"
 	}
+	mode := "dual_model"
+	if pm.sharedWeights {
+		mode = "shared_weights"
+	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status": label,
-		"pair":   true,
+		"status":         label,
+		"pair":           true,
+		"shared_weights": pm.sharedWeights,
+		"mode":           mode,
 		"planner": map[string]any{
-			"alias":          pm.planner.Alias,
-			"engine":         pm.planner.Engine,
-			"ready":          pReady,
-			"upstream_model": pID,
+			"alias":            pm.planner.Alias,
+			"engine":           pm.planner.Engine,
+			"ready":            pReady,
+			"upstream_model":   pID,
+			"reasoning_effort": pm.planner.ReasoningEffort,
 		},
 		"subagent": map[string]any{
-			"alias":          pm.subagent.Alias,
-			"engine":         pm.subagent.Engine,
-			"ready":          sReady,
-			"upstream_model": sID,
+			"alias":            pm.subagent.Alias,
+			"engine":           pm.subagent.Engine,
+			"ready":            sReady,
+			"upstream_model":   sID,
+			"reasoning_effort": pm.subagent.ReasoningEffort,
 		},
 	})
 }
@@ -274,7 +296,7 @@ func (pm *pairMuxServer) handleModels(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().Unix()
 	seen := map[string]bool{}
 	var data []map[string]any
-	addEntry := func(id, ownedBy, role, upstream string) {
+	addEntry := func(id, ownedBy, role, upstream, effort string) {
 		id = strings.TrimSpace(id)
 		if id == "" || seen[strings.ToLower(id)] {
 			return
@@ -287,19 +309,25 @@ func (pm *pairMuxServer) handleModels(w http.ResponseWriter, r *http.Request) {
 			"owned_by":          ownedBy,
 			"llamawatcher_role": role,
 		}
+		if pm.sharedWeights {
+			entry["llamawatcher_mode"] = "shared_weights"
+		}
+		if effort != "" {
+			entry["reasoning_effort"] = effort
+		}
 		if upstream != "" {
 			entry["upstream_model"] = upstream
 		}
 		data = append(data, entry)
 	}
 
-	addEntry(pm.planner.Alias, pm.planner.Engine, "planner", pUp)
-	addEntry(pm.subagent.Alias, pm.subagent.Engine, "subagent", sUp)
+	addEntry(pm.planner.Alias, pm.planner.Engine, "planner", pUp, pm.planner.ReasoningEffort)
+	addEntry(pm.subagent.Alias, pm.subagent.Engine, "subagent", sUp, pm.subagent.ReasoningEffort)
 	if pUp != "" {
-		addEntry(pUp, pm.planner.Engine, "planner", pUp)
+		addEntry(pUp, pm.planner.Engine, "planner", pUp, pm.planner.ReasoningEffort)
 	}
-	if sUp != "" {
-		addEntry(sUp, pm.subagent.Engine, "subagent", sUp)
+	if sUp != "" && !pm.sharedWeights {
+		addEntry(sUp, pm.subagent.Engine, "subagent", sUp, pm.subagent.ReasoningEffort)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -330,11 +358,20 @@ func (pm *pairMuxServer) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	useSubagent, targetUpstreamID := pm.routeTarget(reqModel)
+	selectedCfg := pm.planner
+	if useSubagent {
+		selectedCfg = pm.subagent
+	}
 
 	// Rewrite alias/fallback model name to the chosen backend's served upstream ID when known,
-	// preserving every other JSON field untouched so strict engines (Basalt/Strata) accept aliases seamlessly.
-	if len(bodyBytes) > 0 && targetUpstreamID != "" && !strings.EqualFold(reqModel, targetUpstreamID) {
-		if rewritten, ok := rewriteJSONModelField(bodyBytes, targetUpstreamID); ok {
+	// and apply per-alias reasoning profile overrides (e.g. subagent reasoning_effort: low/none
+	// for Shared-Weights parallel: 2 configs) without clobbering caller-specified fields.
+	if len(bodyBytes) > 0 {
+		newModel := ""
+		if targetUpstreamID != "" && !strings.EqualFold(reqModel, targetUpstreamID) {
+			newModel = targetUpstreamID
+		}
+		if rewritten, ok := rewriteProxyRequestJSON(bodyBytes, newModel, selectedCfg.Engine, r.URL.Path, selectedCfg.ReasoningEffort, selectedCfg.ReasoningBudgetTokens); ok {
 			bodyBytes = rewritten
 		}
 	}
@@ -368,8 +405,8 @@ func (pm *pairMuxServer) routeTarget(requestedModel string) (useSubagent bool, u
 		subUpLow := strings.ToLower(strings.TrimSpace(sUp))
 
 		if (subAlias != "" && (req == subAlias || strings.HasPrefix(req, subAlias+":") || strings.HasPrefix(req, subAlias+"/"))) ||
-			(subUpLow != "" && req == subUpLow) ||
-			(subStem != "" && req == subStem) {
+			(!pm.sharedWeights && subUpLow != "" && req == subUpLow) ||
+			(!pm.sharedWeights && subStem != "" && req == subStem) {
 			return true, sUp
 		}
 	}
@@ -382,16 +419,78 @@ func modelFileStem(modelPath string) string {
 	return strings.TrimSuffix(base, ext)
 }
 
-func rewriteJSONModelField(raw []byte, newModel string) ([]byte, bool) {
+func rewriteProxyRequestJSON(raw []byte, newModel, engine, urlPath, reasoningEffort string, reasoningBudget int) ([]byte, bool) {
+	effort := strings.TrimSpace(reasoningEffort)
+	if newModel == "" && effort == "" && reasoningBudget <= 0 {
+		return nil, false
+	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return nil, false
 	}
-	encoded, err := json.Marshal(newModel)
-	if err != nil {
+	changed := false
+	if newModel != "" {
+		if encoded, err := json.Marshal(newModel); err == nil {
+			obj["model"] = json.RawMessage(encoded)
+			changed = true
+		}
+	}
+	isResponsesAPI := strings.HasSuffix(strings.TrimRight(urlPath, "/"), "/responses")
+	if effort != "" {
+		if isResponsesAPI {
+			if _, hasReasoning := obj["reasoning"]; !hasReasoning {
+				if encoded, err := json.Marshal(map[string]any{"effort": effort}); err == nil {
+					obj["reasoning"] = json.RawMessage(encoded)
+					changed = true
+				}
+			}
+		} else {
+			if _, hasEffort := obj["reasoning_effort"]; !hasEffort {
+				if encoded, err := json.Marshal(effort); err == nil {
+					obj["reasoning_effort"] = json.RawMessage(encoded)
+					changed = true
+				}
+			}
+			// llama.cpp reads per-request reasoning controls via chat_template_kwargs as well.
+			if strings.EqualFold(engine, "llama.cpp") {
+				var kwargs map[string]any
+				if existing, ok := obj["chat_template_kwargs"]; ok {
+					_ = json.Unmarshal(existing, &kwargs)
+				}
+				if kwargs == nil {
+					kwargs = map[string]any{}
+				}
+				kwChanged := false
+				if _, exists := kwargs["reasoning_effort"]; !exists {
+					kwargs["reasoning_effort"] = effort
+					kwChanged = true
+				}
+				if strings.EqualFold(effort, "none") {
+					if _, exists := kwargs["enable_thinking"]; !exists {
+						kwargs["enable_thinking"] = false
+						kwChanged = true
+					}
+				}
+				if kwChanged {
+					if encoded, err := json.Marshal(kwargs); err == nil {
+						obj["chat_template_kwargs"] = json.RawMessage(encoded)
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	if reasoningBudget > 0 && !isResponsesAPI {
+		if _, hasBudget := obj["reasoning_budget_tokens"]; !hasBudget {
+			if encoded, err := json.Marshal(reasoningBudget); err == nil {
+				obj["reasoning_budget_tokens"] = json.RawMessage(encoded)
+				changed = true
+			}
+		}
+	}
+	if !changed {
 		return nil, false
 	}
-	obj["model"] = json.RawMessage(encoded)
 	out, err := json.Marshal(obj)
 	if err != nil {
 		return nil, false

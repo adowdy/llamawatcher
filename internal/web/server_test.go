@@ -1449,7 +1449,23 @@ func TestUnifiedRecommendationsUIHasNoEngineTabs(t *testing.T) {
 		t.Fatalf("expected 32K subagent config created, got: %s", subRec.Body.String())
 	}
 
-	// Verify creating Slot 5 (pair) on RTX 5090 creates ONE managed Pair RunConfig YAML with companion: block!
+	// Verify creating Slot 5 (shared_pair) on RTX 5090 creates ONE Shared-Weights P2 config with subagent_profile!
+	sharedRec := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/recommendations/create-config", map[string]any{
+		"model_id":            "basalt-muse-glimmer-1.5-30b",
+		"quant_id":            "NVFP4",
+		"engine":              "basalt",
+		"variant":             "shared_pair",
+		"preset":              "win-32gb-5090",
+		"download_if_missing": false,
+	})
+	if sharedRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/recommendations/create-config (shared_pair) status=%d body=%s", sharedRec.Code, sharedRec.Body.String())
+	}
+	if !strings.Contains(sharedRec.Body.String(), `"shared_weights":true`) || !strings.Contains(sharedRec.Body.String(), `"subagent_profile":`) {
+		t.Fatalf("expected shared_weights pair config with subagent_profile, got: %s", sharedRec.Body.String())
+	}
+
+	// Verify creating Slot 6 (pair) on RTX 5090 creates ONE managed Pair RunConfig YAML with companion: block!
 	pairRec := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/recommendations/create-config", map[string]any{
 		"model_id":            "basalt-muse-glimmer-1.5-30b",
 		"quant_id":            "NVFP4",
@@ -1479,12 +1495,14 @@ func TestMultiFolderModelLibraryAndStarterInLibraryAPIs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Place Glimmer NVFP4 + Glimmer GSQ-RCO IQ3_XXS + both Quick Smoke-Test models across primary and extra folders.
+	// Place Glimmer NVFP4 + Gemma 4 12B / E4B + both Quick Smoke-Test models across primary and extra folders.
 	glimmerPath := filepath.Join(extraDir, "Muse-Glimmer-1.5-30B-NVFP4.basalt")
-	iq3Path := filepath.Join(extraDir, "Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf")
+	gemma12bPath := filepath.Join(extraDir, "gemma-4-12b-it-UD-Q4_K_XL.gguf")
+	gemma12bQ5Path := filepath.Join(extraDir, "gemma-4-12b-it-UD-Q5_K_XL.gguf")
+	e4bPath := filepath.Join(extraDir, "gemma-4-E4B-it-UD-Q4_K_XL.gguf")
 	smokeQwen := filepath.Join(extraDir, "qwen2.5-0.5b-instruct-q4_k_m.gguf")
 	smokeGemma := filepath.Join(primaryDir, "Gemma-4-12B-it-F8.basalt")
-	for _, p := range []string{glimmerPath, iq3Path, smokeQwen, smokeGemma} {
+	for _, p := range []string{glimmerPath, gemma12bPath, gemma12bQ5Path, e4bPath, smokeQwen, smokeGemma} {
 		if err := os.WriteFile(p, []byte("weights"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1520,8 +1538,8 @@ func TestMultiFolderModelLibraryAndStarterInLibraryAPIs(t *testing.T) {
 	if err := json.Unmarshal(mdlRec.Body.Bytes(), &mdlPayload); err != nil {
 		t.Fatalf("decode /api/models: %v", err)
 	}
-	if len(mdlPayload.ExtraModelsDirs) != 1 || len(mdlPayload.Local) != 4 {
-		t.Fatalf("expected 1 extra dir and 4 local models across folders, got dirs=%v count=%d", mdlPayload.ExtraModelsDirs, len(mdlPayload.Local))
+	if len(mdlPayload.ExtraModelsDirs) != 1 || len(mdlPayload.Local) != 6 {
+		t.Fatalf("expected 1 extra dir and 6 local models across folders, got dirs=%v count=%d", mdlPayload.ExtraModelsDirs, len(mdlPayload.Local))
 	}
 	if len(mdlPayload.StarterModels) < 2 {
 		t.Fatalf("expected >=2 starter_models entries, got %+v", mdlPayload.StarterModels)

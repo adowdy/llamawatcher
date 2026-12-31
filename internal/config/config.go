@@ -64,26 +64,28 @@ type RunConfig struct {
 	Model       string            `yaml:"model" json:"model"`
 	MMProj      string            `yaml:"mmproj" json:"mmproj"`
 	Args        map[string]any    `yaml:"args" json:"args"`
-	ExtraArgs   []string          `yaml:"extra_args" json:"extra_args"`
-	PairAlias   string            `yaml:"pair_alias,omitempty" json:"pair_alias,omitempty"`
-	Companion   *CompanionConfig  `yaml:"companion,omitempty" json:"companion,omitempty"`
+	ExtraArgs       []string               `yaml:"extra_args" json:"extra_args"`
+	PairAlias       string                 `yaml:"pair_alias,omitempty" json:"pair_alias,omitempty"`
+	Companion       *CompanionConfig       `yaml:"companion,omitempty" json:"companion,omitempty"`
+	SubagentProfile *SubagentProfileConfig `yaml:"subagent_profile,omitempty" json:"subagent_profile,omitempty"`
 }
 
 // CommandPreview describes the exact executable, argv, env, and validation status for a RunConfig.
 type CommandPreview struct {
-	Engine       string            `json:"engine"`
-	ExePath      string            `json:"exe_path"`
-	WorkingDir   string            `json:"working_dir"`
-	Args         []string          `json:"args"`
-	CommandLine  string            `json:"command_line"`
-	Env          map[string]string `json:"env"`
-	HealthURL    string            `json:"health_url"`
-	EndpointURL  string            `json:"endpoint_url"`
-	Warnings     []string          `json:"warnings"`
-	LaunchErrors []string          `json:"launch_errors"`
-	IsPair       bool              `json:"is_pair,omitempty"`
-	PairAliases  []string          `json:"pair_aliases,omitempty"`
-	Companion    *CommandPreview   `json:"companion,omitempty"`
+	Engine        string            `json:"engine"`
+	ExePath       string            `json:"exe_path"`
+	WorkingDir    string            `json:"working_dir"`
+	Args          []string          `json:"args"`
+	CommandLine   string            `json:"command_line"`
+	Env           map[string]string `json:"env"`
+	HealthURL     string            `json:"health_url"`
+	EndpointURL   string            `json:"endpoint_url"`
+	Warnings      []string          `json:"warnings"`
+	LaunchErrors  []string          `json:"launch_errors"`
+	IsPair        bool              `json:"is_pair,omitempty"`
+	SharedWeights bool              `json:"shared_weights,omitempty"`
+	PairAliases   []string          `json:"pair_aliases,omitempty"`
+	Companion     *CommandPreview   `json:"companion,omitempty"`
 }
 
 // DefaultBinaryName returns the platform default llama-server binary name.
@@ -385,7 +387,7 @@ func SetAllowRemoteRunYAML(configsDir, id string, allow bool) (RunConfig, error)
 
 // BuildCommand resolves runtime paths, CLI flags, environment overrides, and validation warnings.
 func BuildCommand(app AppConfig, rc RunConfig) CommandPreview {
-	if rc.IsPair() {
+	if rc.UsesPairMux() {
 		return buildPairPreview(app, rc)
 	}
 	return buildSingleCommand(app, rc)

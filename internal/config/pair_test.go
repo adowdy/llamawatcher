@@ -106,3 +106,59 @@ companion:
 		t.Fatalf("expected api-key-file injected at top-level args, got (%q, %v)\n%s", k, isF, patched)
 	}
 }
+
+func TestParseAndBuildSharedWeightsPairCommand(t *testing.T) {
+	tmpDir := t.TempDir()
+	basaltBin := "basalt"
+	if runtime.GOOS == "windows" {
+		basaltBin = "basalt.exe"
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, basaltBin), []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	modelPath := filepath.Join(tmpDir, "Muse-Glimmer-1.5-30B-NVFP4.basalt")
+	if err := os.WriteFile(modelPath, []byte("m1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := `name: Shared Pair Glimmer 2x128K
+engine: basalt
+pair_alias: planner
+runtime_dir: ` + tmpDir + `
+host: 0.0.0.0
+port: 8082
+model: ` + modelPath + `
+subagent_profile:
+  alias: subagent
+  planner_reasoning_effort: medium
+  reasoning_effort: low
+args:
+  max-context: 262144
+  max-running: 2
+  kv-pool: 262144
+  kv: int8
+  api-key-file: ${secret_file:engine_api_key}
+`
+
+	rc, err := ParseRunConfigYAML(raw, "shared-glimmer")
+	if err != nil {
+		t.Fatalf("ParseRunConfigYAML: %v", err)
+	}
+	if rc.IsPair() || !rc.IsSharedPair() || !rc.UsesPairMux() {
+		t.Fatalf("expected IsSharedPair=true IsPair=false UsesPairMux=true, got isPair=%v isShared=%v mux=%v", rc.IsPair(), rc.IsSharedPair(), rc.UsesPairMux())
+	}
+	if rc.PlannerAlias() != "planner" || rc.CompanionAlias() != "subagent" {
+		t.Fatalf("unexpected aliases: planner=%q companion=%q", rc.PlannerAlias(), rc.CompanionAlias())
+	}
+
+	prev := BuildCommand(DefaultAppConfig(), rc)
+	if !prev.IsPair || !prev.SharedWeights || prev.Companion != nil {
+		t.Fatalf("expected SharedWeights preview with nil Companion, got %+v", prev)
+	}
+	if len(prev.LaunchErrors) != 0 {
+		t.Fatalf("unexpected launch errors: %v", prev.LaunchErrors)
+	}
+	if prev.EndpointURL != "http://127.0.0.1:8082" || prev.HealthURL != "http://127.0.0.1:8082/health" {
+		t.Fatalf("unexpected shared pair URLs: endpoint=%q health=%q", prev.EndpointURL, prev.HealthURL)
+	}
+}

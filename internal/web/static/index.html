@@ -5800,7 +5800,7 @@ tasks:
       const mem = cur.memory || {};
       const pct = mem.usable_vram_mib > 0 ? Math.min(100, Math.round((mem.total_est_vram_mib / mem.usable_vram_mib) * 100)) : 0;
       const tightCls = pct >= 92 ? ' tight' : '';
-      const slotLabel = cur.slot_title || (cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot === 'subagent' ? 'Slot 4 · Best Subagent (32K)' : cur.slot === 'pair' ? 'Slot 5 · Dual-Model Pair' : cur.slot);
+      const slotLabel = cur.slot_title || (cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot === 'subagent' ? 'Slot 4 · Best Subagent (32K)' : cur.slot === 'shared_pair' ? 'Slot 5 · Shared-Weights Orchestration (parallel: 2)' : cur.slot === 'pair' ? 'Slot 6 · Dual-Model Pair (Two Different Models)' : cur.slot);
       const vb = cur.verified_benchmark;
       let verifiedHtml = '';
       if (vb && vb.avg_gen_tps > 0) {
@@ -5832,6 +5832,7 @@ tasks:
         `;
       }
       const pairComp = cur.pair_companion || null;
+      const isSharedPair = cur.slot === 'shared_pair';
       const plannerLocal = pairComp ? !!cur.local_model_path : !!cur.already_downloaded;
       const subLocal = pairComp ? !!pairComp.already_downloaded : true;
       let missingPairBytes = 0;
@@ -5843,9 +5844,13 @@ tasks:
         ? (cur.already_downloaded
             ? 'Create Pair Config'
             : (missingPairBytes > 0 ? `Download Missing (${formatBytes(missingPairBytes)}) & Create Pair` : 'Create Pair Config'))
-        : (cur.already_downloaded
-            ? 'Create Config'
-            : (cur.engine === 'strata' && cur.quant?.strata_family ? 'Create Config (Strata Auto-Pack)' : `Download (${formatBytes(cur.quant?.total_size_bytes || 0)}) & Create Config`));
+        : isSharedPair
+          ? (cur.already_downloaded
+              ? 'Create Shared-Pair Config'
+              : `Download (${formatBytes(cur.quant?.total_size_bytes || 0)}) & Create Shared Pair`)
+          : (cur.already_downloaded
+              ? 'Create Config'
+              : (cur.engine === 'strata' && cur.quant?.strata_family ? 'Create Config (Strata Auto-Pack)' : `Download (${formatBytes(cur.quant?.total_size_bytes || 0)}) & Create Config`));
       const inLibraryTip = pairComp
         ? `Planner: ${cur.local_model_path || ''}\nSubagent: ${pairComp.local_model_path || ''}`
         : `Found in library: ${cur.local_model_path || ''}`;
@@ -5856,9 +5861,14 @@ tasks:
       const subagentBadge = cur.slot === 'subagent'
         ? `<span class="pill" style="color:#c4b5fd;border-color:rgba(167,139,250,0.45);background:rgba(46,16,101,0.32);">Cloud-Paired · Full GPU 32K</span>`
         : '';
-      const pairBadge = pairComp
-        ? `<span class="pill" style="color:#67e8f9;border-color:rgba(34,211,238,0.45);background:rgba(8,51,68,0.35);">Pair Mux · planner + subagent</span>`
+      const sharedPairBadge = isSharedPair
+        ? `<span class="pill" style="color:#6ee7b7;border-color:rgba(16,185,129,0.5);background:rgba(6,78,59,0.35);">Shared Weights · 2×${Math.round((cur.per_slot_context || (cur.context_size / 2)) / 1024)}K · thinking:${escapeHtml(cur.subagent_effort || 'low')}</span>`
         : '';
+      const pairBadge = pairComp
+        ? `<span class="pill" style="color:#67e8f9;border-color:rgba(34,211,238,0.45);background:rgba(8,51,68,0.35);">Dual Models · planner + subagent</span>`
+        : isSharedPair
+          ? `<span class="pill" style="color:#67e8f9;border-color:rgba(34,211,238,0.45);background:rgba(8,51,68,0.35);">Pair Mux · planner + subagent</span>`
+          : '';
       const estBadge = cur.estimated_note
         ? `<span class="pill warn" title="${escapeHtml(cur.estimated_note)}">Estimated · Unverified</span>`
         : '';
@@ -5902,6 +5912,7 @@ tasks:
               ${!pairComp ? `<span class="pill">${escapeHtml(cur.quant?.id || '')}</span><span class="pill">${Math.round((cur.context_size || 0) / 1024)}K ctx</span><span class="pill">kv:${escapeHtml(cur.kv_dtype || '')}</span><span class="pill">parallel:${cur.parallel || 1}</span>` : ''}
               ${offloadBadge}
               ${subagentBadge}
+              ${sharedPairBadge}
               ${pairBadge}
               ${p2Badge}
               ${estBadge}

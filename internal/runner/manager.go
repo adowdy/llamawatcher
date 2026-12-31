@@ -228,7 +228,7 @@ func (m *Manager) IsRunning() bool {
 }
 
 func (m *Manager) startInternal(appCfg config.AppConfig, rc config.RunConfig, restartCount int) error {
-	if rc.IsPair() {
+	if rc.UsesPairMux() {
 		return m.startPairInternal(appCfg, rc, restartCount)
 	}
 	preview := config.BuildCommand(appCfg, rc)
@@ -406,7 +406,11 @@ func (m *Manager) Stop() error {
 
 	m.notifyStatus(st)
 	if proc.pairMux != nil {
-		m.appendLog("watcher", fmt.Sprintf("Stopping pair [%s] (planner PID %d, subagent PID %d)...", proc.cfg.ID, proc.cmd.Process.Pid, proc.companionCmd.Process.Pid))
+		if proc.companionCmd != nil && proc.companionCmd.Process != nil {
+			m.appendLog("watcher", fmt.Sprintf("Stopping pair [%s] (planner PID %d, subagent PID %d)...", proc.cfg.ID, proc.cmd.Process.Pid, proc.companionCmd.Process.Pid))
+		} else {
+			m.appendLog("watcher", fmt.Sprintf("Stopping shared-weights pair [%s] (PID %d)...", proc.cfg.ID, proc.cmd.Process.Pid))
+		}
 		proc.pairMux.Close()
 	} else {
 		m.appendLog("watcher", fmt.Sprintf("Stopping [%s] (PID %d)...", proc.cfg.ID, proc.cmd.Process.Pid))
