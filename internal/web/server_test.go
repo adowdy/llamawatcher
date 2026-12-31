@@ -1295,3 +1295,78 @@ func TestExampleConfigsParseCleanly(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultHostPortAndAutoEngineAPIKeyOnGeneratedConfigs(t *testing.T) {
+	base := t.TempDir()
+	configsDir := filepath.Join(base, "configs")
+	_ = os.MkdirAll(configsDir, 0o755)
+	store := settings.NewStore(base)
+	appCfg := config.DefaultAppConfig()
+	mgr := runner.NewManager(appCfg, nil)
+	srv := NewServer(configsDir, appCfg, mgr, nil, store)
+	secStore, err := secrets.NewStore(filepath.Join(base, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := secStore.Set(secrets.EngineAPIKeyName, "test-hermes-key-placeholder"); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetSecretStore(secStore)
+
+	// Persist LAN host 0.0.0.0, port 8082, and auto_attach_engine_api_key=true via PUT /api/settings.
+	putRec := doJSONReq(t, srv.Handler(), http.MethodPut, "/api/settings", map[string]any{
+		"default_engine_host":        "0.0.0.0",
+		"default_engine_port":        8082,
+		"auto_attach_engine_api_key": true,
+	})
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings = %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	// 1. Recommended Basalt config should bind 0.0.0.0:8082 and wire api-key-file: ${secret_file:engine_api_key}.
+	recBasalt := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/recommendations/create-config", map[string]any{
+		"model_id": "basalt-qwen4-35b-a3b",
+		"quant_id": "NVFP4",
+		"engine":   "basalt",
+		"preset":   "win-32gb-5090",
+	})
+	if recBasalt.Code != http.StatusCreated {
+		t.Fatalf("recommended basalt create = %d %s", recBasalt.Code, recBasalt.Body.String())
+	}
+	if !strings.Contains(recBasalt.Body.String(), `"host":"0.0.0.0"`) ||
+		!strings.Contains(recBasalt.Body.String(), `"port":8082`) ||
+		!strings.Contains(recBasalt.Body.String(), `${secret_file:engine_api_key}`) {
+		t.Fatalf("expected 0.0.0.0:8082 + secret_file:engine_api_key on Basalt config, got: %s", recBasalt.Body.String())
+	}
+
+	// 2. Recommended Strata config should bind 0.0.0.0:8082 and wire api-key: ${secret:engine_api_key}.
+	recStrata := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/recommendations/create-config", map[string]any{
+		"model_id": "strata-qwen4-35b-a3b",
+		"quant_id": "Compact",
+		"engine":   "strata",
+		"preset":   "win-16gb-64ram",
+	})
+	if recStrata.Code != http.StatusCreated {
+		t.Fatalf("recommended strata create = %d %s", recStrata.Code, recStrata.Body.String())
+	}
+	if !strings.Contains(recStrata.Body.String(), `"host":"0.0.0.0"`) ||
+		!strings.Contains(recStrata.Body.String(), `"port":8082`) ||
+		!strings.Contains(recStrata.Body.String(), `${secret:engine_api_key}`) {
+		t.Fatalf("expected 0.0.0.0:8082 + secret:engine_api_key on Strata config, got: %s", recStrata.Body.String())
+	}
+
+	// 3. Template-created llama.cpp config should also inherit 0.0.0.0:8082 and api-key-file.
+	tplRec := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/configs", map[string]any{
+		"engine":      "llama.cpp",
+		"template_id": "generic",
+		"name":        "Hermes Ready Test",
+	})
+	if tplRec.Code != http.StatusCreated {
+		t.Fatalf("template create = %d %s", tplRec.Code, tplRec.Body.String())
+	}
+	if !strings.Contains(tplRec.Body.String(), `"host":"0.0.0.0"`) ||
+		!strings.Contains(tplRec.Body.String(), `"port":8082`) ||
+		!strings.Contains(tplRec.Body.String(), `${secret_file:engine_api_key}`) {
+		t.Fatalf("expected 0.0.0.0:8082 + secret_file:engine_api_key on llama.cpp template config, got: %s", tplRec.Body.String())
+	}
+}

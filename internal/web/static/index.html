@@ -1612,10 +1612,10 @@
         <div id="settingsStartupCard" class="bench-card">
           <div class="pane-top">
             <div>
-              <div class="pane-title">Startup &amp; Default Model</div>
-              <div class="status-meta">Choose your default model config and whether it auto-starts on app launch (independent of OS "Start with Windows")</div>
+              <div class="pane-title">Startup &amp; Default New-Config Settings</div>
+              <div class="status-meta">Choose your auto-start model plus default host, port, and API-key gating applied automatically to every newly created or recommended config</div>
             </div>
-            <button id="btnSaveStartup" type="button" class="primary small">Save Startup Settings</button>
+            <button id="btnSaveStartup" type="button" class="primary small">Save Defaults</button>
           </div>
           <div class="suite-grid">
             <div class="form-field">
@@ -1628,6 +1628,22 @@
                 Auto-start default config when LlamaWatcher launches
               </label>
             </div>
+          </div>
+          <div style="border-top:1px solid var(--border);margin-top:6px;padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+            <div class="form-row-2">
+              <div class="form-field">
+                <label for="setDefaultEngineHost">Default Engine Host (for new/recommended configs)</label>
+                <input id="setDefaultEngineHost" type="text" style="font-family:var(--mono);" placeholder="127.0.0.1 (or 0.0.0.0 for LAN / Meshnet)" />
+              </div>
+              <div class="form-field">
+                <label for="setDefaultEnginePort">Default Engine Port (for new/recommended configs)</label>
+                <input id="setDefaultEnginePort" type="number" min="1" max="65535" style="font-family:var(--mono);" placeholder="8080 (e.g. 8082)" />
+              </div>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--text);font-size:13px;">
+              <input id="setAutoAttachAPIKey" type="checkbox" />
+              Automatically gate new configs with <code>engine_api_key</code> (<code>api-key-file: ${secret_file:engine_api_key}</code> for llama.cpp/Basalt; <code>api-key: ${secret:engine_api_key}</code> for Strata)
+            </label>
           </div>
         </div>
 
@@ -5012,6 +5028,12 @@ tasks:
         if (el('setStrataRuntimeDir')) el('setStrataRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.strata) || '';
         el('setModelsDir').value = s.models_dir || '';
         el('setSuitesDir').value = s.suites_dir || '';
+        if (el('setDefaultEngineHost')) el('setDefaultEngineHost').value = s.default_engine_host || '';
+        if (el('setDefaultEnginePort')) el('setDefaultEnginePort').value = s.default_engine_port ? String(s.default_engine_port) : '';
+        if (el('setAutoAttachAPIKey')) {
+          const isLan = s.default_engine_host && !['127.0.0.1', 'localhost', '::1'].includes(s.default_engine_host);
+          el('setAutoAttachAPIKey').checked = s.auto_attach_engine_api_key !== undefined ? !!s.auto_attach_engine_api_key : isLan;
+        }
         if (el('setWebhookUrl')) el('setWebhookUrl').value = s.webhook_url || '';
         if (el('setCrashToast')) el('setCrashToast').checked = s.crash_toast_enabled !== false;
         const metaParts = [];
@@ -5031,10 +5053,16 @@ tasks:
 
     async function saveStartupSettings(overrideDefaultId = null, overrideAutoStart = null) {
       try {
+        const portRaw = el('setDefaultEnginePort') ? parseInt(el('setDefaultEnginePort').value, 10) : 0;
         const payload = {
           default_config_id: overrideDefaultId !== null ? overrideDefaultId : el('setDefaultConfig').value,
           auto_start_default: overrideAutoStart !== null ? overrideAutoStart : !!el('setAutoStartDefault').checked,
         };
+        if (overrideDefaultId === null && overrideAutoStart === null) {
+          if (el('setDefaultEngineHost')) payload.default_engine_host = el('setDefaultEngineHost').value.trim();
+          if (el('setDefaultEnginePort')) payload.default_engine_port = Number.isFinite(portRaw) && portRaw > 0 ? portRaw : 0;
+          if (el('setAutoAttachAPIKey')) payload.auto_attach_engine_api_key = !!el('setAutoAttachAPIKey').checked;
+        }
         const data = await api('/api/settings', {
           method: 'PUT',
           body: JSON.stringify(payload),
