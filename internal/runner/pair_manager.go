@@ -17,31 +17,43 @@ import (
 )
 
 func (m *Manager) startPairInternal(appCfg config.AppConfig, rc config.RunConfig, restartCount int) error {
+	isShared := rc.IsSharedPair()
 	plannerPort, err := pickFreeLoopbackPort(18082, rc.Port)
 	if err != nil {
 		return fmt.Errorf("allocate internal planner port: %w", err)
 	}
-	prefSubPort := 18083
-	if rc.Companion != nil && rc.Companion.Port > 0 {
-		prefSubPort = rc.Companion.Port
-	}
-	subPort, err := pickFreeLoopbackPort(prefSubPort, plannerPort)
-	if err != nil {
-		return fmt.Errorf("allocate internal subagent port: %w", err)
-	}
-	if subPort == rc.Port {
-		subPort, err = pickFreeLoopbackPort(0, plannerPort)
-		if err != nil {
-			return fmt.Errorf("allocate non-conflicting internal subagent port: %w", err)
+
+	var subPort int
+	var plannerPrev, compPrev config.CommandPreview
+	if isShared {
+		subPort = plannerPort
+		plannerPrev = config.BuildCommand(appCfg, rc.PlannerInternalRunConfig(plannerPort))
+		compPrev = plannerPrev
+	} else {
+		prefSubPort := 18083
+		if rc.Companion != nil && rc.Companion.Port > 0 {
+			prefSubPort = rc.Companion.Port
 		}
+		subPort, err = pickFreeLoopbackPort(prefSubPort, plannerPort)
+		if err != nil {
+			return fmt.Errorf("allocate internal subagent port: %w", err)
+		}
+		if subPort == rc.Port {
+			subPort, err = pickFreeLoopbackPort(0, plannerPort)
+			if err != nil {
+				return fmt.Errorf("allocate non-conflicting internal subagent port: %w", err)
+			}
+		}
+		plannerPrev, compPrev = config.BuildPairPreviews(appCfg, rc, plannerPort, subPort)
 	}
 
-	plannerPrev, compPrev := config.BuildPairPreviews(appCfg, rc, plannerPort, subPort)
 	pubPreview := config.BuildCommand(appCfg, rc)
 	var launchErrs []string
 	launchErrs = append(launchErrs, plannerPrev.LaunchErrors...)
-	for _, e := range compPrev.LaunchErrors {
-		launchErrs = append(launchErrs, fmt.Sprintf("[%s] %s", rc.CompanionAlias(), e))
+	if !isShared {
+		for _, e := range compPrev.LaunchErrors {
+			launchErrs = append(launchErrs, fmt.Sprintf("[%s] %s", rc.CompanionAlias(), e))
+		}
 	}
 	if len(launchErrs) > 0 {
 		msg := launchErrs[0]
@@ -58,8 +70,10 @@ func (m *Manager) startPairInternal(appCfg config.AppConfig, rc config.RunConfig
 	for _, w := range plannerPrev.Warnings {
 		m.appendLog("watcher", fmt.Sprintf("[%s] Warning: %s", rc.PlannerAlias(), w))
 	}
-	for _, w := range compPrev.Warnings {
-		m.appendLog("watcher", fmt.Sprintf("[%s] Warning: %s", rc.CompanionAlias(), w))
+	if !isShared {
+		for _, w := range compPrev.Warnings {
+			m.appendLog("watcher", fmt.Sprintf("[%s] Warning: %s", rc.CompanionAlias(), w))
+		}
 	}
 
 	m.mu.RLock()
@@ -117,28 +131,39 @@ func (m *Manager) startPairInternal(appCfg config.AppConfig, rc config.RunConfig
 	if err != nil {
 		return failLaunch(err)
 	}
-	compArgs, compEnv, err := resolvePreview(compPrev)
-	if err != nil {
-		return failLaunch(err)
+	var compArgs []string
+	var compEnv map[string]string
+	if !isShared {
+		compArgs, compEnv, err = resolvePreview(compPrev)
+		if err != nil {
+			return failLaunch(err)
+		}
+	}
+
+	plannerBackend := pairBackendConfig{
+		Alias:     rc.PlannerAlias(),
+		Engine:    plannerPrev.Engine,
+		BaseURL:   plannerPrev.EndpointURL,
+		HealthURL: plannerPrev.HealthURL,
+		ModelHint: rc.Model,
+	}
+	subagentBackend := pairBackendConfig{
+		Alias:     rc.CompanionAlias(),
+		Engine:    compPrev.Engine,
+		BaseURL:   compPrev.EndpointURL,
+		HealthURL: compPrev.HealthURL,
+	}
+	if isShared && rc.SubagentProfile != nil {
+		plannerBackend.ReasoningEffort = strings.TrimSpace(rc.SubagentProfile.PlannerEffort)
+		subagentBackend.ModelHint = rc.Model
+		subagentBackend.ReasoningEffort = strings.TrimSpace(rc.SubagentProfile.ReasoningEffort)
+		subagentBackend.ReasoningBudgetTokens = rc.SubagentProfile.ReasoningBudgetTokens
+	} else if rc.Companion != nil {
+		subagentBackend.ModelHint = rc.Companion.Model
 	}
 
 	// Start the unified Pair Mux proxy FIRST so port conflicts on :8082 fail cleanly before loading VRAM.
-	mux, err := startPairMux(rc.Host, rc.Port, expectedAPIKey,
-		pairBackendConfig{
-			Alias:     rc.PlannerAlias(),
-			Engine:    plannerPrev.Engine,
-			BaseURL:   plannerPrev.EndpointURL,
-			HealthURL: plannerPrev.HealthURL,
-			ModelHint: rc.Model,
-		},
-		pairBackendConfig{
-			Alias:     rc.CompanionAlias(),
-			Engine:    compPrev.Engine,
-			BaseURL:   compPrev.EndpointURL,
-			HealthURL: compPrev.HealthURL,
-			ModelHint: rc.Companion.Model,
-		},
-	)
+	mux, err := startPairMux(rc.Host, rc.Port, expectedAPIKey, plannerBackend, subagentBackend)
 	if err != nil {
 		return failLaunch(err)
 	}
@@ -172,18 +197,27 @@ func (m *Manager) startPairInternal(appCfg config.AppConfig, rc config.RunConfig
 		mux.Close()
 		return failLaunch(fmt.Errorf("planner pipes: %w", err))
 	}
-	compCmd, cOut, cErr, err := buildCmd(compPrev, compArgs, compEnv)
-	if err != nil {
-		mux.Close()
-		return failLaunch(fmt.Errorf("subagent pipes: %w", err))
+	var compCmd *exec.Cmd
+	var cOut, cErr io.ReadCloser
+	if !isShared {
+		compCmd, cOut, cErr, err = buildCmd(compPrev, compArgs, compEnv)
+		if err != nil {
+			mux.Close()
+			return failLaunch(fmt.Errorf("subagent pipes: %w", err))
+		}
 	}
 
 	authDesc := "open"
 	if expectedAPIKey != "" {
 		authDesc = "API-key protected"
 	}
-	m.appendLog("watcher", fmt.Sprintf("Pair Mux listening on %s (%s; aliases: %s + %s)",
-		mux.Addr(), authDesc, rc.PlannerAlias(), rc.CompanionAlias()))
+	if isShared {
+		m.appendLog("watcher", fmt.Sprintf("Shared-Weights Pair Mux listening on %s (%s; aliases: %s + %s [reasoning_effort=%s])",
+			mux.Addr(), authDesc, rc.PlannerAlias(), rc.CompanionAlias(), subagentBackend.ReasoningEffort))
+	} else {
+		m.appendLog("watcher", fmt.Sprintf("Pair Mux listening on %s (%s; aliases: %s + %s)",
+			mux.Addr(), authDesc, rc.PlannerAlias(), rc.CompanionAlias()))
+	}
 	m.appendLog("watcher", fmt.Sprintf("Starting [%s] (%s): %s", rc.PlannerAlias(), plannerPrev.Engine, secrets.RedactCommandLine(plannerPrev.CommandLine)))
 	if err := plannerCmd.Start(); err != nil {
 		mux.Close()
@@ -191,15 +225,22 @@ func (m *Manager) startPairInternal(appCfg config.AppConfig, rc config.RunConfig
 	}
 	plannerHandle, _ := attachStartedProcess(plannerCmd, rc.Priority)
 
-	m.appendLog("watcher", fmt.Sprintf("Starting [%s] (%s): %s", rc.CompanionAlias(), compPrev.Engine, secrets.RedactCommandLine(compPrev.CommandLine)))
-	if err := compCmd.Start(); err != nil {
-		plannerHandle.forceKill()
-		_ = plannerCmd.Wait()
-		plannerHandle.close()
-		mux.Close()
-		return failLaunch(fmt.Errorf("start subagent %s: %w", compPrev.ExePath, err))
+	var compHandle *osProcessHandle
+	var compPID int
+	var compEngine string
+	if !isShared {
+		m.appendLog("watcher", fmt.Sprintf("Starting [%s] (%s): %s", rc.CompanionAlias(), compPrev.Engine, secrets.RedactCommandLine(compPrev.CommandLine)))
+		if err := compCmd.Start(); err != nil {
+			plannerHandle.forceKill()
+			_ = plannerCmd.Wait()
+			plannerHandle.close()
+			mux.Close()
+			return failLaunch(fmt.Errorf("start subagent %s: %w", compPrev.ExePath, err))
+		}
+		compHandle, _ = attachStartedProcess(compCmd, rc.Priority)
+		compPID = compCmd.Process.Pid
+		compEngine = compPrev.Engine
 	}
-	compHandle, _ := attachStartedProcess(compCmd, rc.Priority)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	now := time.Now()
@@ -219,6 +260,11 @@ func (m *Manager) startPairInternal(appCfg config.AppConfig, rc config.RunConfig
 		startedAt:          now,
 	}
 
+	healthDetail := fmt.Sprintf("Loading pair (%s + %s)", rc.PlannerAlias(), rc.CompanionAlias())
+	if isShared {
+		healthDetail = fmt.Sprintf("Loading shared-weights pair (%s + %s)", rc.PlannerAlias(), rc.CompanionAlias())
+	}
+
 	m.mu.Lock()
 	m.proc = proc
 	m.status = Status{
@@ -227,8 +273,8 @@ func (m *Manager) startPairInternal(appCfg config.AppConfig, rc config.RunConfig
 		ActiveConfigID:   rc.ID,
 		ActiveConfigName: rc.Name,
 		PID:              plannerCmd.Process.Pid,
-		CompanionPID:     compCmd.Process.Pid,
-		CompanionEngine:  compPrev.Engine,
+		CompanionPID:     compPID,
+		CompanionEngine:  compEngine,
 		IsPair:           true,
 		PairAliases:      []string{rc.PlannerAlias(), rc.CompanionAlias()},
 		StartedAt:        now,
@@ -237,7 +283,7 @@ func (m *Manager) startPairInternal(appCfg config.AppConfig, rc config.RunConfig
 		Port:             rc.Port,
 		EndpointURL:      pubPreview.EndpointURL,
 		HealthURL:        pubPreview.HealthURL,
-		HealthDetail:     fmt.Sprintf("Loading pair (%s + %s)", rc.PlannerAlias(), rc.CompanionAlias()),
+		HealthDetail:     healthDetail,
 		RestartCount:     restartCount,
 	}
 	st := m.status
@@ -245,13 +291,19 @@ func (m *Manager) startPairInternal(appCfg config.AppConfig, rc config.RunConfig
 	m.notifyStatus(st)
 
 	var pipeWG sync.WaitGroup
-	pipeWG.Add(4)
-	pTag := "[" + rc.PlannerAlias() + "] "
-	cTag := "[" + rc.CompanionAlias() + "] "
-	go func() { defer pipeWG.Done(); m.readStreamWithPrefix("stdout", pTag, pOut) }()
-	go func() { defer pipeWG.Done(); m.readStreamWithPrefix("stderr", pTag, pErr) }()
-	go func() { defer pipeWG.Done(); m.readStreamWithPrefix("stdout", cTag, cOut) }()
-	go func() { defer pipeWG.Done(); m.readStreamWithPrefix("stderr", cTag, cErr) }()
+	if isShared {
+		pipeWG.Add(2)
+		go func() { defer pipeWG.Done(); m.readStream("stdout", pOut) }()
+		go func() { defer pipeWG.Done(); m.readStream("stderr", pErr) }()
+	} else {
+		pipeWG.Add(4)
+		pTag := "[" + rc.PlannerAlias() + "] "
+		cTag := "[" + rc.CompanionAlias() + "] "
+		go func() { defer pipeWG.Done(); m.readStreamWithPrefix("stdout", pTag, pOut) }()
+		go func() { defer pipeWG.Done(); m.readStreamWithPrefix("stderr", pTag, pErr) }()
+		go func() { defer pipeWG.Done(); m.readStreamWithPrefix("stdout", cTag, cOut) }()
+		go func() { defer pipeWG.Done(); m.readStreamWithPrefix("stderr", cTag, cErr) }()
+	}
 
 	go m.pollPairHealth(ctx, proc, appCfg)
 	go m.waitPairProcesses(proc, &pipeWG)
@@ -298,9 +350,13 @@ func (m *Manager) pollPairHealth(ctx context.Context, proc *activeProc, appCfg c
 		return resp.StatusCode == http.StatusOK, resp.StatusCode
 	}
 
+	isShared := proc.companionCmd == nil
 	checkOnce := func() {
 		pOK, pCode := probe(proc.plannerHealthURL)
-		cOK, cCode := probe(proc.companionHealthURL)
+		cOK, cCode := pOK, pCode
+		if !isShared {
+			cOK, cCode = probe(proc.companionHealthURL)
+		}
 		proc.pairMux.SetHealth(pOK, cOK)
 		if pOK || cOK {
 			refreshCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -313,7 +369,17 @@ func (m *Manager) pollPairHealth(ctx context.Context, proc *activeProc, appCfg c
 		var detail string
 		allReady := pOK && cOK
 		if allReady {
-			detail = fmt.Sprintf("Ready (pair: %s + %s)", pAlias, cAlias)
+			if isShared {
+				detail = fmt.Sprintf("Ready (shared-weights: %s + %s)", pAlias, cAlias)
+			} else {
+				detail = fmt.Sprintf("Ready (pair: %s + %s)", pAlias, cAlias)
+			}
+		} else if isShared {
+			pState := "loading"
+			if pCode > 0 && pCode != http.StatusServiceUnavailable {
+				pState = fmt.Sprintf("HTTP %d", pCode)
+			}
+			detail = fmt.Sprintf("Loading shared-weights pair (%s)", pState)
 		} else {
 			pState := "loading"
 			if pOK {
@@ -374,49 +440,55 @@ func (m *Manager) pollPairHealth(ctx context.Context, proc *activeProc, appCfg c
 }
 
 func (m *Manager) waitPairProcesses(proc *activeProc, pipeWG *sync.WaitGroup) {
-	pDone := make(chan error, 1)
-	cDone := make(chan error, 1)
-	go func() { pDone <- proc.cmd.Wait() }()
-	go func() { cDone <- proc.companionCmd.Wait() }()
-
 	var firstErr error
 	var failedRole string
-	select {
-	case err := <-pDone:
-		firstErr = err
+
+	if proc.companionCmd == nil {
+		firstErr = proc.cmd.Wait()
 		failedRole = proc.cfg.PlannerAlias()
-		m.mu.RLock()
-		stopped := proc.stopReq
-		m.mu.RUnlock()
-		if !stopped {
-			m.appendLog("watcher", fmt.Sprintf("Pair member [%s] exited unexpectedly; stopping [%s] and Pair Mux...", failedRole, proc.cfg.CompanionAlias()))
-			proc.pairMux.Close()
-			proc.cancel()
-			proc.companionOSHandle.terminateGracefully()
-		}
+	} else {
+		pDone := make(chan error, 1)
+		cDone := make(chan error, 1)
+		go func() { pDone <- proc.cmd.Wait() }()
+		go func() { cDone <- proc.companionCmd.Wait() }()
+
 		select {
-		case <-cDone:
-		case <-time.After(4 * time.Second):
-			proc.companionOSHandle.forceKill()
-			<-cDone
-		}
-	case err := <-cDone:
-		firstErr = err
-		failedRole = proc.cfg.CompanionAlias()
-		m.mu.RLock()
-		stopped := proc.stopReq
-		m.mu.RUnlock()
-		if !stopped {
-			m.appendLog("watcher", fmt.Sprintf("Pair member [%s] exited unexpectedly; stopping [%s] and Pair Mux...", failedRole, proc.cfg.PlannerAlias()))
-			proc.pairMux.Close()
-			proc.cancel()
-			proc.osHandle.terminateGracefully()
-		}
-		select {
-		case <-pDone:
-		case <-time.After(4 * time.Second):
-			proc.osHandle.forceKill()
-			<-pDone
+		case err := <-pDone:
+			firstErr = err
+			failedRole = proc.cfg.PlannerAlias()
+			m.mu.RLock()
+			stopped := proc.stopReq
+			m.mu.RUnlock()
+			if !stopped {
+				m.appendLog("watcher", fmt.Sprintf("Pair member [%s] exited unexpectedly; stopping [%s] and Pair Mux...", failedRole, proc.cfg.CompanionAlias()))
+				proc.pairMux.Close()
+				proc.cancel()
+				proc.companionOSHandle.terminateGracefully()
+			}
+			select {
+			case <-cDone:
+			case <-time.After(4 * time.Second):
+				proc.companionOSHandle.forceKill()
+				<-cDone
+			}
+		case err := <-cDone:
+			firstErr = err
+			failedRole = proc.cfg.CompanionAlias()
+			m.mu.RLock()
+			stopped := proc.stopReq
+			m.mu.RUnlock()
+			if !stopped {
+				m.appendLog("watcher", fmt.Sprintf("Pair member [%s] exited unexpectedly; stopping [%s] and Pair Mux...", failedRole, proc.cfg.PlannerAlias()))
+				proc.pairMux.Close()
+				proc.cancel()
+				proc.osHandle.terminateGracefully()
+			}
+			select {
+			case <-pDone:
+			case <-time.After(4 * time.Second):
+				proc.osHandle.forceKill()
+				<-pDone
+			}
 		}
 	}
 
@@ -424,7 +496,9 @@ func (m *Manager) waitPairProcesses(proc *activeProc, pipeWG *sync.WaitGroup) {
 	proc.pairMux.Close()
 	proc.cancel()
 	proc.osHandle.close()
-	proc.companionOSHandle.close()
+	if proc.companionOSHandle != nil {
+		proc.companionOSHandle.close()
+	}
 	secrets.CleanupFiles(proc.tempFiles)
 
 	exitCode := 0

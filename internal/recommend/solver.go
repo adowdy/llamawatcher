@@ -18,11 +18,13 @@ const (
 	SlotContext             = "context"
 	SlotSpeed               = "speed"
 	SlotSubagent            = "subagent"
+	SlotSharedPair          = "shared_pair"
 	SlotPair                = "pair"
 	VariantBaseline64K      = "baseline_64k"
 	VariantHighIntel32K     = "high_intelligence_32k"
 	VariantFloor32K         = "floor_32k"
 	VariantSubagent32K      = "subagent_32k"
+	VariantSharedPair       = "shared_pair"
 	VariantPair             = "pair"
 	BaselineMinContext      = 65536
 	HighContextTarget       = 131072
@@ -86,6 +88,8 @@ type Recommendation struct {
 	EstimatedNote         string             `json:"estimated_note,omitempty"`
 	Parallel2Possible     bool               `json:"parallel2_possible,omitempty"`
 	Parallel2Note         string             `json:"parallel2_note,omitempty"`
+	SubagentEffort        string             `json:"subagent_effort,omitempty"`
+	PerSlotContext        int                `json:"per_slot_context,omitempty"`
 	YAML                  string             `json:"yaml"`
 	VerifiedBenchmark     *VerifiedBenchmark `json:"verified_benchmark,omitempty"`
 	ShortContextAlternate *Recommendation    `json:"short_context_alternate,omitempty"`
@@ -233,11 +237,21 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 		resp.Recommendations = append(resp.Recommendations, sub)
 	}
 
-	// Slot 5: Dual-Model Pair (Single Managed RunConfig = Local Planner + Co-Resident 32K Subagent).
-	// Only surfaced on rigs with enough remaining VRAM/unified memory alongside Slot 1 (>=4.3 GiB)
-	// so neither Slot 1 nor Slot 4 is compromised by splitting the memory pool.
+	// Slot 5: Shared-Weights Orchestration (Single Model · parallel: 2 · 2x64K or 2x128K).
+	// Reuses one set of weights in VRAM while exposing BOTH 'planner' (thinking: medium) and 'subagent'
+	// (thinking: low/none) behind LlamaWatcher's Pair Mux — empirically 2-3.6x faster and 9-10 GiB leaner
+	// than loading two separate models on 16-32 GB discrete GPUs!
+	if !explicitEngine {
+		if sharedRec, ok5 := pickBestSharedPair(candidatePool, caps, opts, slot1, port); ok5 {
+			resp.Recommendations = append(resp.Recommendations, sharedRec)
+		}
+	}
+
+	// Slot 6: Dual-Model Pair (Two Different Models · Local Planner + Distinct Smaller/Faster Subagent).
+	// Surfaced alongside Slot 5 so users can directly benchmark shared-weights vs. two co-resident models,
+	// and essential on 24/64 or 128 GB unified rigs where a massive 120B/400B planner pairs with a fast subagent.
 	if !explicitEngine && ok1 {
-		if pairRec, ok5 := pickBestPair(candidatePool, cat, caps, opts, slot1, port); ok5 {
+		if pairRec, ok6 := pickBestPair(candidatePool, cat, caps, opts, slot1, port); ok6 {
 			resp.Recommendations = append(resp.Recommendations, pairRec)
 		}
 	}
@@ -349,9 +363,13 @@ func isSubagentSpeedViable(m CatalogModel, cand Recommendation) bool {
 		return false
 	}
 	// Dense models >14B are eligible as coding subagents ONLY when they are proven fast
-	// (e.g. Muse-Glimmer-1.5-30B at 107–673 tok/s) — never slow >14B dense models without fast verified speed.
+	// (e.g. Muse-Glimmer-1.5-30B sliding-window 2-KV-head GQA verified at 107–673 tok/s) —
+	// never slow >14B dense models without fast verified architecture speed.
 	if m.Architecture == "dense" && m.ActiveParamsB > 14.0 {
 		if cand.VerifiedBenchmark != nil && cand.VerifiedBenchmark.AvgGenTPS >= 85.0 {
+			return true
+		}
+		if strings.Contains(strings.ToLower(m.ID), "muse-glimmer") {
 			return true
 		}
 		return false
@@ -441,6 +459,113 @@ func rankForSubagent(m CatalogModel, q QuantOption, rec Recommendation, caps Sys
 	return score
 }
 
+func recommendedSubagentEffort(m CatalogModel) string {
+	// Empirically calibrated on RTX 5090: Qwen4 hits 100% coding JSON in 0.3-0.96s (720-827 t/s)
+	// with reasoning_effort="none", whereas Glimmer hits 100% in 1.36s (486 t/s) with "low".
+	if strings.Contains(strings.ToLower(m.ID), "qwen4") {
+		return "none"
+	}
+	return "low"
+}
+
+func pickBestSharedPair(pool []CatalogModel, caps SystemCapabilities, opts SolveOptions, slot1 Recommendation, port int) (Recommendation, bool) {
+	usableVRAM := caps.Headroom.UsableVRAMMiB
+	usableRAM := caps.Headroom.UsableRAMMiB
+	if caps.UnifiedMemory {
+		if usableVRAM <= 0 {
+			usableVRAM = usableRAM
+		}
+		usableRAM = usableVRAM
+	}
+	if usableVRAM < 10*1024 {
+		return Recommendation{}, false
+	}
+
+	type sharedCand struct {
+		rec   Recommendation
+		score float64
+	}
+	var best *sharedCand
+
+	// Try 2x128K (262144 total) first, then 2x64K (131072 total) so every slot holds >=64K context cleanly.
+	for _, totalCtx := range []int{262144, 131072} {
+		for _, m := range pool {
+			// Skip massive RAM-streamed frontier models (120B/400B) — those belong in Dual-Model Pair, not shared-weights subagent.
+			if m.TotalParamsB >= 80.0 {
+				continue
+			}
+			// Prefer pure-VRAM / unified fast coding models (Strata tiered RAM offload slows concurrent batching on 32 GB RAM hosts).
+			for _, q := range m.Quants {
+				cand, ok := evaluateCandidate(m, q, caps, opts, totalCtx, totalCtx)
+				if !ok {
+					continue
+				}
+				if !isSubagentSpeedViable(m, cand) {
+					continue
+				}
+				if !cand.Memory.FitsInVRAM && !caps.UnifiedMemory {
+					continue
+				}
+				// Ensure total VRAM (including KV pool for totalCtx across 2 slots) fits cleanly inside usable VRAM.
+				// For Basalt/llama.cpp, totalCtx IS the shared/split 2-slot KV pool (2x128K = 262144 or 2x64K = 131072).
+				if cand.Memory.TotalEstVRAMMiB > usableVRAM {
+					continue
+				}
+				sc := float64(m.IntelligenceTier)*1000.0 + engineSpeedBonus(m, caps) + quantHardwareAdjustment(m, q, caps)
+				if totalCtx >= 262144 {
+					sc += 260.0
+				}
+				if m.ID == slot1.ModelID {
+					sc += 180.0 // reusing Slot 1 weights avoids extra downloads!
+				}
+				if cand.VerifiedBenchmark != nil {
+					sc += cand.VerifiedBenchmark.Intelligence*12.0 + math.Min(cand.VerifiedBenchmark.AvgGenTPS, 800.0)*0.45
+				}
+				if q.Q4SweetSpot {
+					sc += 120.0
+				}
+				if best == nil || sc > best.score {
+					cp := cand
+					best = &sharedCand{rec: cp, score: sc}
+				}
+			}
+		}
+		if best != nil {
+			break
+		}
+	}
+	if best == nil {
+		return Recommendation{}, false
+	}
+
+	rec := best.rec
+	perSlot := rec.ContextSize / 2
+	subEffort := recommendedSubagentEffort(CatalogModel{ID: rec.ModelID})
+
+	rec.Slot = SlotSharedPair
+	rec.SlotTitle = fmt.Sprintf("Slot 5 · Shared-Weights Orchestration (2×%dK · parallel: 2)", perSlot/1024)
+	rec.Variant = VariantSharedPair
+	rec.VariantLabel = fmt.Sprintf("Shared Weights · 2×%dK (%s planner + %s subagent)", perSlot/1024, "medium", subEffort)
+	rec.VariantIntent = fmt.Sprintf("Loads %s ONCE in VRAM with parallel: 2 (2×%dK slots) behind Pair Mux: 'planner' uses thinking: medium while 'subagent' injects thinking: %s — faster continuous batching and half the VRAM vs. two separate models.",
+		shortModelLabel(rec.ModelName), perSlot/1024, subEffort)
+	rec.Parallel = 2
+	rec.SubagentEffort = subEffort
+	rec.PerSlotContext = perSlot
+	rec.ShortContextAlternate = nil
+	rec.Parallel2Possible = false
+	rec.Parallel2Note = ""
+	rec.SuggestedConfigID = config.SlugifyID(fmt.Sprintf("shared-pair-%s-%s-2x%dk", rec.Engine, baseModelKey(rec.ModelID), perSlot/1024))
+	rec.SuggestedConfigName = fmt.Sprintf("Shared Pair: %s (2×%dK · P2)", shortModelLabel(rec.ModelName), perSlot/1024)
+	rec.Memory.Summary = fmt.Sprintf("Single-model %.1f / %.1f GiB usable VRAM (2×%dK slots = %dK pool, %.1f GiB headroom)",
+		float64(rec.Memory.TotalEstVRAMMiB)/1024.0, float64(rec.Memory.UsableVRAMMiB)/1024.0,
+		perSlot/1024, rec.ContextSize/1024, float64(rec.Memory.VRAMHeadroomMiB)/1024.0)
+	rec.FitRationale = fmt.Sprintf("Shared-Weights Dual-Profile Pair Mux (%s, parallel: 2, 2×%dK = %dK total): reuses one weight set for both 'planner' (thinking: medium) and 'subagent' (thinking: %s) in %.1f / %.1f GiB VRAM.",
+		rec.Engine, perSlot/1024, rec.ContextSize/1024, subEffort,
+		float64(rec.Memory.TotalEstVRAMMiB)/1024.0, float64(rec.Memory.UsableVRAMMiB)/1024.0)
+	rec.YAML = RenderSharedPairYAML(rec, caps, opts.RuntimeDir, port)
+	return rec, true
+}
+
 func pickBestPair(pool []CatalogModel, cat *Catalog, caps SystemCapabilities, opts SolveOptions, slot1 Recommendation, port int) (Recommendation, bool) {
 	usableVRAM := caps.Headroom.UsableVRAMMiB
 	usableRAM := caps.Headroom.UsableRAMMiB
@@ -505,15 +630,12 @@ func pickBestPair(pool []CatalogModel, cat *Catalog, caps SystemCapabilities, op
 		coCaps.Headroom.UsableRAMMiB = remRAM
 
 		for _, m := range pool {
-			if m.TotalParamsB >= 80.0 {
+			// Dual-Model Pair strictly pairs TWO DIFFERENT model families (Planner + smaller/distinct Subagent)
+			// so it serves as a clean apples-to-apples alternative to Slot 5 Shared-Weights (parallel: 2).
+			if m.TotalParamsB >= 80.0 || baseModelKey(m.ID) == baseModelKey(planner.ModelID) {
 				continue
 			}
 			for _, q := range m.Quants {
-				// Never duplicate the exact same (engine, model, quant) twice in a pair (parallel: 2 handles that in half the VRAM).
-				// Cross-engine / compact-quant pairings (e.g. Basalt NVFP4 256K + llama.cpp GSQ-RCO IQ3_XXS 32K) ARE allowed!
-				if m.ID == planner.ModelID && strings.EqualFold(q.ID, planner.Quant.ID) {
-					continue
-				}
 				cand, ok := evaluateCandidate(m, q, coCaps, opts, FloorMinContext, FloorMinContext)
 				if !ok || !isSubagentSpeedViable(m, cand) {
 					continue
@@ -557,9 +679,9 @@ func pickBestPair(pool []CatalogModel, cat *Catalog, caps SystemCapabilities, op
 
 	pair := planner
 	pair.Slot = SlotPair
-	pair.SlotTitle = "Slot 5 · Dual-Model Pair (Planner + Subagent)"
+	pair.SlotTitle = "Slot 6 · Dual-Model Pair (Two Different Models)"
 	pair.Variant = VariantPair
-	pair.VariantLabel = "Co-Resident Planner + 32K Subagent (Single Endpoint)"
+	pair.VariantLabel = "Co-Resident Planner + Distinct 32K Subagent (Single Endpoint)"
 	pair.VariantIntent = fmt.Sprintf("Manages BOTH %s (alias: planner) and %s (alias: subagent, 32K) in ONE RunConfig behind LlamaWatcher's built-in Pair Mux proxy — zero Hermes provider changes needed.",
 		planner.ModelName, sub.ModelName)
 	pair.ShortContextAlternate = nil
@@ -1276,6 +1398,98 @@ func RenderRecommendedYAML(rec Recommendation, caps SystemCapabilities, runtimeD
 	}
 
 	args := buildEngineArgs(rec, caps)
+	b.WriteString("\nargs:\n")
+	argKeys := make([]string, 0, len(args))
+	for k := range args {
+		argKeys = append(argKeys, k)
+	}
+	sort.Strings(argKeys)
+	for _, k := range argKeys {
+		writeYAMLArg(&b, k, args[k])
+	}
+	return b.String()
+}
+
+// RenderSharedPairYAML generates a single-engine parallel: 2 Shared-Weights Dual-Profile RunConfig YAML
+// that serves both 'planner' (thinking: medium) and 'subagent' (thinking: low/none) behind Pair Mux
+// while loading model weights only once in VRAM.
+func RenderSharedPairYAML(rec Recommendation, caps SystemCapabilities, runtimeDir string, port int) string {
+	if port <= 0 {
+		port = 8082
+	}
+	perSlotK := rec.ContextSize / 2048
+	if rec.PerSlotContext > 0 {
+		perSlotK = rec.PerSlotContext / 1024
+	}
+	subEffort := strings.TrimSpace(rec.SubagentEffort)
+	if subEffort == "" {
+		subEffort = "low"
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Auto-sized Shared-Weights Orchestration (parallel: 2) by LlamaWatcher for %s (%s)\n", caps.VRAMTierLabel, caps.Headroom.OSProfile)
+	fmt.Fprintf(&b, "# %s\n", rec.FitRationale)
+	fmt.Fprintf(&b, "# Single weight set in VRAM with 2x%dK slots (%dK total) behind built-in Pair Mux (GET /v1/models lists 'planner' and 'subagent').\n",
+		perSlotK, rec.ContextSize/1024)
+
+	if rec.Engine != config.EngineLlamaCpp {
+		fmt.Fprintf(&b, "engine: %s\n", rec.Engine)
+	}
+	b.WriteString("pair_alias: planner\n")
+	fmt.Fprintf(&b, "name: %s\n", yamlScalar(rec.SuggestedConfigName))
+	fmt.Fprintf(&b, "description: %s\n", yamlScalar(fmt.Sprintf("%s — %s", rec.VariantLabel, rec.Memory.Summary)))
+
+	if strings.TrimSpace(runtimeDir) != "" {
+		fmt.Fprintf(&b, "runtime_dir: %s\n", yamlScalar(runtimeDir))
+	}
+	b.WriteString("priority: below_normal\n")
+	b.WriteString("auto_restart: false\n")
+
+	env := map[string]string{}
+	if caps.TargetGPU != nil && caps.TargetGPU.Vendor == "nvidia" && !caps.UnifiedMemory {
+		env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+		env["CUDA_VISIBLE_DEVICES"] = fmt.Sprintf("%d", caps.TargetGPU.Index)
+	}
+	if len(env) > 0 {
+		b.WriteString("env:\n")
+		keys := make([]string, 0, len(env))
+		for k := range env {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fmt.Fprintf(&b, "  %s: %s\n", k, yamlScalar(env[k]))
+		}
+	}
+
+	b.WriteString("host: 127.0.0.1\n")
+	fmt.Fprintf(&b, "port: %d\n", port)
+
+	modelVal := rec.LocalModelPath
+	if modelVal == "" && len(rec.Quant.Files) > 0 {
+		repoFolder := strings.ReplaceAll(rec.Quant.Repo, "/", "__")
+		modelVal = filepath.ToSlash(filepath.Join(repoFolder, rec.Quant.Files[0].Path))
+	}
+	if rec.Engine == config.EngineStrata && rec.LocalModelPath == "" && rec.Quant.StrataFamily != "" && rec.Quant.StrataModel != "" {
+		fmt.Fprintf(&b, "# model: %s\n", yamlScalar(modelVal))
+		fmt.Fprintf(&b, "model: %s\n", yamlScalar(rec.Quant.StrataFamily))
+	} else if modelVal != "" {
+		fmt.Fprintf(&b, "model: %s\n", yamlScalar(modelVal))
+	}
+
+	b.WriteString("\nsubagent_profile:\n")
+	b.WriteString("  alias: subagent\n")
+	b.WriteString("  planner_reasoning_effort: medium\n")
+	fmt.Fprintf(&b, "  reasoning_effort: %s\n", subEffort)
+
+	recForArgs := rec
+	recForArgs.Parallel = 2
+	args := buildEngineArgs(recForArgs, caps)
+	if rec.Engine == config.EngineBasalt {
+		args["max-running"] = 2
+		args["kv-pool"] = rec.ContextSize
+		args["prompt-cache"] = 2
+	}
 	b.WriteString("\nargs:\n")
 	argKeys := make([]string, 0, len(args))
 	for k := range args {

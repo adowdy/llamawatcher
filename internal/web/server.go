@@ -678,7 +678,18 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 	findChosen := func(solveRes recommend.SolveResponse) *recommend.Recommendation {
 		wantAlt := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantHighIntel32K)
 		wantSubagent := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantSubagent32K)
+		wantSharedPair := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantSharedPair)
 		wantPair := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantPair)
+		if wantSharedPair {
+			for i := range solveRes.Recommendations {
+				rec := &solveRes.Recommendations[i]
+				if rec.Slot == recommend.SlotSharedPair && rec.ModelID == body.ModelID &&
+					(body.QuantID == "" || strings.EqualFold(rec.Quant.ID, body.QuantID)) {
+					return rec
+				}
+			}
+			return nil
+		}
 		if wantPair {
 			for i := range solveRes.Recommendations {
 				rec := &solveRes.Recommendations[i]
@@ -758,7 +769,9 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 	}
 
 	var rawYAML string
-	if recCopy.PairCompanion != nil {
+	if recCopy.Slot == recommend.SlotSharedPair {
+		rawYAML = recommend.RenderSharedPairYAML(recCopy, caps, targetRuntimeDir, port)
+	} else if recCopy.PairCompanion != nil {
 		rawYAML = recommend.RenderPairYAML(recCopy, *recCopy.PairCompanion, caps, targetRuntimeDir, subagentRuntimeDir, port)
 	} else {
 		rawYAML = recommend.RenderRecommendedYAML(recCopy, caps, targetRuntimeDir, port)

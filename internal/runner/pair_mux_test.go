@@ -183,3 +183,104 @@ func TestPairMuxRoutingAuthDiscoveryAndConcurrency(t *testing.T) {
 		t.Fatalf("expected stem match to route to subagent, got %+v", outStem)
 	}
 }
+
+func TestSharedWeightsPairMuxInjectsPerAliasReasoningEffort(t *testing.T) {
+	var mu sync.Mutex
+	var captured []map[string]any
+
+	sharedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"object": "list",
+				"data":   []map[string]any{{"id": "Muse-Glimmer-1.5-30B-NVFP4"}},
+			})
+		case "/v1/chat/completions", "/v1/responses":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			body["_path"] = r.URL.Path
+			mu.Lock()
+			captured = append(captured, body)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(body)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer sharedSrv.Close()
+
+	port, err := pickFreeLoopbackPort(0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux, err := startPairMux("127.0.0.1", port, "shared-key",
+		pairBackendConfig{Alias: "planner", Engine: "llama.cpp", BaseURL: sharedSrv.URL, ReasoningEffort: "medium"},
+		pairBackendConfig{Alias: "subagent", Engine: "llama.cpp", BaseURL: sharedSrv.URL, ReasoningEffort: "low", ReasoningBudgetTokens: 256},
+	)
+	if err != nil {
+		t.Fatalf("startPairMux: %v", err)
+	}
+	defer mux.Close()
+	mux.SetHealth(true, true)
+	mux.RefreshModels(context.Background())
+
+	baseURL := "http://" + mux.Addr()
+
+	// /health indicates shared_weights: true.
+	hResp, err := http.Get(baseURL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var healthJSON map[string]any
+	_ = json.NewDecoder(hResp.Body).Decode(&healthJSON)
+	_ = hResp.Body.Close()
+	if healthJSON["shared_weights"] != true || healthJSON["mode"] != "shared_weights" {
+		t.Fatalf("expected shared_weights health payload, got %+v", healthJSON)
+	}
+
+	postRaw := func(path, payload string) map[string]any {
+		r, _ := http.NewRequest(http.MethodPost, baseURL+path, bytes.NewBufferString(payload))
+		r.Header.Set("Authorization", "Bearer shared-key")
+		r.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return out
+	}
+
+	// 1. Subagent /v1/chat/completions injects reasoning_effort="low", chat_template_kwargs.reasoning_effort="low", and reasoning_budget_tokens=256.
+	subChat := postRaw("/v1/chat/completions", `{"model":"subagent","messages":[{"role":"user","content":"hi"}]}`)
+	if subChat["model"] != "Muse-Glimmer-1.5-30B-NVFP4" || subChat["reasoning_effort"] != "low" || subChat["reasoning_budget_tokens"] != float64(256) {
+		t.Fatalf("unexpected subagent chat injection: %+v", subChat)
+	}
+	ctk, _ := subChat["chat_template_kwargs"].(map[string]any)
+	if ctk["reasoning_effort"] != "low" {
+		t.Fatalf("expected llama.cpp chat_template_kwargs.reasoning_effort=low, got %+v", subChat["chat_template_kwargs"])
+	}
+
+	// 2. Planner /v1/chat/completions injects reasoning_effort="medium" and NO subagent budget cap.
+	planChat := postRaw("/v1/chat/completions", `{"model":"planner","messages":[{"role":"user","content":"plan"}]}`)
+	if planChat["reasoning_effort"] != "medium" {
+		t.Fatalf("expected planner reasoning_effort=medium, got %+v", planChat)
+	}
+	if _, hasBudget := planChat["reasoning_budget_tokens"]; hasBudget {
+		t.Fatalf("planner should not inherit subagent budget cap: %+v", planChat)
+	}
+
+	// 3. Subagent /v1/responses (Hermes codex_responses) injects reasoning: {"effort": "low"}.
+	subResp := postRaw("/v1/responses", `{"model":"subagent","input":"hi"}`)
+	rObj, _ := subResp["reasoning"].(map[string]any)
+	if rObj["effort"] != "low" {
+		t.Fatalf("expected /v1/responses reasoning.effort=low, got %+v", subResp)
+	}
+
+	// 4. Caller-provided reasoning_effort is preserved (never clobbered).
+	explicit := postRaw("/v1/chat/completions", `{"model":"subagent","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`)
+	if explicit["reasoning_effort"] != "high" {
+		t.Fatalf("expected caller explicit reasoning_effort=high preserved, got %+v", explicit)
+	}
+}

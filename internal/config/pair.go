@@ -23,9 +23,29 @@ type CompanionConfig struct {
 	Port       int               `yaml:"port,omitempty" json:"port,omitempty"` // optional internal loopback port
 }
 
-// IsPair reports whether rc manages both a primary Planner and a co-resident Companion subagent.
+// SubagentProfileConfig enables Shared-Weights Dual-Profile orchestration on a single parallel>=2 engine:
+// one model stays loaded in VRAM (saving 10+ GiB vs two models) while the built-in Pair Mux exposes
+// both 'planner' and 'subagent' aliases on host:port and injects distinct reasoning_effort defaults per alias.
+type SubagentProfileConfig struct {
+	Alias                 string `yaml:"alias,omitempty" json:"alias,omitempty"`                                       // default "subagent"
+	PlannerEffort         string `yaml:"planner_reasoning_effort,omitempty" json:"planner_reasoning_effort,omitempty"` // optional default effort for planner alias (e.g. "medium")
+	ReasoningEffort       string `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`                 // injected on subagent alias when omitted (e.g. "low" or "none")
+	ReasoningBudgetTokens int    `yaml:"reasoning_budget_tokens,omitempty" json:"reasoning_budget_tokens,omitempty"`   // optional thinking token cap on subagent alias
+}
+
+// IsPair reports whether rc manages both a primary Planner and a co-resident Companion subagent (2 processes).
 func (rc RunConfig) IsPair() bool {
 	return rc.Companion != nil && strings.TrimSpace(rc.Companion.Model) != ""
+}
+
+// IsSharedPair reports whether rc exposes planner + subagent aliases backed by ONE shared-weights parallel engine.
+func (rc RunConfig) IsSharedPair() bool {
+	return !rc.IsPair() && rc.SubagentProfile != nil
+}
+
+// UsesPairMux reports whether rc launches behind LlamaWatcher's built-in Pair Mux proxy.
+func (rc RunConfig) UsesPairMux() bool {
+	return rc.IsPair() || rc.IsSharedPair()
 }
 
 // PlannerAlias returns the Pair Mux model alias for the primary model (default "planner").
@@ -36,10 +56,15 @@ func (rc RunConfig) PlannerAlias() string {
 	return "planner"
 }
 
-// CompanionAlias returns the Pair Mux model alias for the companion subagent (default "subagent").
+// CompanionAlias returns the Pair Mux model alias for the companion or shared-profile subagent (default "subagent").
 func (rc RunConfig) CompanionAlias() string {
 	if rc.Companion != nil {
 		if a := strings.TrimSpace(rc.Companion.Alias); a != "" {
+			return a
+		}
+	}
+	if rc.SubagentProfile != nil {
+		if a := strings.TrimSpace(rc.SubagentProfile.Alias); a != "" {
 			return a
 		}
 	}
@@ -51,6 +76,7 @@ func (rc RunConfig) CompanionAlias() string {
 func (rc RunConfig) PlannerInternalRunConfig(internalPort int) RunConfig {
 	p := rc
 	p.Companion = nil
+	p.SubagentProfile = nil
 	p.Host = "127.0.0.1"
 	p.Port = internalPort
 	p.Args = stripAuthArgs(rc.Args)
@@ -146,12 +172,6 @@ func BuildPairPreviews(app AppConfig, rc RunConfig, plannerPort, companionPort i
 
 func buildPairPreview(app AppConfig, rc RunConfig) CommandPreview {
 	pPort := 18082
-	cPort := 18083
-	if rc.Companion != nil && rc.Companion.Port > 0 {
-		cPort = rc.Companion.Port
-	}
-	plannerPrev, compPrev := BuildPairPreviews(app, rc, pPort, cPort)
-
 	pubHost := strings.TrimSpace(rc.Host)
 	if pubHost == "" || pubHost == "0.0.0.0" || pubHost == "::" {
 		pubHost = "127.0.0.1"
@@ -161,6 +181,23 @@ func buildPairPreview(app AppConfig, rc RunConfig) CommandPreview {
 		pubPort = 8082
 	}
 	pubEndpoint := fmt.Sprintf("http://%s:%d", pubHost, pubPort)
+
+	if rc.IsSharedPair() {
+		plannerPrev := buildSingleCommand(app, rc.PlannerInternalRunConfig(pPort))
+		merged := plannerPrev
+		merged.IsPair = true
+		merged.SharedWeights = true
+		merged.PairAliases = []string{rc.PlannerAlias(), rc.CompanionAlias()}
+		merged.EndpointURL = pubEndpoint
+		merged.HealthURL = pubEndpoint + "/health"
+		return merged
+	}
+
+	cPort := 18083
+	if rc.Companion != nil && rc.Companion.Port > 0 {
+		cPort = rc.Companion.Port
+	}
+	plannerPrev, compPrev := BuildPairPreviews(app, rc, pPort, cPort)
 
 	merged := plannerPrev
 	merged.IsPair = true
