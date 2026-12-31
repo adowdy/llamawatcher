@@ -224,23 +224,26 @@ func (s *Server) handleAgentEnv(w http.ResponseWriter, r *http.Request) {
 	configs, _ := config.LoadAllRunConfigs(configsDir)
 
 	type configSummary struct {
-		ID             string   `json:"id"`
-		Name           string   `json:"name"`
-		Engine         string   `json:"engine"`
-		Port           int      `json:"port"`
-		AllowRemoteRun bool     `json:"allow_remote_run"`
-		Warnings       []string `json:"warnings,omitempty"`
-		LaunchErrors   []string `json:"launch_errors,omitempty"`
+		ID             string             `json:"id"`
+		Name           string             `json:"name"`
+		Engine         string             `json:"engine"`
+		Port           int                `json:"port"`
+		AllowRemoteRun bool               `json:"allow_remote_run"`
+		BestPerf       *ConfigPerfSummary `json:"best_perf,omitempty"`
+		Warnings       []string           `json:"warnings,omitempty"`
+		LaunchErrors   []string           `json:"launch_errors,omitempty"`
 	}
+	lastRun, bestPerf := s.configActivitySnapshot()
 	cfgSummaries := make([]configSummary, 0, len(configs))
 	for _, rc := range configs {
-		view := s.buildConfigView(appCfg, rc)
+		view := s.buildConfigViewWithMeta(appCfg, rc, lastRun, bestPerf)
 		cfgSummaries = append(cfgSummaries, configSummary{
 			ID:             rc.ID,
 			Name:           rc.Name,
 			Engine:         view.Preview.Engine,
 			Port:           rc.Port,
 			AllowRemoteRun: rc.AllowRemoteRun,
+			BestPerf:       view.BestPerf,
 			Warnings:       view.Preview.Warnings,
 			LaunchErrors:   view.Preview.LaunchErrors,
 		})
@@ -266,16 +269,20 @@ func (s *Server) handleAgentEnv(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	caps := s.detectCapabilities(r.Context())
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"role":           p.Role,
-		"allow_bench":    p.Role == auth.RoleAdmin || (p.Role == auth.RoleRunner && p.AllowBench),
-		"system":         sysinfo.Query(),
-		"gpus":           gpu.Query(r.Context()),
-		"active_status":  s.manager.GetStatus(),
-		"configs":        cfgSummaries,
-		"runtimes_count": runtimesCount,
-		"models_count":   modelsCount,
-		"suites":         suitesOut,
+		"role":               p.Role,
+		"allow_bench":        p.Role == auth.RoleAdmin || (p.Role == auth.RoleRunner && p.AllowBench),
+		"system":             sysinfo.Query(),
+		"gpus":               gpu.Query(r.Context()),
+		"hardware_profile":   caps,
+		"recommended_engine": caps.RecommendedEngine,
+		"active_status":      s.manager.GetStatus(),
+		"configs":            cfgSummaries,
+		"runtimes_count":     runtimesCount,
+		"models_count":       modelsCount,
+		"suites":             suitesOut,
 	})
 }
 
@@ -283,6 +290,7 @@ func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
 	p := callerPrincipal(r)
 	configs, _ := config.LoadAllRunConfigs(s.currentConfigsDir())
 	st := s.manager.GetStatus()
+	caps := s.detectCapabilities(r.Context())
 
 	var b strings.Builder
 	b.WriteString("# LlamaWatcher Agent Guide\n\n")
@@ -295,7 +303,16 @@ func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
 	if st.ActiveConfigID != "" {
 		fmt.Fprintf(&b, " (config: `%s`, port: %d)", st.ActiveConfigID, st.Port)
 	}
-	b.WriteString("\n\n## Available Configs\n")
+	b.WriteString("\n")
+	if caps.TargetGPU != nil {
+		fmt.Fprintf(&b, "- **Hardware Tier**: `%s` (`%s`, %.1f / %.1f GiB usable VRAM after %.1f GiB `%s` reserve) · **Recommended Engine**: `%s`\n",
+			caps.VRAMTierLabel, caps.TargetGPU.Name,
+			float64(caps.Headroom.UsableVRAMMiB)/1024.0, float64(caps.TargetGPU.TotalVRAMMiB)/1024.0,
+			float64(caps.Headroom.VRAMReserveMiB)/1024.0, caps.Headroom.OSProfile, caps.RecommendedEngine)
+	} else {
+		fmt.Fprintf(&b, "- **Hardware Tier**: `%s` · **Recommended Engine**: `%s`\n", caps.VRAMTierLabel, caps.RecommendedEngine)
+	}
+	b.WriteString("\n## Available Configs\n")
 	if len(configs) == 0 {
 		b.WriteString("- _(no configs found)_\n")
 	}
@@ -308,7 +325,8 @@ func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	b.WriteString("\n## Recommended Low-Token Workflow\n")
-	b.WriteString("1. Call `GET /api/agent/env` (or `llamawatcher env`) for hardware, GPUs, active status, configs, and suites in one request.\n")
+	b.WriteString("1. Call `GET /api/agent/env` (or `llamawatcher env`) for hardware profile, GPUs, active status, configs (with measured speed-tier badges), and suites in one request.\n")
+	b.WriteString("2. Inspect hardware-sized model fits via `GET /api/hardware/profile` and `GET /api/recommendations?engine=llama.cpp|basalt|strata` (or `GET /api/configs/{id}/agent-context` for a full tuning bundle with sibling catalog picks).\n")
 	if p.Role == auth.RoleObserver {
 		b.WriteString("2. Observer tokens are read-only. Inspect `GET /api/configs`, `GET /api/logs`, `GET /api/crashes`, and `GET /api/bench/state`, then propose next steps to the admin.\n")
 	} else {

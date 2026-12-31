@@ -1,0 +1,44 @@
+# Contrasting Example (1 of 2): Windows 10/11 Desktop + Browser Dashboard
+# Compare with: configs/examples/qwen4-35b-a3b-headless-linux.yaml
+#
+# Target: Single 24-32 GB NVIDIA GPU running alongside Windows 10/11 desktop,
+# DWM compositor, monitor display, and a browser open to LlamaWatcher (~2.2 GiB VRAM reserved).
+#
+# Empirical RTX 5090 measurement:
+#   - Peak VRAM: 25,592 MiB (24.99 GiB) — leaves ~6.8 GiB headroom on 32 GB Windows desktop
+#   - Peak RAM:  18,760 MiB (per_layer_token_embd offloaded to CPU RAM)
+#   - Practical Rigor: 100.0 IQ (198.6 tok/s [agentic-plaid]), Deep-Context 48K+112K: 100.0 IQ
+
+engine: llama.cpp
+name: "Qwen4-35B-A3B (Windows Desktop · 128K Baseline)"
+description: "Conservative Windows desktop config reserving ~2.2 GiB VRAM for OS/browser; parallel=1, 128K q8_0 KV."
+host: 127.0.0.1
+port: 8080
+priority: below_normal
+auto_restart: false
+
+env:
+  CUDA_DEVICE_ORDER: "PCI_BUS_ID"
+  CUDA_VISIBLE_DEVICES: "0"   # Pin to largest GPU; leave display GPU untouched on multi-GPU rigs
+
+model: Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+
+args:
+  device: CUDA0
+  main-gpu: 0
+  n-gpu-layers: 999
+  ctx-size: 131072            # 128K context leaves generous Windows desktop/browser margin
+  parallel: 1                 # Single-slot baseline for pi/opencode task chains
+  cache-type-k: q8_0
+  cache-type-v: q8_0
+  flash-attn: "on"
+  jinja: true
+  threads: 12                 # Match physical CPU cores
+  batch-size: 512
+  ubatch-size: 512
+  temp: 0.6
+  top-p: 0.95
+  top-k: 20
+  min-p: 0
+  override-tensor:
+    - "per_layer_token_embd=CPU"
