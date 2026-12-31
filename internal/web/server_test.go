@@ -1377,3 +1377,41 @@ func TestDefaultHostPortAndAutoEngineAPIKeyOnGeneratedConfigs(t *testing.T) {
 		t.Fatalf("expected 0.0.0.0:8082 + secret_file:engine_api_key on llama.cpp template config, got: %s", tplRec.Body.String())
 	}
 }
+
+func TestDottedConfigIDSaveRenameDelete(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	h := srv.Handler()
+	id := "muse-glimmer-1.5-30b-basalt-nvfp4"
+	cfgPath := filepath.Join(base, "configs", id+".yaml")
+	raw := "name: Muse-Glimmer-1.5-30B NVFP4 (Basalt · 128K)\nengine: basalt\nhost: 0.0.0.0\nport: 8082\nmodel: glimmer.basalt\n"
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Save edited YAML on dotted ID.
+	saveRec := doJSONReq(t, h, http.MethodPut, "/api/configs/"+id, map[string]any{
+		"raw_yaml": raw + "auto_restart: true\n",
+	})
+	if saveRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/configs/%s status=%d body=%s", id, saveRec.Code, saveRec.Body.String())
+	}
+
+	// Rename dotted ID -> another dotted ID.
+	renamedID := "muse-glimmer-1.5-30b-nvfp4"
+	renRec := doJSONReq(t, h, http.MethodPost, "/api/configs/"+id+"/rename", map[string]any{
+		"new_id": renamedID,
+		"name":   "Muse-Glimmer-1.5-30B NVFP4",
+	})
+	if renRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/configs/%s/rename status=%d body=%s", id, renRec.Code, renRec.Body.String())
+	}
+
+	// Delete dotted ID.
+	delRec := doJSONReq(t, h, http.MethodDelete, "/api/configs/"+renamedID, nil)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/configs/%s status=%d body=%s", renamedID, delRec.Code, delRec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(base, "configs", renamedID+".yaml")); !os.IsNotExist(err) {
+		t.Fatalf("expected %s.yaml removed from disk, err=%v", renamedID, err)
+	}
+}

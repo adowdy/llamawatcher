@@ -16,7 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var validIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
+var validIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 // AppConfig holds global defaults loaded from configs/_app.yaml.
 type AppConfig struct {
@@ -253,10 +253,10 @@ func ParseRunConfigYAML(rawYAML, id string) (RunConfig, error) {
 	return rc, nil
 }
 
-// ValidateID ensures config IDs are safe filenames without path traversal or leading underscores.
+// ValidateID ensures config IDs are safe filenames without path traversal or leading underscores/dots.
 func ValidateID(id string) error {
-	if !validIDPattern.MatchString(id) {
-		return fmt.Errorf("invalid config id %q: use letters, digits, '-' or '_' (cannot start with '_')", id)
+	if !validIDPattern.MatchString(id) || strings.Contains(id, "..") || strings.HasSuffix(id, ".") {
+		return fmt.Errorf("invalid config id %q: use letters, digits, '.', '-' or '_' (cannot start with '_' or '.', end with '.', or contain '..')", id)
 	}
 	return nil
 }
