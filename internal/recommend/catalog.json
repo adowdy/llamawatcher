@@ -874,7 +874,7 @@
         "vision": "dynamic",
         "checkpoint-pool-mib": 512,
         "prompt-cache": 1,
-        "ram-reserve-mib": 1024,
+        "ram-reserve-mib": 512,
         "fit-max-tokens": true,
         "force-call-on-reopen": true,
         "thinking-loop-tokens": 64,
@@ -941,7 +941,7 @@
         "expert-cache": "auto",
         "checkpoint-pool-mib": 512,
         "prompt-cache": 1,
-        "ram-reserve-mib": 1024,
+        "ram-reserve-mib": 512,
         "fit-max-tokens": true,
         "health-loading": "503"
       },
@@ -1002,7 +1002,7 @@
       "harness_args": {
         "checkpoint-pool-mib": 512,
         "prompt-cache": 1,
-        "ram-reserve-mib": 1024,
+        "ram-reserve-mib": 512,
         "fit-max-tokens": true,
         "health-loading": "503"
       },
@@ -1062,7 +1062,7 @@
       "harness_args": {
         "checkpoint-pool-mib": 512,
         "prompt-cache": 1,
-        "ram-reserve-mib": 1024,
+        "ram-reserve-mib": 512,
         "fit-max-tokens": true,
         "health-loading": "503"
       },
@@ -1123,7 +1123,7 @@
       "harness_args": {
         "checkpoint-pool-mib": 512,
         "prompt-cache": 1,
-        "ram-reserve-mib": 1024,
+        "ram-reserve-mib": 512,
         "fit-max-tokens": true,
         "health-loading": "503"
       },
@@ -1166,7 +1166,7 @@
         "expert-cache": "auto",
         "checkpoint-pool-mib": 512,
         "prompt-cache": 1,
-        "ram-reserve-mib": 1024,
+        "ram-reserve-mib": 512,
         "fit-max-tokens": true,
         "health-loading": "503"
       },

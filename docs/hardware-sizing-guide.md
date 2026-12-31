@@ -101,8 +101,8 @@ LlamaWatcher attaches speed-tier badges **strictly from real measured benchmark 
 | **5 – 15 tok/s** | `human-reading` | Human reading pace; tolerable for patient async/background work |
 | **15 – 30 tok/s** | `agentic-poor` | Usable for unattended cron/background agents |
 | **30 – 50 tok/s** | `agentic-medium` | Minimum sweet spot where live pair-coding becomes viable |
-| **50 – 90 tok/s** | `agentic-fast` | Comfort zone — snappy, responsive daily-driver throughput |
-| **90+ tok/s** | `agentic-plaid` | *"They've gone to plaid!"* (CSS tartan badge) — ultra-fast multi-step agent loops |
+| **50 – 90 tok/s** | `fast` | Comfort zone — snappy, responsive daily-driver throughput |
+| **90+ tok/s** | `xfast` | *"They've gone to plaid!"* (CSS tartan badge) — ultra-fast multi-step agent loops |
 
 ---
 

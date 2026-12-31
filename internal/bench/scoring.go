@@ -366,19 +366,40 @@ func ClassifySpeedTier(avgGenTPS float64) *SpeedTierInfo {
 		}
 	case avgGenTPS < 90.0:
 		return &SpeedTierInfo{
-			ID:          "agentic-fast",
-			Label:       "agentic-fast",
+			ID:          "fast",
+			Label:       "fast",
 			Range:       "50–90 tok/s",
 			Description: "50–90 tok/s — comfort zone: snappy, responsive daily-driver agent throughput.",
 		}
 	default:
 		return &SpeedTierInfo{
-			ID:          "agentic-plaid",
-			Label:       "agentic-plaid",
+			ID:          "xfast",
+			Label:       "xfast",
 			Range:       "90+ tok/s",
 			Description: "90+ tok/s — they've gone to plaid! Ultra-fast interactive agent & multi-step task-chain throughput.",
 		}
 	}
+}
+
+// NormalizeSpeedTier migrates legacy saved speed-tier labels ("agentic-fast" -> "fast",
+// "agentic-plaid" -> "xfast") and backfills nil tiers when measured avgGenTPS > 0.
+func NormalizeSpeedTier(tier *SpeedTierInfo, avgGenTPS float64) *SpeedTierInfo {
+	if tier == nil {
+		if avgGenTPS > 0 {
+			return ClassifySpeedTier(avgGenTPS)
+		}
+		return nil
+	}
+	cp := *tier
+	switch cp.ID {
+	case "agentic-fast":
+		cp.ID = "fast"
+		cp.Label = "fast"
+	case "agentic-plaid":
+		cp.ID = "xfast"
+		cp.Label = "xfast"
+	}
+	return &cp
 }
 
 func round1(v float64) float64 { return math.Round(v*10) / 10 }

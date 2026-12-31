@@ -1154,10 +1154,10 @@ func TestRecommendationsEndpointAndCreateConfig(t *testing.T) {
 		}
 	}
 
-	// 2. 32 GB RTX 5090 Basalt returns verified speed_tier (agentic-plaid) and creates a valid hardware-tuned YAML config.
+	// 2. 32 GB RTX 5090 Basalt returns verified speed_tier (xfast) and creates a valid hardware-tuned YAML config.
 	rec5090 := doJSONReq(t, srv.Handler(), http.MethodGet, "/api/recommendations?preset=win-32gb-5090&engine=basalt", nil)
-	if rec5090.Code != http.StatusOK || !strings.Contains(rec5090.Body.String(), `"agentic-plaid"`) {
-		t.Fatalf("expected agentic-plaid verified benchmark for 5090 basalt, got %d %s", rec5090.Code, rec5090.Body.String())
+	if rec5090.Code != http.StatusOK || !strings.Contains(rec5090.Body.String(), `"xfast"`) {
+		t.Fatalf("expected xfast verified benchmark for 5090 basalt, got %d %s", rec5090.Code, rec5090.Body.String())
 	}
 
 	createPayload := map[string]any{
@@ -1245,7 +1245,7 @@ func TestAgentContextAndSpringboardEnrichment(t *testing.T) {
 	for _, want := range []string{
 		"## Detected Hardware Tier & Default Sizing Constraints",
 		"Headroom Reserve",
-		"SpeedTier=`agentic-plaid`",
+		"SpeedTier=`xfast`",
 		"ObservedVRAM=25592/32607 MiB",
 		"## Catalog Sibling Options for This Hardware",
 	} {
@@ -1259,7 +1259,7 @@ func TestAgentContextAndSpringboardEnrichment(t *testing.T) {
 	if envRec.Code != http.StatusOK {
 		t.Fatalf("GET /api/agent/env = %d %s", envRec.Code, envRec.Body.String())
 	}
-	for _, want := range []string{`"hardware_profile":`, `"recommended_engine":`, `"best_perf":`, `"agentic-plaid"`} {
+	for _, want := range []string{`"hardware_profile":`, `"recommended_engine":`, `"best_perf":`, `"xfast"`} {
 		if !strings.Contains(envRec.Body.String(), want) {
 			t.Fatalf("/api/agent/env missing %s: %s", want, envRec.Body.String())
 		}
@@ -1608,9 +1608,101 @@ func TestMultiFolderModelLibraryAndStarterInLibraryAPIs(t *testing.T) {
 
 	// 6. UI contains multi-folder Settings input, In Library indicator, and Parallel 2 possible badge elements.
 	idx := doJSONReq(t, h, http.MethodGet, "/", nil).Body.String()
-	for _, needle := range []string{"extraModelsDirsList", "btnAddExtraModelDir", "in-library-pill", "wizStarterInLibrary", "data-starter-slot", "Parallel 2 possible"} {
+	for _, needle := range []string{"extraModelsDirsList", "btnAddExtraModelDir", "extraRuntimesDirsList", "btnAddExtraRuntimeDir", "in-library-pill", "wizStarterInLibrary", "data-starter-slot", "Parallel 2 possible", "wizStep1", "wizExtraRuntimesList", "wizEngineApiKey", "speed-xfast"} {
 		if !strings.Contains(idx, needle) {
 			t.Fatalf("expected %q in index.html", needle)
 		}
+	}
+}
+
+func TestExtraRuntimesDirsAndHelloWorldWizardEndpoint(t *testing.T) {
+	base := t.TempDir()
+	configsDir := filepath.Join(base, "configs")
+	primaryRt := filepath.Join(base, "rt-primary")
+	extraRt := filepath.Join(base, "rt-extra")
+	extraLlama := filepath.Join(extraRt, "llama-b14000")
+	extraModels := filepath.Join(base, "models-extra")
+	for _, d := range []string{configsDir, primaryRt, extraLlama, extraModels} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(extraLlama, config.DefaultBinaryName()), []byte("stub-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	helloPath := filepath.Join(extraModels, "qwen2.5-0.5b-instruct-q4_k_m.gguf")
+	if err := os.WriteFile(helloPath, make([]byte, 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	store := settings.NewStore(base)
+	appCfg := config.DefaultAppConfig()
+	mgr := runner.NewManager(appCfg, nil)
+	srv := NewServer(configsDir, appCfg, mgr, nil, store)
+	h := srv.Handler()
+
+	// 1. Save extra_runtimes_dirs and extra_models_dirs via PUT /api/settings.
+	putRec := doJSONReq(t, h, http.MethodPut, "/api/settings", map[string]any{
+		"runtimes_dir":        primaryRt,
+		"extra_runtimes_dirs": []string{extraRt, primaryRt, extraRt},
+		"extra_models_dirs":   []string{extraModels},
+	})
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings = %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	// 2. GET /api/runtimes discovers runtime inside extra_runtimes_dirs and exposes extra_runtimes_dirs.
+	rtRec := doJSONReq(t, h, http.MethodGet, "/api/runtimes", nil)
+	if rtRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/runtimes = %d %s", rtRec.Code, rtRec.Body.String())
+	}
+	if !strings.Contains(rtRec.Body.String(), "llama-b14000") || !strings.Contains(rtRec.Body.String(), "extra_runtimes_dirs") {
+		t.Fatalf("expected extra runtime in /api/runtimes response: %s", rtRec.Body.String())
+	}
+
+	// 3. POST /api/onboarding/hello-world creates a valid runnable config referencing the extra runtime & extra model.
+	hwRec := doJSONReq(t, h, http.MethodPost, "/api/onboarding/hello-world", nil)
+	if hwRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/onboarding/hello-world = %d %s", hwRec.Code, hwRec.Body.String())
+	}
+	var hwResp struct {
+		Config  config.RunConfig      `json:"config"`
+		Preview config.CommandPreview `json:"preview"`
+	}
+	if err := json.Unmarshal(hwRec.Body.Bytes(), &hwResp); err != nil {
+		t.Fatalf("decode hello-world response: %v", err)
+	}
+	if hwResp.Config.ID != "hello-world" || hwResp.Preview.WorkingDir != extraLlama {
+		t.Fatalf("unexpected hello-world config/preview: cfg=%+v prev=%+v", hwResp.Config, hwResp.Preview)
+	}
+	if len(hwResp.Preview.LaunchErrors) != 0 {
+		t.Fatalf("expected zero launch errors for hello-world config, got %v", hwResp.Preview.LaunchErrors)
+	}
+
+	// 4. Loopback /api/auth/status exposes setup_defaults ONLY during setup_required on loopback.
+	authMgr, err := auth.NewManager(filepath.Join(base, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authMgr.SetSetupInfoFunc(func() map[string]any {
+		return map[string]any{
+			"configs_dir":        configsDir,
+			"has_engine_api_key": false,
+		}
+	})
+	authHandler := authMgr.Middleware(h)
+	loopReq := httptest.NewRequest(http.MethodGet, "/api/auth/status", nil)
+	loopReq.RemoteAddr = "127.0.0.1:54321"
+	loopRec := httptest.NewRecorder()
+	authHandler.ServeHTTP(loopRec, loopReq)
+	if !strings.Contains(loopRec.Body.String(), `"setup_defaults"`) {
+		t.Fatalf("expected setup_defaults on loopback during first-run setup, got: %s", loopRec.Body.String())
+	}
+	remReq := httptest.NewRequest(http.MethodGet, "/api/auth/status", nil)
+	remReq.RemoteAddr = "192.168.1.99:54321"
+	remRec := httptest.NewRecorder()
+	authHandler.ServeHTTP(remRec, remReq)
+	if strings.Contains(remRec.Body.String(), `"setup_defaults"`) {
+		t.Fatalf("remote client must NOT receive setup_defaults, got: %s", remRec.Body.String())
 	}
 }

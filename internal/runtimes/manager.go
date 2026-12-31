@@ -25,6 +25,7 @@ const manifestFileName = ".llamawatcher-runtime.json"
 type Manager struct {
 	mu                  sync.RWMutex
 	runtimesDirFn       func() string
+	extraRuntimesDirsFn func() []string
 	engineRuntimesDirFn func(engineID string) string
 	providers           map[string]RuntimeProvider
 	metaClient          *http.Client
@@ -60,6 +61,43 @@ func (m *Manager) SetEngineRuntimesDirFunc(fn func(engineID string) string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.engineRuntimesDirFn = fn
+}
+
+// SetExtraRuntimesDirsFunc configures additional local runtime library folders scanned
+// alongside primary RuntimesDir and EngineRuntimeDirs.
+func (m *Manager) SetExtraRuntimesDirsFunc(fn func() []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.extraRuntimesDirsFn = fn
+}
+
+// AllRuntimesDirs returns the primary RuntimesDir followed by deduplicated extra runtime directories.
+func (m *Manager) AllRuntimesDirs() []string {
+	m.mu.RLock()
+	extraFn := m.extraRuntimesDirsFn
+	m.mu.RUnlock()
+	var dirs []string
+	seen := map[string]bool{}
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		clean := filepath.Clean(trimmed)
+		key := strings.ToLower(clean)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		dirs = append(dirs, clean)
+	}
+	add(m.runtimesDir())
+	if extraFn != nil {
+		for _, extra := range extraFn() {
+			add(extra)
+		}
+	}
+	return dirs
 }
 
 // RegisterProvider registers or replaces a RuntimeProvider for an engine ID.
@@ -117,6 +155,25 @@ func (m *Manager) allBaseDirs() []baseDirSpec {
 	for _, adapter := range config.AllEngineAdapters() {
 		id := adapter.Info().ID
 		add(id, m.baseDirForEngine(id))
+	}
+	m.mu.RLock()
+	extraFn := m.extraRuntimesDirsFn
+	m.mu.RUnlock()
+	if extraFn != nil {
+		for _, rawExtra := range extraFn() {
+			extra := strings.TrimSpace(rawExtra)
+			if extra == "" {
+				continue
+			}
+			add(config.EngineDefault, extra)
+			for _, adapter := range config.AllEngineAdapters() {
+				id := adapter.Info().ID
+				engSub := filepath.Join(extra, id)
+				if info, err := os.Stat(engSub); err == nil && info.IsDir() {
+					add(id, engSub)
+				}
+			}
+		}
 	}
 	return specs
 }

@@ -514,3 +514,41 @@ func TestBasaltInstallPreservesServeTreeAndBundlesDLLsInBin(t *testing.T) {
 		t.Fatalf("expected ListInstalled to discover nested bin basalt runtime, got %+v", installed)
 	}
 }
+
+func TestListInstalledScansExtraRuntimesDirs(t *testing.T) {
+	tmp := t.TempDir()
+	primary := filepath.Join(tmp, "rt-primary")
+	extra := filepath.Join(tmp, "rt-extra")
+	extraLlama := filepath.Join(extra, "llama-b14000")
+	extraBasalt := filepath.Join(extra, "basalt", "basalt-v0.10.2")
+	for _, d := range []string{primary, extraLlama, filepath.Join(extraBasalt, "bin")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	llamaAdapter, _ := config.ResolveEngine(config.EngineLlamaCpp)
+	basaltAdapter, _ := config.ResolveEngine(config.EngineBasalt)
+	if err := os.WriteFile(filepath.Join(extraLlama, llamaAdapter.DefaultBinary()), []byte("llama"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extraBasalt, "bin", basaltAdapter.DefaultBinary()), []byte("basalt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(func() string { return primary })
+	mgr.SetExtraRuntimesDirsFunc(func() []string { return []string{extra} })
+
+	all := mgr.ListInstalled("")
+	if len(all) != 2 {
+		t.Fatalf("expected 2 runtimes across extra folder, got %d: %+v", len(all), all)
+	}
+	if got := mgr.PreferredRuntimeDir(config.EngineLlamaCpp); got != extraLlama {
+		t.Fatalf("PreferredRuntimeDir(llama.cpp) = %q, want %q", got, extraLlama)
+	}
+	if got := mgr.PreferredRuntimeDir(config.EngineBasalt); got != extraBasalt {
+		t.Fatalf("PreferredRuntimeDir(basalt) = %q, want %q", got, extraBasalt)
+	}
+	if rt, ok := mgr.FindInstalledByID("basalt-v0.10.2"); !ok || rt.Path != extraBasalt {
+		t.Fatalf("FindInstalledByID(basalt-v0.10.2) = %+v, %v", rt, ok)
+	}
+}

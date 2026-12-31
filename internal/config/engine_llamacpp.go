@@ -43,7 +43,14 @@ func (a *llamaCppAdapter) ResolveRuntimeDir(app AppConfig, rc RunConfig) string 
 	if dir := strings.TrimSpace(rc.RuntimeDir); dir != "" {
 		return ResolveRuntimeDirShorthand(app, EngineLlamaCpp, dir)
 	}
-	return strings.TrimSpace(app.Defaults.RuntimeDir)
+	bin := strings.TrimSpace(rc.Binary)
+	if bin == "" {
+		bin = strings.TrimSpace(app.Defaults.Binary)
+	}
+	if bin == "" {
+		bin = a.DefaultBinary()
+	}
+	return ResolveDefaultRuntimeDir(app, EngineLlamaCpp, bin, strings.TrimSpace(app.Defaults.RuntimeDir))
 }
 
 func (a *llamaCppAdapter) BuildCommand(app AppConfig, rc RunConfig) CommandPreview {
