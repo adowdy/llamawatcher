@@ -18,10 +18,12 @@ const (
 	SlotContext             = "context"
 	SlotSpeed               = "speed"
 	SlotSubagent            = "subagent"
+	SlotPair                = "pair"
 	VariantBaseline64K      = "baseline_64k"
 	VariantHighIntel32K     = "high_intelligence_32k"
 	VariantFloor32K         = "floor_32k"
 	VariantSubagent32K      = "subagent_32k"
+	VariantPair             = "pair"
 	BaselineMinContext      = 65536
 	HighContextTarget       = 131072
 	FloorMinContext         = 32768
@@ -84,6 +86,7 @@ type Recommendation struct {
 	YAML                  string             `json:"yaml"`
 	VerifiedBenchmark     *VerifiedBenchmark `json:"verified_benchmark,omitempty"`
 	ShortContextAlternate *Recommendation    `json:"short_context_alternate,omitempty"`
+	PairCompanion         *Recommendation    `json:"pair_companion,omitempty"`
 }
 
 // SolveResponse bundles the detected hardware profile, engine recommendation, and up to 3 curated slots.
@@ -225,6 +228,15 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 	// gets the fastest, most reliable local subtask completer your hardware can run.
 	if sub, ok4 := pickBestSubagent(candidatePool, caps, opts, port); ok4 {
 		resp.Recommendations = append(resp.Recommendations, sub)
+	}
+
+	// Slot 5: Dual-Model Pair (Single Managed RunConfig = Local Planner + Co-Resident 32K Subagent).
+	// Only surfaced on rigs with enough remaining VRAM/unified memory alongside Slot 1 (>=4.3 GiB)
+	// so neither Slot 1 nor Slot 4 is compromised by splitting the memory pool.
+	if !explicitEngine && ok1 {
+		if pairRec, ok5 := pickBestPair(candidatePool, caps, opts, slot1, port); ok5 {
+			resp.Recommendations = append(resp.Recommendations, pairRec)
+		}
 	}
 
 	return resp
@@ -413,6 +425,170 @@ func rankForSubagent(m CatalogModel, q QuantOption, rec Recommendation, caps Sys
 	}
 	score += float64(q.QualityRank) * 2.5
 	return score
+}
+
+func pickBestPair(pool []CatalogModel, caps SystemCapabilities, opts SolveOptions, planner Recommendation, port int) (Recommendation, bool) {
+	usableVRAM := caps.Headroom.UsableVRAMMiB
+	usableRAM := caps.Headroom.UsableRAMMiB
+	if caps.UnifiedMemory {
+		if usableVRAM <= 0 {
+			usableVRAM = usableRAM
+		}
+		usableRAM = usableVRAM
+	}
+	if usableVRAM <= 0 {
+		return Recommendation{}, false
+	}
+
+	remVRAM := usableVRAM - planner.Memory.TotalEstVRAMMiB
+	remRAM := usableRAM - planner.Memory.EstRAMMiB
+	if caps.UnifiedMemory {
+		remRAM = remVRAM
+	}
+	// Require >=4.3 GiB remaining VRAM so the co-resident subagent is a genuinely capable 4B+ model, not a 2B toy.
+	if remVRAM < 4400 || (!caps.UnifiedMemory && remRAM < 1024) {
+		return Recommendation{}, false
+	}
+
+	coCaps := caps
+	coCaps.Headroom.UsableVRAMMiB = remVRAM
+	coCaps.Headroom.UsableRAMMiB = remRAM
+
+	plannerBase := baseModelKey(planner.ModelID)
+	var best *scoredCandidate
+	for _, m := range pool {
+		if m.ID == planner.ModelID || baseModelKey(m.ID) == plannerBase {
+			continue
+		}
+		if m.Architecture == "dense" && m.ActiveParamsB > 14.0 {
+			continue
+		}
+		if m.TotalParamsB >= 80.0 {
+			continue
+		}
+		for _, q := range m.Quants {
+			cand, ok := evaluateCandidate(m, q, coCaps, opts, FloorMinContext, FloorMinContext)
+			if !ok {
+				continue
+			}
+			// Require 100% VRAM residency on discrete GPUs so the co-resident subagent never competes for PCIe/RAM.
+			if !cand.Memory.FitsInVRAM && !caps.UnifiedMemory {
+				continue
+			}
+			sc := rankForCoResidentSubagent(m, q, cand, coCaps)
+			if best == nil || sc > best.score {
+				cp := cand
+				best = &scoredCandidate{rec: cp, score: sc}
+			}
+		}
+	}
+	if best == nil {
+		return Recommendation{}, false
+	}
+
+	sub := best.rec
+	sub.Slot = SlotSubagent
+	sub.Variant = VariantSubagent32K
+	sub.VariantLabel = "32K Co-Resident Subagent"
+
+	combinedVRAM := planner.Memory.TotalEstVRAMMiB + sub.Memory.TotalEstVRAMMiB
+	combinedRAM := planner.Memory.EstRAMMiB + sub.Memory.EstRAMMiB
+	if caps.UnifiedMemory {
+		combinedRAM = combinedVRAM
+	}
+	headroom := usableVRAM - combinedVRAM
+
+	pair := planner
+	pair.Slot = SlotPair
+	pair.SlotTitle = "Slot 5 · Dual-Model Pair (Planner + Subagent)"
+	pair.Variant = VariantPair
+	pair.VariantLabel = "Co-Resident Planner + 32K Subagent (Single Endpoint)"
+	pair.VariantIntent = fmt.Sprintf("Manages BOTH %s (alias: planner) and %s (alias: subagent, 32K) in ONE RunConfig behind LlamaWatcher's built-in Pair Mux proxy — zero Hermes provider changes needed.",
+		planner.ModelName, sub.ModelName)
+	pair.ShortContextAlternate = nil
+	pair.AlreadyDownloaded = planner.AlreadyDownloaded && sub.AlreadyDownloaded
+	pair.SuggestedConfigID = config.SlugifyID(fmt.Sprintf("pair-%s-%s", baseModelKey(planner.ModelID), baseModelKey(sub.ModelID)))
+	pair.SuggestedConfigName = fmt.Sprintf("Pair: %s + %s (32K)", shortModelLabel(planner.ModelName), shortModelLabel(sub.ModelName))
+	pair.Memory = MemoryBreakdown{
+		GPUWeightsMiB:      planner.Memory.GPUWeightsMiB + sub.Memory.GPUWeightsMiB,
+		KVCacheMiB:         planner.Memory.KVCacheMiB + sub.Memory.KVCacheMiB,
+		MMProjMiB:          planner.Memory.MMProjMiB + sub.Memory.MMProjMiB,
+		RuntimeOverheadMiB: planner.Memory.RuntimeOverheadMiB + sub.Memory.RuntimeOverheadMiB,
+		TotalEstVRAMMiB:    combinedVRAM,
+		UsableVRAMMiB:      usableVRAM,
+		VRAMHeadroomMiB:    headroom,
+		EstRAMMiB:          combinedRAM,
+		UsableRAMMiB:       usableRAM,
+		FitsInVRAM:         planner.Memory.FitsInVRAM && sub.Memory.FitsInVRAM,
+		UsesRAMOffload:     planner.Memory.UsesRAMOffload || sub.Memory.UsesRAMOffload,
+		Summary: fmt.Sprintf("Combined %.1f / %.1f GiB usable VRAM (Planner %.1f + Subagent %.1f GiB, %.1f GiB headroom)",
+			float64(combinedVRAM)/1024.0, float64(usableVRAM)/1024.0,
+			float64(planner.Memory.TotalEstVRAMMiB)/1024.0, float64(sub.Memory.TotalEstVRAMMiB)/1024.0,
+			float64(headroom)/1024.0),
+	}
+	pair.FitRationale = fmt.Sprintf("Co-resident Pair Mux (%s planner + %s 32K subagent): combined %.1f / %.1f GiB usable VRAM behind one OpenAI endpoint (model aliases: planner, subagent).",
+		planner.Engine, sub.Engine, float64(combinedVRAM)/1024.0, float64(usableVRAM)/1024.0)
+
+	subCopy := sub
+	pair.PairCompanion = &subCopy
+	pair.YAML = RenderPairYAML(pair, subCopy, caps, opts.RuntimeDir, "", port)
+	return pair, true
+}
+
+func rankForCoResidentSubagent(m CatalogModel, q QuantOption, rec Recommendation, remCaps SystemCapabilities) float64 {
+	activeB := m.ActiveParamsB
+	if activeB <= 0 {
+		activeB = 8.0
+	}
+	score := float64(m.IntelligenceTier) * 420.0
+	score += (900.0 / math.Max(activeB, 3.0)) * 2.1
+	score += engineSpeedBonus(m, remCaps) + quantHardwareAdjustment(m, q, remCaps)
+
+	if activeB <= 2.5 {
+		score -= 800.0
+	}
+	if rec.Memory.FitsInVRAM {
+		score += 260.0
+	}
+
+	// Reward comfortable spare dual-server headroom (safer CUDA allocator margin when two servers share one GPU).
+	spareGiB := float64(remCaps.Headroom.UsableVRAMMiB-rec.Memory.TotalEstVRAMMiB) / 1024.0
+	if spareGiB >= 4.0 {
+		score += 180.0
+	} else if spareGiB >= 2.0 {
+		score += 80.0
+	}
+
+	// Ground strongly in real measured reliability, efficiency, and tok/s so verified fast/clean workers
+	// (e.g. Gemma 4 E4B: 54.8 IQ, 223 t/s, 4.2 GiB) win over tighter lower-scoring models (Gemma 4 12B: 46.5 IQ, 136 t/s, 8.0 GiB).
+	if rec.VerifiedBenchmark != nil {
+		vb := rec.VerifiedBenchmark
+		score += vb.Intelligence * 14.0
+		score += vb.Efficiency * 220.0
+		score += math.Min(vb.AvgGenTPS, 800.0) * 0.75
+		for _, fl := range vb.Flags {
+			switch strings.ToUpper(fl) {
+			case "SCHEMA_ERROR":
+				score -= 160.0
+			case "LOOP":
+				score -= 260.0
+			case "OVERTHINK":
+				score -= 90.0
+			}
+		}
+	}
+
+	if q.Q4SweetSpot {
+		score += 60.0
+	}
+	return score
+}
+
+func shortModelLabel(name string) string {
+	if idx := strings.Index(name, " ("); idx > 0 {
+		return strings.TrimSpace(name[:idx])
+	}
+	return strings.TrimSpace(name)
 }
 
 // isMeaningfullyFasterSpeedSlot checks the "if applicable" rule for Slot 3:
@@ -968,6 +1144,100 @@ func RenderRecommendedYAML(rec Recommendation, caps SystemCapabilities, runtimeD
 	return b.String()
 }
 
+// RenderPairYAML generates a single managed LlamaWatcher Pair RunConfig YAML containing both
+// the primary Planner and its co-resident Companion subagent behind LlamaWatcher's Pair Mux proxy.
+func RenderPairYAML(pair, sub Recommendation, caps SystemCapabilities, plannerRuntimeDir, subagentRuntimeDir string, port int) string {
+	if port <= 0 {
+		port = 8082
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Auto-sized Dual-Model Pair by LlamaWatcher for %s (%s)\n", caps.VRAMTierLabel, caps.Headroom.OSProfile)
+	fmt.Fprintf(&b, "# %s\n", pair.FitRationale)
+	b.WriteString("# Single endpoint serves BOTH models via built-in Pair Mux (GET /v1/models lists 'planner' and 'subagent').\n")
+
+	if pair.Engine != config.EngineLlamaCpp {
+		fmt.Fprintf(&b, "engine: %s\n", pair.Engine)
+	}
+	b.WriteString("pair_alias: planner\n")
+	fmt.Fprintf(&b, "name: %s\n", yamlScalar(pair.SuggestedConfigName))
+	fmt.Fprintf(&b, "description: %s\n", yamlScalar(fmt.Sprintf("%s — %s", pair.VariantLabel, pair.Memory.Summary)))
+
+	if strings.TrimSpace(plannerRuntimeDir) != "" {
+		fmt.Fprintf(&b, "runtime_dir: %s\n", yamlScalar(plannerRuntimeDir))
+	}
+	b.WriteString("priority: below_normal\n")
+	b.WriteString("auto_restart: false\n")
+
+	env := map[string]string{}
+	if caps.TargetGPU != nil && caps.TargetGPU.Vendor == "nvidia" && !caps.UnifiedMemory {
+		env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+		env["CUDA_VISIBLE_DEVICES"] = fmt.Sprintf("%d", caps.TargetGPU.Index)
+	}
+	if len(env) > 0 {
+		b.WriteString("env:\n")
+		keys := make([]string, 0, len(env))
+		for k := range env {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fmt.Fprintf(&b, "  %s: %s\n", k, yamlScalar(env[k]))
+		}
+	}
+
+	b.WriteString("host: 127.0.0.1\n")
+	fmt.Fprintf(&b, "port: %d\n", port)
+
+	writeModelField := func(indent string, r Recommendation) {
+		modelVal := r.LocalModelPath
+		if modelVal == "" && len(r.Quant.Files) > 0 {
+			repoFolder := strings.ReplaceAll(r.Quant.Repo, "/", "__")
+			modelVal = filepath.ToSlash(filepath.Join(repoFolder, r.Quant.Files[0].Path))
+		}
+		if r.Engine == config.EngineStrata && r.LocalModelPath == "" && r.Quant.StrataFamily != "" && r.Quant.StrataModel != "" {
+			fmt.Fprintf(&b, "%s# model: %s\n", indent, yamlScalar(modelVal))
+			fmt.Fprintf(&b, "%smodel: %s\n", indent, yamlScalar(r.Quant.StrataFamily))
+		} else if modelVal != "" {
+			fmt.Fprintf(&b, "%smodel: %s\n", indent, yamlScalar(modelVal))
+		}
+	}
+
+	writeModelField("", pair)
+
+	pArgs := buildEngineArgs(pair, caps)
+	b.WriteString("\nargs:\n")
+	pKeys := make([]string, 0, len(pArgs))
+	for k := range pArgs {
+		pKeys = append(pKeys, k)
+	}
+	sort.Strings(pKeys)
+	for _, k := range pKeys {
+		writeYAMLArg(&b, k, pArgs[k])
+	}
+
+	b.WriteString("\ncompanion:\n")
+	fmt.Fprintf(&b, "  name: %s\n", yamlScalar(fmt.Sprintf("%s (%s · 32K Subagent)", shortModelLabel(sub.ModelName), sub.Quant.ID)))
+	b.WriteString("  alias: subagent\n")
+	fmt.Fprintf(&b, "  engine: %s\n", sub.Engine)
+	if strings.TrimSpace(subagentRuntimeDir) != "" {
+		fmt.Fprintf(&b, "  runtime_dir: %s\n", yamlScalar(subagentRuntimeDir))
+	}
+	writeModelField("  ", sub)
+
+	sArgs := buildEngineArgs(sub, caps)
+	b.WriteString("  args:\n")
+	sKeys := make([]string, 0, len(sArgs))
+	for k := range sArgs {
+		sKeys = append(sKeys, k)
+	}
+	sort.Strings(sKeys)
+	for _, k := range sKeys {
+		writeYAMLArgIndent(&b, "    ", k, sArgs[k])
+	}
+	return b.String()
+}
+
 func buildEngineArgs(rec Recommendation, caps SystemCapabilities) map[string]any {
 	args := map[string]any{}
 
@@ -1041,28 +1311,32 @@ func yamlScalar(v string) string {
 }
 
 func writeYAMLArg(b *strings.Builder, key string, val any) {
+	writeYAMLArgIndent(b, "  ", key, val)
+}
+
+func writeYAMLArgIndent(b *strings.Builder, indent, key string, val any) {
 	switch typed := val.(type) {
 	case []any:
-		fmt.Fprintf(b, "  %s:\n", key)
+		fmt.Fprintf(b, "%s%s:\n", indent, key)
 		for _, item := range typed {
-			fmt.Fprintf(b, "    - %s\n", yamlScalar(fmt.Sprint(item)))
+			fmt.Fprintf(b, "%s  - %s\n", indent, yamlScalar(fmt.Sprint(item)))
 		}
 	case []string:
-		fmt.Fprintf(b, "  %s:\n", key)
+		fmt.Fprintf(b, "%s%s:\n", indent, key)
 		for _, item := range typed {
-			fmt.Fprintf(b, "    - %s\n", yamlScalar(item))
+			fmt.Fprintf(b, "%s  - %s\n", indent, yamlScalar(item))
 		}
 	case bool:
-		fmt.Fprintf(b, "  %s: %v\n", key, typed)
+		fmt.Fprintf(b, "%s%s: %v\n", indent, key, typed)
 	case int:
-		fmt.Fprintf(b, "  %s: %d\n", key, typed)
+		fmt.Fprintf(b, "%s%s: %d\n", indent, key, typed)
 	case float64:
 		if typed == math.Trunc(typed) {
-			fmt.Fprintf(b, "  %s: %d\n", key, int(typed))
+			fmt.Fprintf(b, "%s%s: %d\n", indent, key, int(typed))
 		} else {
-			fmt.Fprintf(b, "  %s: %g\n", key, typed)
+			fmt.Fprintf(b, "%s%s: %g\n", indent, key, typed)
 		}
 	default:
-		fmt.Fprintf(b, "  %s: %s\n", key, yamlScalar(fmt.Sprint(typed)))
+		fmt.Fprintf(b, "%s%s: %s\n", indent, key, yamlScalar(fmt.Sprint(typed)))
 	}
 }

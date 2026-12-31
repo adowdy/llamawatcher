@@ -1448,4 +1448,20 @@ func TestUnifiedRecommendationsUIHasNoEngineTabs(t *testing.T) {
 	if !strings.Contains(subRec.Body.String(), "32768") || !strings.Contains(subRec.Body.String(), "subagent") {
 		t.Fatalf("expected 32K subagent config created, got: %s", subRec.Body.String())
 	}
+
+	// Verify creating Slot 5 (pair) on RTX 5090 creates ONE managed Pair RunConfig YAML with companion: block!
+	pairRec := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/recommendations/create-config", map[string]any{
+		"model_id":            "basalt-muse-glimmer-1.5-30b",
+		"quant_id":            "NVFP4",
+		"engine":              "basalt",
+		"variant":             "pair",
+		"preset":              "win-32gb-5090",
+		"download_if_missing": false,
+	})
+	if pairRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/recommendations/create-config (pair) status=%d body=%s", pairRec.Code, pairRec.Body.String())
+	}
+	if !strings.Contains(pairRec.Body.String(), `"is_pair":true`) || !strings.Contains(pairRec.Body.String(), `"companion":`) {
+		t.Fatalf("expected pair config with companion preview, got: %s", pairRec.Body.String())
+	}
 }

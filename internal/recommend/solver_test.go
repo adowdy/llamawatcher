@@ -76,52 +76,84 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 			if r.ShortContextAlternate != nil {
 				altStr = " | 32K-Alt: " + r.ShortContextAlternate.ModelName + " (" + r.ShortContextAlternate.Quant.ID + ")"
 			}
+			if r.PairCompanion != nil {
+				altStr = " + Subagent: " + r.PairCompanion.Engine + " | " + r.PairCompanion.ModelName + " (" + r.PairCompanion.Quant.ID + ", 32K)"
+			}
 			t.Logf("  [%s] %s | %s (%s) | %dK ctx | VRAM %.1f GiB | RAM %.1f GiB%s",
 				r.SlotTitle, r.Engine, r.ModelName, r.Quant.ID, r.ContextSize/1024,
 				float64(r.Memory.TotalEstVRAMMiB)/1024.0, float64(r.Memory.EstRAMMiB)/1024.0, altStr)
 		}
 	}
 
-	// 1. RTX 5090 (32 GB / 32 GB) settles on Basalt: Dense Glimmer NVFP4 (Slot 1), Qwen4-35B NVFP4 256K & Peak Speed (Slot 2),
-	//    and full-GPU Qwen4-35B NVFP4 32K Standalone Cloud-Paired Subagent (Slot 4) — no RAM-thrashing 120B flash-next!
+	// 1. RTX 5090 (32 GB / 32 GB) settles on Basalt for Slots 1, 2, 4 + Slot 5 Dual-Model Pair
+	//    (Basalt Glimmer 30B Planner + verified llama.cpp Gemma 4 E4B 32K Co-Resident Subagent)!
 	caps5090 := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: "win-32gb-5090"})
 	res5090 := Solve(cat, caps5090, SolveOptions{})
 	if res5090.SelectedEngine != config.EngineBasalt {
 		t.Fatalf("5090 SelectedEngine = %q, want basalt", res5090.SelectedEngine)
 	}
-	if len(res5090.Recommendations) < 3 {
-		t.Fatalf("5090 expected >=3 slots (Slots 1, 2 + Slot 4 Subagent), got %d", len(res5090.Recommendations))
+	if len(res5090.Recommendations) < 4 {
+		t.Fatalf("5090 expected >=4 slots (Slots 1, 2, 4 + Slot 5 Pair), got %d", len(res5090.Recommendations))
 	}
-	for _, r := range res5090.Recommendations {
-		if r.Engine != config.EngineBasalt {
+	var sub5090, pair5090 *Recommendation
+	for i := range res5090.Recommendations {
+		r := &res5090.Recommendations[i]
+		if r.Slot != SlotPair && r.Engine != config.EngineBasalt {
 			t.Fatalf("5090 expected Basalt across all standalone slots, got %q for %s (%s)", r.Engine, r.ModelID, r.Slot)
 		}
 		if strings.Contains(r.ModelID, "flash-next") {
 			t.Fatalf("32/32 RTX 5090 must not recommend RAM-thrashing 120B flash-next")
+		}
+		if r.Slot == SlotSubagent {
+			sub5090 = r
+		}
+		if r.Slot == SlotPair {
+			pair5090 = r
 		}
 	}
 	if res5090.Recommendations[0].ModelID != "basalt-muse-glimmer-1.5-30b" || res5090.Recommendations[1].ModelID != "basalt-qwen4-35b-a3b" {
 		t.Fatalf("5090 slots = [%s, %s], want [basalt-muse-glimmer-1.5-30b, basalt-qwen4-35b-a3b]",
 			res5090.Recommendations[0].ModelID, res5090.Recommendations[1].ModelID)
 	}
-	sub5090 := res5090.Recommendations[len(res5090.Recommendations)-1]
-	if sub5090.Slot != SlotSubagent || sub5090.ContextSize != FloorMinContext || sub5090.ModelID != "basalt-qwen4-35b-a3b" {
+	if sub5090 == nil || sub5090.ContextSize != FloorMinContext || sub5090.ModelID != "basalt-qwen4-35b-a3b" {
 		t.Fatalf("5090 Slot 4 expected full-GPU Basalt Qwen4-35B 32K subagent, got %+v", sub5090)
+	}
+	if pair5090 == nil || pair5090.PairCompanion == nil {
+		t.Fatalf("5090 expected Slot 5 Dual-Model Pair, got %+v", res5090.Recommendations)
+	}
+	if pair5090.PairCompanion.ModelID != "llamacpp-gemma4-e4b" || pair5090.Memory.TotalEstVRAMMiB > caps5090.Headroom.UsableVRAMMiB {
+		t.Fatalf("5090 Slot 5 expected verified Gemma 4 E4B co-resident subagent within usable VRAM, got companion=%s combined=%d usable=%d",
+			pair5090.PairCompanion.ModelID, pair5090.Memory.TotalEstVRAMMiB, caps5090.Headroom.UsableVRAMMiB)
+	}
+	pairRC, perr := config.ParseRunConfigYAML(pair5090.YAML, pair5090.SuggestedConfigID)
+	if perr != nil || !pairRC.IsPair() {
+		t.Fatalf("5090 Slot 5 YAML did not parse as a valid pair config: err=%v\n%s", perr, pair5090.YAML)
 	}
 
 	// 2. 24 GB VRAM + 64 GB RAM (Headless Linux): hypothetical Strata Qwen3.8-Flash-Next IQ3_XXS wins Slot 1 (Tier 5)
-	//    with explicit EstimatedNote, paired with full-VRAM dense Glimmer (256K) and full-GPU Strata Qwen4 Subagent (32K)!
+	//    with explicit EstimatedNote, full-GPU Strata Qwen4 Subagent (Slot 4), AND Slot 5 Pair!
 	caps24x64 := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: "linux-24gb-headless"})
 	res24x64 := Solve(cat, caps24x64, SolveOptions{})
-	if len(res24x64.Recommendations) < 3 {
-		t.Fatalf("24GB+64RAM expected >=3 slots, got %d", len(res24x64.Recommendations))
+	if len(res24x64.Recommendations) < 4 {
+		t.Fatalf("24GB+64RAM expected >=4 slots (incl. Slot 5 Pair), got %d", len(res24x64.Recommendations))
 	}
 	if res24x64.Recommendations[0].ModelID != "strata-qwen38-flash-next" || res24x64.Recommendations[0].EstimatedNote == "" {
 		t.Fatalf("24/64 Slot 1 expected hypothetical strata-qwen38-flash-next with EstimatedNote, got %+v", res24x64.Recommendations[0])
 	}
-	sub24x64 := res24x64.Recommendations[len(res24x64.Recommendations)-1]
-	if sub24x64.Slot != SlotSubagent || sub24x64.ContextSize != FloorMinContext || sub24x64.ModelID != "strata-qwen4-35b-a3b" {
+	var sub24x64, pair24x64 *Recommendation
+	for i := range res24x64.Recommendations {
+		if res24x64.Recommendations[i].Slot == SlotSubagent {
+			sub24x64 = &res24x64.Recommendations[i]
+		}
+		if res24x64.Recommendations[i].Slot == SlotPair {
+			pair24x64 = &res24x64.Recommendations[i]
+		}
+	}
+	if sub24x64 == nil || sub24x64.ContextSize != FloorMinContext || sub24x64.ModelID != "strata-qwen4-35b-a3b" {
 		t.Fatalf("24/64 Slot 4 expected full-GPU Strata Qwen4 32K subagent, got %+v", sub24x64)
+	}
+	if pair24x64 == nil || pair24x64.PairCompanion == nil {
+		t.Fatalf("24/64 expected Slot 5 Dual-Model Pair, got %+v", res24x64.Recommendations)
 	}
 
 	// 3. 16 GB VRAM + 64 GB RAM unlocks hypothetical Strata Qwen3.8-Flash-Next IQ2_XS in Slot 1 + Strata Qwen4 in Slots 2/4!
@@ -181,7 +213,7 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	}
 	seenBase := map[string]bool{}
 	for _, r := range res5080.Recommendations {
-		if r.Slot == SlotSubagent {
+		if r.Slot == SlotSubagent || r.Slot == SlotPair {
 			continue
 		}
 		bk := baseModelKey(r.ModelID)
