@@ -91,7 +91,7 @@ func (m *Manager) ListLocal() []LocalModel {
 		if strings.HasSuffix(low, ".part") {
 			return nil
 		}
-		if !strings.HasSuffix(low, ".gguf") && !strings.HasSuffix(low, ".basalt") {
+		if !strings.HasSuffix(low, ".gguf") && !strings.HasSuffix(low, ".basalt") && !strings.HasSuffix(low, ".strata") {
 			return nil
 		}
 		rel, rerr := filepath.Rel(cleanBase, p)
@@ -115,6 +115,8 @@ func (m *Manager) ListLocal() []LocalModel {
 		eng := config.EngineLlamaCpp
 		if strings.HasSuffix(low, ".basalt") {
 			eng = config.EngineBasalt
+		} else if strings.HasSuffix(low, ".strata") {
+			eng = config.EngineStrata
 		}
 
 		key := relSlash
@@ -267,8 +269,11 @@ func (m *Manager) StartDownload(req DownloadRequest) (*DownloadJob, error) {
 	var totalBytes int64
 	eng := config.EngineLlamaCpp
 	for _, rel := range files {
-		if strings.HasSuffix(strings.ToLower(rel), ".basalt") {
+		lowRel := strings.ToLower(rel)
+		if strings.HasSuffix(lowRel, ".basalt") {
 			eng = config.EngineBasalt
+		} else if strings.HasSuffix(lowRel, ".strata") {
+			eng = config.EngineStrata
 		}
 		sz := sizeByPath[rel]
 		totalBytes += sz

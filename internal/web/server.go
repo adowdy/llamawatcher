@@ -1533,6 +1533,8 @@ func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
 		target = st.SuitesDir
 	case "basalt":
 		target = st.EngineRuntimeDirs[config.EngineBasalt]
+	case "strata":
+		target = st.EngineRuntimeDirs[config.EngineStrata]
 	default:
 		if strings.HasPrefix(kind, "engine:") {
 			engKey := config.NormalizeEngine(strings.TrimPrefix(kind, "engine:"))
@@ -1741,8 +1743,13 @@ func (s *Server) handleCreateConfigFromModel(w http.ResponseWriter, r *http.Requ
 	}
 	modelPath := strings.TrimSpace(body.ModelPath)
 	eng := config.NormalizeEngine(body.Engine)
-	if strings.TrimSpace(body.Engine) == "" && strings.HasSuffix(strings.ToLower(modelPath), ".basalt") {
-		eng = config.EngineBasalt
+	lowModelPath := strings.ToLower(modelPath)
+	if strings.TrimSpace(body.Engine) == "" {
+		if strings.HasSuffix(lowModelPath, ".basalt") {
+			eng = config.EngineBasalt
+		} else if strings.HasSuffix(lowModelPath, ".strata") {
+			eng = config.EngineStrata
+		}
 	}
 	tplID := inferTemplateForModel(eng, filepath.Base(modelPath), strings.TrimSpace(body.MMProjPath) != "")
 	tpl, _, ok := config.FindTemplateForEngine(eng, tplID)
@@ -1806,6 +1813,12 @@ func inferTemplateForModel(eng, filename string, hasMMProj bool) string {
 			return "basalt-moe"
 		}
 		return "basalt-moe"
+	}
+	if eng == config.EngineStrata {
+		if strings.Contains(low, "qwen4") {
+			return "strata-qwen4"
+		}
+		return "strata-moe"
 	}
 	switch {
 	case strings.Contains(low, "gemma"):

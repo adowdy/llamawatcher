@@ -89,3 +89,23 @@ func TestServiceWaitsWhileBusy(t *testing.T) {
 		t.Fatal("must not report idle while a request is running")
 	}
 }
+
+func TestProbeIdleStrataStatus(t *testing.T) {
+	inFlight := 1
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/status" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, `{"service":"strata","concurrency":{"serving":1,"requested":1},"activity":{"requests":5,"in_flight":%d}}`, inFlight)
+	}))
+	defer srv.Close()
+
+	if got := ProbeIdle(context.Background(), srv.Client(), srv.URL, ""); got != Busy {
+		t.Fatalf("ProbeIdle(strata busy) = %v, want Busy", got)
+	}
+	inFlight = 0
+	if got := ProbeIdle(context.Background(), srv.Client(), srv.URL, ""); got != Idle {
+		t.Fatalf("ProbeIdle(strata idle) = %v, want Idle", got)
+	}
+}

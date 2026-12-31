@@ -23,7 +23,7 @@ const (
 
 var (
 	splitShardRe = regexp.MustCompile(`^(.*)-(\d{5})-of-(\d{5})(\.[^.]+)$`)
-	quantRe      = regexp.MustCompile(`(?i)\b(UD-IQ\d+_[A-Z0-9_]+|UD-Q\d+_[A-Z0-9_]+|IQ\d+_[A-Z0-9_]+|Q\d+_[A-Z0-9_]+|BF16|F16|FP16|F32)\b`)
+	quantRe      = regexp.MustCompile(`(?i)\b(UD-IQ\d+_[A-Z0-9_]+|UD-Q\d+_[A-Z0-9_]+|IQ\d+_[A-Z0-9_]+|Q\d+_[A-Z0-9_]+|NVFP4|FP8|BF16|F16|FP16|F32|SQ-\d+|COMPACT|BALANCED|ULTRA)\b`)
 )
 
 // ParseHFInput extracts owner/repo, revision (default "main"), and optional file path from a slug or huggingface.co URL.
@@ -148,7 +148,7 @@ func ListRepoFiles(ctx context.Context, client *http.Client, apiBase, dlBase, re
 		}
 		p := strings.TrimSpace(n.Path)
 		low := strings.ToLower(p)
-		if !strings.HasSuffix(low, ".gguf") && !strings.HasSuffix(low, ".basalt") {
+		if !strings.HasSuffix(low, ".gguf") && !strings.HasSuffix(low, ".basalt") && !strings.HasSuffix(low, ".strata") {
 			continue
 		}
 		size := n.Size
@@ -169,6 +169,8 @@ func ListRepoFiles(ctx context.Context, client *http.Client, apiBase, dlBase, re
 		eng := config.EngineLlamaCpp
 		if strings.HasSuffix(low, ".basalt") {
 			eng = config.EngineBasalt
+		} else if strings.HasSuffix(low, ".strata") {
+			eng = config.EngineStrata
 		}
 
 		groupID := p
@@ -229,11 +231,18 @@ func ListRepoFiles(ctx context.Context, client *http.Client, apiBase, dlBase, re
 }
 
 func detectQuantLabel(name string) string {
-	if strings.HasSuffix(strings.ToLower(name), ".basalt") {
+	low := strings.ToLower(name)
+	if strings.HasSuffix(low, ".basalt") {
 		if m := quantRe.FindString(name); m != "" {
 			return strings.ToUpper(m)
 		}
 		return "BASALT"
+	}
+	if strings.HasSuffix(low, ".strata") {
+		if m := quantRe.FindString(name); m != "" {
+			return strings.ToUpper(m)
+		}
+		return "STRATA"
 	}
 	if m := quantRe.FindString(name); m != "" {
 		return strings.ToUpper(m)

@@ -54,6 +54,7 @@ func TestBrowseDownloadResumeAndDelete(t *testing.T) {
 				{"type": "file", "path": "Q4_K_M/qwen-Q4_K_M-00002-of-00002.gguf", "size": len(payload2)},
 				{"type": "file", "path": "mmproj-BF16.gguf", "size": len(mmprojData)},
 				{"type": "file", "path": "qwen.basalt", "size": 7},
+				{"type": "file", "path": "Qwen4-35B-A3B-Compact.strata", "size": 9},
 			})
 		case "/org/qwen-test/resolve/main/Q4_K_M/qwen-Q4_K_M-00001-of-00002.gguf":
 			if rng := r.Header.Get("Range"); strings.HasPrefix(rng, "bytes=") {
@@ -82,11 +83,12 @@ func TestBrowseDownloadResumeAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BrowseRepo: %v", err)
 	}
-	if len(listing.Models) != 2 || len(listing.MMProjFiles) != 1 {
+	if len(listing.Models) != 3 || len(listing.MMProjFiles) != 1 {
 		t.Fatalf("unexpected listing: models=%+v mmproj=%+v", listing.Models, listing.MMProjFiles)
 	}
 	var splitEntry *HFModelEntry
 	var basaltEntry *HFModelEntry
+	var strataEntry *HFModelEntry
 	for i := range listing.Models {
 		if listing.Models[i].ShardCount == 2 {
 			splitEntry = &listing.Models[i]
@@ -94,9 +96,15 @@ func TestBrowseDownloadResumeAndDelete(t *testing.T) {
 		if listing.Models[i].Engine == config.EngineBasalt {
 			basaltEntry = &listing.Models[i]
 		}
+		if listing.Models[i].Engine == config.EngineStrata {
+			strataEntry = &listing.Models[i]
+		}
 	}
-	if splitEntry == nil || basaltEntry == nil {
-		t.Fatalf("expected split gguf and basalt entries, got %+v", listing.Models)
+	if splitEntry == nil || basaltEntry == nil || strataEntry == nil {
+		t.Fatalf("expected split gguf, basalt, and strata entries, got %+v", listing.Models)
+	}
+	if strataEntry.Quant != "COMPACT" {
+		t.Fatalf("expected strata quant COMPACT, got %q", strataEntry.Quant)
 	}
 
 	// Pre-seed a .part file to verify HTTP Range resume.

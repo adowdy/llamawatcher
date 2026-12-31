@@ -51,6 +51,7 @@ func NewManager(runtimesDirFn func() string) *Manager {
 	}
 	m.RegisterProvider(NewLlamaCppProvider())
 	m.RegisterProvider(NewBasaltProvider())
+	m.RegisterProvider(NewStrataProvider())
 	return m
 }
 
@@ -246,6 +247,12 @@ func inspectInstalledDir(dir, baseDir, hintEngine string) (InstalledRuntime, boo
 		if adapter, err := config.ResolveEngine(eng); err == nil {
 			binName = adapter.DefaultBinary()
 			binPath = findBin(binName)
+			if binPath == "" && eng == config.EngineStrata {
+				if p := findBin("strata.py"); p != "" {
+					binName = "strata.py"
+					binPath = p
+				}
+			}
 		}
 	} else {
 		for _, adapter := range config.AllEngineAdapters() {
@@ -255,6 +262,14 @@ func inspectInstalledDir(dir, baseDir, hintEngine string) (InstalledRuntime, boo
 				binName = candBin
 				binPath = p
 				break
+			}
+			if adapter.Info().ID == config.EngineStrata {
+				if p := findBin("strata.py"); p != "" {
+					eng = config.EngineStrata
+					binName = "strata.py"
+					binPath = p
+					break
+				}
 			}
 		}
 	}
@@ -629,6 +644,14 @@ func (m *Manager) runInstall(ctx context.Context, cancel context.CancelFunc, _ *
 					cudaVer = "13"
 				}
 			}
+		}
+	}
+
+	if variant.Engine == config.EngineStrata {
+		bridgePath := filepath.Join(stageExtract, config.StrataForegroundBridgeFile)
+		if err := os.WriteFile(bridgePath, []byte(config.StrataForegroundBridgeScript), 0o644); err != nil {
+			finishErr(fmt.Errorf("write strata foreground launcher: %w", err))
+			return
 		}
 	}
 

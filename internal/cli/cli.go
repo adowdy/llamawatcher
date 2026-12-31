@@ -37,7 +37,7 @@ Run against a local daemon (auto-discovered via data/instance.json) or a remote 
 - llamawatcher autostart enable|disable|status   Manage login autostart for this executable
 
 ## RunConfig YAML Schema (configs/<id>.yaml)
-- name, description, engine (llama.cpp | basalt), runtime_dir, binary, host, port
+- name, description, engine (llama.cpp | basalt | strata), runtime_dir, binary, host, port
 - model, mmproj, auto_restart, allow_remote_run (bool; admin-approved for remote Runner tokens)
 - env: map of env vars (use ${secret:name} instead of literal credentials)
 - args: map of engine CLI flags (use ${secret_file:engine_api_key} for api-key-file)

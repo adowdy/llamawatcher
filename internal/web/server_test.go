@@ -1050,3 +1050,54 @@ func TestListConfigsIncludesUpdatedLastRunAndBestPerf(t *testing.T) {
 		t.Fatalf("expected beta BestPerf nil when unbenchmarked, got %+v", beta.BestPerf)
 	}
 }
+
+func TestStrataEngineEndpointsAndCreateConfigFromModel(t *testing.T) {
+	base := t.TempDir()
+	configsDir := filepath.Join(base, "configs")
+	modelsDir := filepath.Join(base, "models")
+	_ = os.MkdirAll(configsDir, 0o755)
+	_ = os.MkdirAll(modelsDir, 0o755)
+	strataPack := filepath.Join(modelsDir, "Qwen4-35B-A3B-Compact.strata")
+	if err := os.WriteFile(strataPack, []byte("strata-pack"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	store := settings.NewStore(base)
+	_, _ = store.Update(func(st *settings.Settings) {
+		st.ConfigsDir = configsDir
+		st.ModelsDir = modelsDir
+	})
+	appCfg := config.DefaultAppConfig()
+	mgr := runner.NewManager(appCfg, nil)
+	srv := NewServer(configsDir, appCfg, mgr, nil, store)
+
+	// 1. /api/engines includes strata.
+	engRec := doJSONReq(t, srv.Handler(), http.MethodGet, "/api/engines", nil)
+	if engRec.Code != http.StatusOK || !strings.Contains(engRec.Body.String(), `"id":"strata"`) {
+		t.Fatalf("expected strata in /api/engines, got %d %s", engRec.Code, engRec.Body.String())
+	}
+
+	// 2. /api/configs/templates?engine=strata lists strata templates.
+	tplRec := doJSONReq(t, srv.Handler(), http.MethodGet, "/api/configs/templates?engine=strata", nil)
+	if tplRec.Code != http.StatusOK || !strings.Contains(tplRec.Body.String(), `"strata-moe"`) {
+		t.Fatalf("expected strata-moe template, got %d %s", tplRec.Code, tplRec.Body.String())
+	}
+
+	// 3. /api/models/create-config auto-detects .strata -> strata engine & strata-qwen4 template.
+	mkRec := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/models/create-config", map[string]any{
+		"model_path": strataPack,
+	})
+	if mkRec.Code != http.StatusCreated {
+		t.Fatalf("create-config(.strata) status=%d body=%s", mkRec.Code, mkRec.Body.String())
+	}
+	var view ConfigView
+	if err := json.Unmarshal(mkRec.Body.Bytes(), &view); err != nil {
+		t.Fatalf("unmarshal ConfigView: %v", err)
+	}
+	if view.Config.Engine != config.EngineStrata {
+		t.Fatalf("expected engine=strata, got %q", view.Config.Engine)
+	}
+	if view.Config.Model != strataPack {
+		t.Fatalf("expected model=%q, got %q", strataPack, view.Config.Model)
+	}
+}

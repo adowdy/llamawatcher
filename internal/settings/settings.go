@@ -143,6 +143,7 @@ func DefaultSettings(baseDir string) Settings {
 		RuntimesDir: filepath.Join(localDir, "runtimes"),
 		EngineRuntimeDirs: map[string]string{
 			"basalt": filepath.Join(localDir, "runtimes", "basalt"),
+			"strata": filepath.Join(localDir, "runtimes", "strata"),
 		},
 		ModelsDir:         filepath.Join(localDir, "models"),
 		CrashToastEnabled: boolPtr(true),
