@@ -84,6 +84,8 @@ type Recommendation struct {
 	SuggestedConfigName   string             `json:"suggested_config_name"`
 	FitRationale          string             `json:"fit_rationale"`
 	EstimatedNote         string             `json:"estimated_note,omitempty"`
+	Parallel2Possible     bool               `json:"parallel2_possible,omitempty"`
+	Parallel2Note         string             `json:"parallel2_note,omitempty"`
 	YAML                  string             `json:"yaml"`
 	VerifiedBenchmark     *VerifiedBenchmark `json:"verified_benchmark,omitempty"`
 	ShortContextAlternate *Recommendation    `json:"short_context_alternate,omitempty"`
@@ -235,7 +237,7 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 	// Only surfaced on rigs with enough remaining VRAM/unified memory alongside Slot 1 (>=4.3 GiB)
 	// so neither Slot 1 nor Slot 4 is compromised by splitting the memory pool.
 	if !explicitEngine && ok1 {
-		if pairRec, ok5 := pickBestPair(candidatePool, caps, opts, slot1, port); ok5 {
+		if pairRec, ok5 := pickBestPair(candidatePool, cat, caps, opts, slot1, port); ok5 {
 			resp.Recommendations = append(resp.Recommendations, pairRec)
 		}
 	}
@@ -341,21 +343,32 @@ func pickStronger32KAlternate(pool []CatalogModel, baseline Recommendation, caps
 	return best.rec, true
 }
 
+func isSubagentSpeedViable(m CatalogModel, cand Recommendation) bool {
+	// Skip giant multi-shard frontier models (120B/400B) that depend on heavy RAM streaming.
+	if m.TotalParamsB >= 80.0 {
+		return false
+	}
+	// Dense models >14B are eligible as coding subagents ONLY when they are proven fast
+	// (e.g. Muse-Glimmer-1.5-30B at 107–673 tok/s) — never slow >14B dense models without fast verified speed.
+	if m.Architecture == "dense" && m.ActiveParamsB > 14.0 {
+		if cand.VerifiedBenchmark != nil && cand.VerifiedBenchmark.AvgGenTPS >= 85.0 {
+			return true
+		}
+		return false
+	}
+	return true
+}
+
 func pickBestSubagent(pool []CatalogModel, caps SystemCapabilities, opts SolveOptions, port int) (Recommendation, bool) {
 	var best *scoredCandidate
 	for _, m := range pool {
-		// Heavy dense models (>14B active) are Planner-class, not fast lightweight subagent workers.
-		if m.Architecture == "dense" && m.ActiveParamsB > 14.0 {
-			continue
-		}
-		// Skip giant multi-shard RAM-streamed frontier models (e.g. 120B/400B) for fast discrete subtask work.
 		if m.TotalParamsB >= 80.0 {
 			continue
 		}
 		for _, q := range m.Quants {
 			// Enforce 32K scoped context window for fast, low-clutter discrete coding/tool subtasks.
 			cand, ok := evaluateCandidate(m, q, caps, opts, FloorMinContext, FloorMinContext)
-			if !ok {
+			if !ok || !isSubagentSpeedViable(m, cand) {
 				continue
 			}
 			sc := rankForSubagent(m, q, cand, caps)
@@ -373,10 +386,10 @@ func pickBestSubagent(pool []CatalogModel, caps SystemCapabilities, opts SolveOp
 	sub.SlotTitle = "Slot 4 · Best Subagent (32K · Cloud-Paired)"
 	sub.Variant = VariantSubagent32K
 	sub.VariantLabel = "32K Standalone Subagent Worker"
-	sub.VariantIntent = "Uses your full GPU as a fast, reliable 32K subtask completer for a frontier cloud planner (file scans, JSON extraction, focused edits; parallel: 1 baseline — 32K KV leaves room to bump parallel in YAML)."
+	sub.VariantIntent = "Uses your full GPU as a fast, coding-reliable 32K subtask completer for a frontier cloud planner (file scans, structured edits, unit tests; parallel: 1 baseline)."
 	sub.SuggestedConfigID = config.SlugifyID(fmt.Sprintf("%s-%s-%s-subagent-32k", sub.Engine, sub.ModelName, sub.Quant.ID))
 	sub.SuggestedConfigName = fmt.Sprintf("%s (%s · Subagent 32K)", sub.ModelName, sub.Quant.ID)
-	sub.FitRationale = fmt.Sprintf("Full-GPU 32K scoped subagent (%s, %s KV): maximizes discrete tool-calling reliability and decode speed when directed by a frontier cloud planner.", sub.Engine, sub.KVDtype)
+	sub.FitRationale = fmt.Sprintf("Full-GPU 32K scoped subagent (%s, %s KV): maximizes coding/tool-calling reliability and decode speed when directed by a frontier cloud planner.", sub.Engine, sub.KVDtype)
 	sub.YAML = RenderRecommendedYAML(sub, caps, opts.RuntimeDir, port)
 	return sub, true
 }
@@ -386,14 +399,14 @@ func rankForSubagent(m CatalogModel, q QuantOption, rec Recommendation, caps Sys
 	if activeB <= 0 {
 		activeB = 8.0
 	}
-	// Balance reliability ("just smart enough for clean tool/JSON execution") with peak decode/prefill throughput.
-	score := float64(m.IntelligenceTier) * 580.0
-	score += (900.0 / math.Max(activeB, 3.0)) * 2.0
+	// Balance real coding reliability ("must complete orchestrated coding subtasks accurately") with fast throughput.
+	score := float64(m.IntelligenceTier) * 760.0
+	score += (900.0 / math.Max(activeB, 3.0)) * 1.9
 	score += engineSpeedBonus(m, caps) + quantHardwareAdjustment(m, q, caps)
 
 	// Avoid <=2.5B ultra-light models for orchestration unless nothing more reliable fits.
 	if activeB <= 2.5 {
-		score -= 700.0
+		score -= 750.0
 	}
 
 	if rec.Memory.FitsInVRAM {
@@ -406,15 +419,15 @@ func rankForSubagent(m CatalogModel, q QuantOption, rec Recommendation, caps Sys
 	// reward high IQ, clean efficiency, and speed; penalize schema/loop failures that break tool-calling harnesses.
 	if rec.VerifiedBenchmark != nil {
 		vb := rec.VerifiedBenchmark
-		score += vb.Intelligence * 10.0
-		score += vb.Efficiency * 160.0
-		score += math.Min(vb.AvgGenTPS, 800.0) * 0.45
+		score += vb.Intelligence * 14.0
+		score += vb.Efficiency * 180.0
+		score += math.Min(vb.AvgGenTPS, 800.0) * 0.50
 		for _, fl := range vb.Flags {
 			switch strings.ToUpper(fl) {
 			case "SCHEMA_ERROR":
-				score -= 180.0
+				score -= 200.0
 			case "LOOP":
-				score -= 260.0
+				score -= 280.0
 			case "OVERTHINK":
 				score -= 80.0
 			}
@@ -428,7 +441,7 @@ func rankForSubagent(m CatalogModel, q QuantOption, rec Recommendation, caps Sys
 	return score
 }
 
-func pickBestPair(pool []CatalogModel, caps SystemCapabilities, opts SolveOptions, planner Recommendation, port int) (Recommendation, bool) {
+func pickBestPair(pool []CatalogModel, cat *Catalog, caps SystemCapabilities, opts SolveOptions, slot1 Recommendation, port int) (Recommendation, bool) {
 	usableVRAM := caps.Headroom.UsableVRAMMiB
 	usableRAM := caps.Headroom.UsableRAMMiB
 	if caps.UnifiedMemory {
@@ -441,53 +454,96 @@ func pickBestPair(pool []CatalogModel, caps SystemCapabilities, opts SolveOption
 		return Recommendation{}, false
 	}
 
-	remVRAM := usableVRAM - planner.Memory.TotalEstVRAMMiB
-	remRAM := usableRAM - planner.Memory.EstRAMMiB
-	if caps.UnifiedMemory {
-		remRAM = remVRAM
+	// Build candidate planners: primary Slot 1 planner, plus (on discrete 24-32 GB rigs) a same-tier
+	// compact 100-IQ quant of the same planner model when stepping down frees enough VRAM to upgrade
+	// the co-resident subagent from a weak 4B edge model to a coding-capable 12B–30B model.
+	plannerOptions := []Recommendation{slot1}
+	if !caps.UnifiedMemory && caps.TargetGPU != nil && caps.TargetGPU.TotalVRAMMiB >= 20*1024 {
+		for _, m := range pool {
+			if m.ID != slot1.ModelID {
+				continue
+			}
+			for _, q := range m.Quants {
+				if strings.EqualFold(q.ID, slot1.Quant.ID) {
+					continue
+				}
+				if q.GPUWeightsMiB+2048 >= slot1.Quant.GPUWeightsMiB {
+					continue
+				}
+				altPlan, ok := evaluateCandidate(m, q, caps, opts, BaselineMinContext, 0)
+				if !ok {
+					continue
+				}
+				// Only consider a compact planner quant if it preserves top verified IQ (e.g. Glimmer GSQ-RCO 100.0 IQ).
+				if altPlan.VerifiedBenchmark != nil && altPlan.VerifiedBenchmark.Intelligence >= 95.0 {
+					plannerOptions = append(plannerOptions, altPlan)
+				}
+			}
+		}
 	}
-	// Require >=4.3 GiB remaining VRAM so the co-resident subagent is a genuinely capable 4B+ model, not a 2B toy.
-	if remVRAM < 4400 || (!caps.UnifiedMemory && remRAM < 1024) {
+
+	type pairCombo struct {
+		planner Recommendation
+		sub     Recommendation
+		score   float64
+	}
+	var bestCombo *pairCombo
+
+	for pIdx, planner := range plannerOptions {
+		remVRAM := usableVRAM - planner.Memory.TotalEstVRAMMiB
+		remRAM := usableRAM - planner.Memory.EstRAMMiB
+		if caps.UnifiedMemory {
+			remRAM = remVRAM
+		}
+		// Require >=4.3 GiB remaining VRAM so the co-resident subagent is at least a 4B+ model.
+		if remVRAM < 4400 || (!caps.UnifiedMemory && remRAM < 1024) {
+			continue
+		}
+
+		coCaps := caps
+		coCaps.Headroom.UsableVRAMMiB = remVRAM
+		coCaps.Headroom.UsableRAMMiB = remRAM
+
+		for _, m := range pool {
+			if m.TotalParamsB >= 80.0 {
+				continue
+			}
+			for _, q := range m.Quants {
+				// Never duplicate the exact same (engine, model, quant) twice in a pair (parallel: 2 handles that in half the VRAM).
+				// Cross-engine / compact-quant pairings (e.g. Basalt NVFP4 256K + llama.cpp GSQ-RCO IQ3_XXS 32K) ARE allowed!
+				if m.ID == planner.ModelID && strings.EqualFold(q.ID, planner.Quant.ID) {
+					continue
+				}
+				cand, ok := evaluateCandidate(m, q, coCaps, opts, FloorMinContext, FloorMinContext)
+				if !ok || !isSubagentSpeedViable(m, cand) {
+					continue
+				}
+				// Require 100% VRAM residency on discrete GPUs so the co-resident subagent never starves host RAM
+				// or competes for PCIe bandwidth against the planner.
+				if !cand.Memory.FitsInVRAM && !caps.UnifiedMemory {
+					continue
+				}
+				subScore := rankForCoResidentSubagent(m, q, cand, coCaps, planner)
+				// Strongly prefer keeping Slot 1's exact Planner unless a compact planner quant unlocks a higher intelligence tier subagent!
+				comboScore := subScore
+				if pIdx > 0 {
+					comboScore -= 450.0
+				}
+				if bestCombo == nil || comboScore > bestCombo.score {
+					cpP := planner
+					cpS := cand
+					bestCombo = &pairCombo{planner: cpP, sub: cpS, score: comboScore}
+				}
+			}
+		}
+	}
+
+	if bestCombo == nil {
 		return Recommendation{}, false
 	}
 
-	coCaps := caps
-	coCaps.Headroom.UsableVRAMMiB = remVRAM
-	coCaps.Headroom.UsableRAMMiB = remRAM
-
-	plannerBase := baseModelKey(planner.ModelID)
-	var best *scoredCandidate
-	for _, m := range pool {
-		if m.ID == planner.ModelID || baseModelKey(m.ID) == plannerBase {
-			continue
-		}
-		if m.Architecture == "dense" && m.ActiveParamsB > 14.0 {
-			continue
-		}
-		if m.TotalParamsB >= 80.0 {
-			continue
-		}
-		for _, q := range m.Quants {
-			cand, ok := evaluateCandidate(m, q, coCaps, opts, FloorMinContext, FloorMinContext)
-			if !ok {
-				continue
-			}
-			// Require 100% VRAM residency on discrete GPUs so the co-resident subagent never competes for PCIe/RAM.
-			if !cand.Memory.FitsInVRAM && !caps.UnifiedMemory {
-				continue
-			}
-			sc := rankForCoResidentSubagent(m, q, cand, coCaps)
-			if best == nil || sc > best.score {
-				cp := cand
-				best = &scoredCandidate{rec: cp, score: sc}
-			}
-		}
-	}
-	if best == nil {
-		return Recommendation{}, false
-	}
-
-	sub := best.rec
+	planner := bestCombo.planner
+	sub := bestCombo.sub
 	sub.Slot = SlotSubagent
 	sub.Variant = VariantSubagent32K
 	sub.VariantLabel = "32K Co-Resident Subagent"
@@ -508,8 +564,17 @@ func pickBestPair(pool []CatalogModel, caps SystemCapabilities, opts SolveOption
 		planner.ModelName, sub.ModelName)
 	pair.ShortContextAlternate = nil
 	pair.AlreadyDownloaded = planner.AlreadyDownloaded && sub.AlreadyDownloaded
-	pair.SuggestedConfigID = config.SlugifyID(fmt.Sprintf("pair-%s-%s", baseModelKey(planner.ModelID), baseModelKey(sub.ModelID)))
-	pair.SuggestedConfigName = fmt.Sprintf("Pair: %s + %s (32K)", shortModelLabel(planner.ModelName), shortModelLabel(sub.ModelName))
+	pSlug := baseModelKey(planner.ModelID)
+	sSlug := baseModelKey(sub.ModelID)
+	if pSlug == sSlug {
+		sSlug = sSlug + "-" + sub.Quant.ID
+	}
+	pair.SuggestedConfigID = config.SlugifyID(fmt.Sprintf("pair-%s-%s", pSlug, sSlug))
+	if shortModelLabel(planner.ModelName) == shortModelLabel(sub.ModelName) {
+		pair.SuggestedConfigName = fmt.Sprintf("Pair: %s (%s) + %s (32K)", shortModelLabel(planner.ModelName), planner.Quant.ID, sub.Quant.ID)
+	} else {
+		pair.SuggestedConfigName = fmt.Sprintf("Pair: %s + %s (32K)", shortModelLabel(planner.ModelName), shortModelLabel(sub.ModelName))
+	}
 	pair.Memory = MemoryBreakdown{
 		GPUWeightsMiB:      planner.Memory.GPUWeightsMiB + sub.Memory.GPUWeightsMiB,
 		KVCacheMiB:         planner.Memory.KVCacheMiB + sub.Memory.KVCacheMiB,
@@ -530,49 +595,57 @@ func pickBestPair(pool []CatalogModel, caps SystemCapabilities, opts SolveOption
 	pair.FitRationale = fmt.Sprintf("Co-resident Pair Mux (%s planner + %s 32K subagent): combined %.1f / %.1f GiB usable VRAM behind one OpenAI endpoint (model aliases: planner, subagent).",
 		planner.Engine, sub.Engine, float64(combinedVRAM)/1024.0, float64(usableVRAM)/1024.0)
 
+	pair.Parallel2Possible, pair.Parallel2Note = evaluatePairParallel2Note(pair, sub, cat, caps)
 	subCopy := sub
 	pair.PairCompanion = &subCopy
 	pair.YAML = RenderPairYAML(pair, subCopy, caps, opts.RuntimeDir, "", port)
 	return pair, true
 }
 
-func rankForCoResidentSubagent(m CatalogModel, q QuantOption, rec Recommendation, remCaps SystemCapabilities) float64 {
+func rankForCoResidentSubagent(m CatalogModel, q QuantOption, rec Recommendation, remCaps SystemCapabilities, planner Recommendation) float64 {
 	activeB := m.ActiveParamsB
 	if activeB <= 0 {
 		activeB = 8.0
 	}
-	score := float64(m.IntelligenceTier) * 420.0
-	score += (900.0 / math.Max(activeB, 3.0)) * 2.1
+	// Coding orchestration priority: pick the most RELIABLE, highest-capability coding subagent that fits
+	// inside the remaining VRAM while maintaining fast throughput (do NOT leave 10 GiB idle just to pick a weak 4B).
+	score := float64(m.IntelligenceTier) * 950.0
+	score += math.Min(m.TotalParamsB, 40.0) * 18.0
+	score += (900.0 / math.Max(activeB, 3.0)) * 1.15
 	score += engineSpeedBonus(m, remCaps) + quantHardwareAdjustment(m, q, remCaps)
 
+	// Small tie-breaker favoring diverse model families when intelligence tiers match.
+	if baseModelKey(m.ID) != baseModelKey(planner.ModelID) {
+		score += 45.0
+	}
+
 	if activeB <= 2.5 {
-		score -= 800.0
+		score -= 900.0
 	}
 	if rec.Memory.FitsInVRAM {
 		score += 260.0
 	}
 
-	// Reward comfortable spare dual-server headroom (safer CUDA allocator margin when two servers share one GPU).
+	// Only apply a light safety tie-breaker for headroom rather than sacrificing model capability to hoard idle VRAM.
 	spareGiB := float64(remCaps.Headroom.UsableVRAMMiB-rec.Memory.TotalEstVRAMMiB) / 1024.0
-	if spareGiB >= 4.0 {
-		score += 180.0
-	} else if spareGiB >= 2.0 {
-		score += 80.0
+	if spareGiB >= 1.0 {
+		score += 25.0
 	}
 
-	// Ground strongly in real measured reliability, efficiency, and tok/s so verified fast/clean workers
-	// (e.g. Gemma 4 E4B: 54.8 IQ, 223 t/s, 4.2 GiB) win over tighter lower-scoring models (Gemma 4 12B: 46.5 IQ, 136 t/s, 8.0 GiB).
+	// Ground strongly in real measured coding/JSON reliability, efficiency, and tok/s:
+	// e.g. Muse-Glimmer-1.5-30B GSQ-RCO IQ3_XXS (100.0 IQ, 1.0 eff, 107-113 t/s, 10.2 GiB) easily beats
+	// Gemma 4 E4B (54.8 IQ, SCHEMA_ERROR) and Gemma 4 12B (46.5 IQ, SCHEMA_ERROR) when 10.5+ GiB fits!
 	if rec.VerifiedBenchmark != nil {
 		vb := rec.VerifiedBenchmark
-		score += vb.Intelligence * 14.0
-		score += vb.Efficiency * 220.0
-		score += math.Min(vb.AvgGenTPS, 800.0) * 0.75
+		score += vb.Intelligence * 18.0
+		score += vb.Efficiency * 240.0
+		score += math.Min(vb.AvgGenTPS, 800.0) * 0.45
 		for _, fl := range vb.Flags {
 			switch strings.ToUpper(fl) {
 			case "SCHEMA_ERROR":
-				score -= 160.0
+				score -= 220.0
 			case "LOOP":
-				score -= 260.0
+				score -= 300.0
 			case "OVERTHINK":
 				score -= 90.0
 			}
@@ -582,7 +655,72 @@ func rankForCoResidentSubagent(m CatalogModel, q QuantOption, rec Recommendation
 	if q.Q4SweetSpot {
 		score += 60.0
 	}
+	score += float64(q.QualityRank) * 2.0
 	return score
+}
+
+func evaluateParallel2Note(m CatalogModel, rec Recommendation, caps SystemCapabilities) (bool, string) {
+	usableVRAM := rec.Memory.UsableVRAMMiB
+	if usableVRAM <= 0 {
+		return false, ""
+	}
+	extraKV := estimateKVMiB(m, rec.ContextSize, rec.KVDtype, 1)
+	if extraKV <= 0 {
+		return false, ""
+	}
+	ctxK := rec.ContextSize / 1024
+	// Case A: Full 2x context fits in usable VRAM without shrinking per-slot context!
+	if rec.Memory.TotalEstVRAMMiB+extraKV <= usableVRAM {
+		estGiB := float64(rec.Memory.TotalEstVRAMMiB+extraKV) / 1024.0
+		switch rec.Engine {
+		case config.EngineBasalt:
+			return true, fmt.Sprintf("Parallel 2 fits: enough VRAM to raise max-running: 2 (shared dynamic KV pool, ~%.1f GiB est.). Left at 1 by default to keep baseline sizing predictable.", estGiB)
+		case config.EngineStrata:
+			return true, fmt.Sprintf("Parallel 2 fits: enough VRAM to raise parallel: 2 (~%.1f GiB est.). Left at 1 by default to avoid context-partitioning confusion.", estGiB)
+		default:
+			return true, fmt.Sprintf("Parallel 2 fits: enough VRAM to set parallel: 2 with ctx-size: %dK (2×%dK slots, ~%.1f GiB est.), or keep %dK split into 2×%dK. Left at parallel: 1 by default to avoid context-partitioning confusion.",
+				ctxK*2, ctxK, estGiB, ctxK, ctxK/2)
+		}
+	}
+	// Case B: Context is already >=128K, so splitting into 2×64K+ fits inside the existing KV allocation!
+	if rec.ContextSize >= HighContextTarget {
+		halfK := ctxK / 2
+		switch rec.Engine {
+		case config.EngineBasalt:
+			return true, fmt.Sprintf("Parallel 2 fits inside your %dK shared KV pool (max-running: 2 shares context dynamically, e.g. 2×%dK concurrent). Left at 1 by default.", ctxK, halfK)
+		case config.EngineStrata:
+			return true, fmt.Sprintf("Parallel 2 fits inside your %dK context budget (parallel: 2 splits into ~2×%dK slots). Left at 1 by default to avoid context-partitioning confusion.", ctxK, halfK)
+		default:
+			return true, fmt.Sprintf("Parallel 2 fits via split context: setting parallel: 2 at %dK partitions KV into 2×%dK slots with no extra VRAM. Left at parallel: 1 by default to avoid context-partitioning confusion.", ctxK, halfK)
+		}
+	}
+	return false, ""
+}
+
+func evaluatePairParallel2Note(pair, sub Recommendation, cat *Catalog, caps SystemCapabilities) (bool, string) {
+	usableVRAM := pair.Memory.UsableVRAMMiB
+	if usableVRAM <= 0 || cat == nil {
+		return false, ""
+	}
+	var subModel *CatalogModel
+	for i := range cat.Models {
+		if cat.Models[i].ID == sub.ModelID {
+			subModel = &cat.Models[i]
+			break
+		}
+	}
+	if subModel == nil {
+		return false, ""
+	}
+	extraSubKV := estimateKVMiB(*subModel, sub.ContextSize, sub.KVDtype, 1)
+	if extraSubKV > 0 && pair.Memory.TotalEstVRAMMiB+extraSubKV <= usableVRAM {
+		newGiB := float64(pair.Memory.TotalEstVRAMMiB+extraSubKV) / 1024.0
+		usableGiB := float64(usableVRAM) / 1024.0
+		subCtxK := sub.ContextSize / 1024
+		return true, fmt.Sprintf("Subagent parallel: 2 fits (+%.1f GiB KV -> %.1f / %.1f GiB combined, e.g. ctx-size: %dK for 2×%dK concurrent subtasks). Left at parallel: 1 by default to avoid context-partitioning confusion.",
+			float64(extraSubKV)/1024.0, newGiB, usableGiB, subCtxK*2, subCtxK)
+	}
+	return false, ""
 }
 
 func shortModelLabel(name string) string {
@@ -851,6 +989,7 @@ func evaluateCandidate(m CatalogModel, q QuantOption, caps SystemCapabilities, o
 		EstimatedNote:       estimatedNote,
 		VerifiedBenchmark:   vb,
 	}
+	rec.Parallel2Possible, rec.Parallel2Note = evaluateParallel2Note(m, rec, caps)
 	return rec, true
 }
 
@@ -1077,6 +1216,9 @@ func RenderRecommendedYAML(rec Recommendation, caps SystemCapabilities, runtimeD
 	fmt.Fprintf(&b, "# %s\n", rec.FitRationale)
 	fmt.Fprintf(&b, "# Defaults: parallel=1 baseline, %.1f GiB OS/desktop VRAM reserve. Use 'Copy AI Context' to optimize further.\n",
 		float64(caps.Headroom.VRAMReserveMiB)/1024.0)
+	if strings.TrimSpace(rec.Parallel2Note) != "" {
+		fmt.Fprintf(&b, "# Optional: %s\n", rec.Parallel2Note)
+	}
 
 	if rec.Engine != config.EngineLlamaCpp {
 		fmt.Fprintf(&b, "engine: %s\n", rec.Engine)
@@ -1157,6 +1299,9 @@ func RenderPairYAML(pair, sub Recommendation, caps SystemCapabilities, plannerRu
 	fmt.Fprintf(&b, "# Auto-sized Dual-Model Pair by LlamaWatcher for %s (%s)\n", caps.VRAMTierLabel, caps.Headroom.OSProfile)
 	fmt.Fprintf(&b, "# %s\n", pair.FitRationale)
 	b.WriteString("# Single endpoint serves BOTH models via built-in Pair Mux (GET /v1/models lists 'planner' and 'subagent').\n")
+	if strings.TrimSpace(pair.Parallel2Note) != "" {
+		fmt.Fprintf(&b, "# Optional: %s\n", pair.Parallel2Note)
+	}
 
 	if pair.Engine != config.EngineLlamaCpp {
 		fmt.Fprintf(&b, "engine: %s\n", pair.Engine)
@@ -1299,6 +1444,11 @@ func buildEngineArgs(rec Recommendation, caps SystemCapabilities) map[string]any
 		} else {
 			args["n-gpu-layers"] = 0
 			args["flash-attn"] = "off"
+		}
+		if rec.Slot == SlotSubagent || rec.Variant == VariantSubagent32K {
+			if _, hasEffort := args["reasoning-effort"]; hasEffort {
+				args["reasoning-effort"] = "low"
+			}
 		}
 	}
 	return args

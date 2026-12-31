@@ -1,0 +1,63 @@
+# Verified RTX 5090 Dual-Model Pair — Dual 100.0 IQ Coding Planner + Coding Subagent (Built-In :8082 Pair Mux)
+# Runs BOTH a 256K Planner (Muse-Glimmer-1.5-30B NVFP4 on Basalt) AND a coding-reliable 32K Subagent
+# (Muse-Glimmer-1.5-30B GSQ-RCO IQ3_XXS on llama.cpp, --reasoning-effort low) simultaneously on GPU 0
+# behind ONE OpenAI endpoint on 0.0.0.0:8082 (protected by engine_api_key).
+#
+# Measured live on RTX 5090 (32 GB GPU 0, Windows desktop, 2026-12-31):
+#   - Combined GPU 0 VRAM: 28,623 MiB idle / 29,095 MiB active (28.4 / 31.8 GiB; 3.1 GiB free headroom)
+#   - System RAM used: ~24.1 / 30.9 GiB (no swapping)
+#   - Planner (Basalt NVFP4 256K): 100.0 IQ across all 4 suites, 361–673 tok/s (agentic-plaid)
+#   - Subagent (llama.cpp GSQ-RCO IQ3_XXS 32K, reasoning-effort=low): 100.0 IQ across all 4 suites, 112–113 tok/s (agentic-plaid)
+#   - Optional: Subagent parallel: 2 fits (+0.35 GiB KV -> ~28.8 / 31.8 GiB combined, e.g. ctx-size: 65536 for 2x32K concurrent subtasks).
+#     Left at parallel: 1 by default to avoid llama.cpp context-partitioning confusion.
+#
+# Hermes / Pi / OpenCode orchestration:
+#   - GET http://ad-gamerig:8082/v1/models lists both 'planner' and 'subagent' automatically on your existing provider.
+#   - Default / 'planner' requests route to Basalt Muse-Glimmer-1.5-30B NVFP4 (256K).
+#   - 'subagent' requests route concurrently to llama.cpp Muse-Glimmer-1.5-30B GSQ-RCO IQ3_XXS (32K, reasoning-effort=low).
+name: "Pair: Glimmer-1.5-30B NVFP4 + GSQ-RCO IQ3_XXS (32K)"
+description: "Verified RTX 5090 dual 100.0-IQ Pair: Basalt NVFP4 Planner (256K, 361–673 t/s) + llama.cpp GSQ-RCO IQ3_XXS Coding Subagent (32K, 112 t/s) behind one :8082 Pair Mux (28.4 / 31.8 GiB VRAM)."
+engine: basalt
+pair_alias: planner
+priority: below_normal
+auto_restart: false
+env:
+  CUDA_DEVICE_ORDER: PCI_BUS_ID
+  CUDA_VISIBLE_DEVICES: "0"
+host: 0.0.0.0
+port: 8082
+model: E:\weights\Muse-Glimmer-1.5-30B-NVFP4.basalt
+
+args:
+  gpu: 0
+  max-context: 262144
+  max-running: 1
+  kv: int8
+  checkpoint-pool-mib: 512
+  prompt-cache: 1
+  ram-reserve-mib: 1024
+  fit-max-tokens: true
+  health-loading: "503"
+  api-key-file: ${secret_file:engine_api_key}
+
+companion:
+  name: "Muse-Glimmer-1.5-30B GSQ-RCO IQ3_XXS (32K Coding Subagent)"
+  alias: subagent
+  engine: llama.cpp
+  model: E:\weights\Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf
+  args:
+    ctx-size: 32768
+    parallel: 1
+    n-gpu-layers: 999
+    flash-attn: "on"
+    cache-type-k: q8_0
+    cache-type-v: q8_0
+    jinja: true
+    batch-size: 512
+    ubatch-size: 512
+    device: CUDA0
+    main-gpu: 0
+    temp: 1.0
+    top-p: 0.95
+    top-k: 64
+    reasoning-effort: low

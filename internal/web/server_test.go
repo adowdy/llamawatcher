@@ -1479,12 +1479,12 @@ func TestMultiFolderModelLibraryAndStarterInLibraryAPIs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Place Glimmer NVFP4 + both Quick Smoke-Test models across primary and extra folders.
+	// Place Glimmer NVFP4 + Glimmer GSQ-RCO IQ3_XXS + both Quick Smoke-Test models across primary and extra folders.
 	glimmerPath := filepath.Join(extraDir, "Muse-Glimmer-1.5-30B-NVFP4.basalt")
-	e4bPath := filepath.Join(extraDir, "gemma-4-E4B-it-UD-Q4_K_XL.gguf")
+	iq3Path := filepath.Join(extraDir, "Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf")
 	smokeQwen := filepath.Join(extraDir, "qwen2.5-0.5b-instruct-q4_k_m.gguf")
 	smokeGemma := filepath.Join(primaryDir, "Gemma-4-12B-it-F8.basalt")
-	for _, p := range []string{glimmerPath, e4bPath, smokeQwen, smokeGemma} {
+	for _, p := range []string{glimmerPath, iq3Path, smokeQwen, smokeGemma} {
 		if err := os.WriteFile(p, []byte("weights"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1583,9 +1583,9 @@ func TestMultiFolderModelLibraryAndStarterInLibraryAPIs(t *testing.T) {
 		t.Fatal("expected pair slot in win-32gb-5090 recommendations")
 	}
 
-	// 6. UI contains multi-folder Settings input and In Library indicator elements.
+	// 6. UI contains multi-folder Settings input, In Library indicator, and Parallel 2 possible badge elements.
 	idx := doJSONReq(t, h, http.MethodGet, "/", nil).Body.String()
-	for _, needle := range []string{"extraModelsDirsList", "btnAddExtraModelDir", "in-library-pill", "wizStarterInLibrary", "data-starter-slot"} {
+	for _, needle := range []string{"extraModelsDirsList", "btnAddExtraModelDir", "in-library-pill", "wizStarterInLibrary", "data-starter-slot", "Parallel 2 possible"} {
 		if !strings.Contains(idx, needle) {
 			t.Fatalf("expected %q in index.html", needle)
 		}

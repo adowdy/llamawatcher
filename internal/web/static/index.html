@@ -5862,8 +5862,14 @@ tasks:
       const estBadge = cur.estimated_note
         ? `<span class="pill warn" title="${escapeHtml(cur.estimated_note)}">Estimated · Unverified</span>`
         : '';
+      const p2Badge = cur.parallel2_possible
+        ? `<span class="pill" style="color:#93c5fd;border-color:rgba(96,165,250,0.45);background:rgba(30,58,138,0.28);" title="${escapeHtml(cur.parallel2_note || 'Parallel 2 fits in VRAM')}">Parallel 2 possible</span>`
+        : '';
       const estNoteHtml = cur.estimated_note
         ? `<div class="status-meta" style="white-space:normal;line-height:1.4;color:#fcd34d;">${escapeHtml(cur.estimated_note)}</div>`
+        : '';
+      const p2NoteHtml = cur.parallel2_note
+        ? `<div class="status-meta" style="white-space:normal;line-height:1.38;color:#93c5fd;">⚡ ${escapeHtml(cur.parallel2_note)}</div>`
         : '';
       const pairDetailHtml = pairComp ? `
         <div style="display:flex;flex-direction:column;gap:4px;padding:7px 9px;border:1px solid var(--border);border-radius:6px;background:rgba(15,23,42,0.55);font-size:11.5px;">
@@ -5897,6 +5903,7 @@ tasks:
               ${offloadBadge}
               ${subagentBadge}
               ${pairBadge}
+              ${p2Badge}
               ${estBadge}
             </div>
           </div>
@@ -5906,6 +5913,7 @@ tasks:
         ${altToggleHtml}
         <div class="status-meta" style="white-space:normal;line-height:1.4;">${escapeHtml(cur.variant_intent || cur.summary || '')}</div>
         ${estNoteHtml}
+        ${p2NoteHtml}
         <div>
           <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:3px;">
             <span>${escapeHtml(mem.summary || '')}</span>
