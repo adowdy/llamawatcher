@@ -653,13 +653,13 @@ func recommendEngine(caps SystemCapabilities) (eligible []string, recommended, r
 		return eligible, config.EngineBasalt, fmt.Sprintf("NVIDIA Blackwell GPU (%s, %.0f GiB) detected — Basalt delivers native NVFP4/FP8 kernels for top real-world speed and large context windows.", target.Name, vramGiB)
 	}
 
-	// 3. Lower/Mid VRAM (<=16 GB) paired with High System RAM (>=48 GB) -> Strata with MoE!
-	if !caps.UnifiedMemory && vramGiB <= 17.5 && ramGiB >= 48 {
-		return eligible, config.EngineStrata, fmt.Sprintf("High system RAM (%.0f GiB) paired with %.0f GiB VRAM — Strata's hot-expert VRAM pool + RAM streaming lets you run large MoE models (Qwen4-35B-A3B, Qwen3.8-Flash-Next) well above raw VRAM.", ramGiB, vramGiB)
+	// 3. Discrete GPU (16-24 GB VRAM) paired with High System RAM (>=48 GB) -> Strata shines on MoE while llama.cpp runs full-VRAM dense models!
+	if !caps.UnifiedMemory && vramGiB >= 14 && vramGiB <= 25 && ramGiB >= 48 {
+		return eligible, config.EngineStrata, fmt.Sprintf("High system RAM (%.0f GiB) paired with %.0f GiB VRAM — Strata accelerates MoE models via hot-expert VRAM pooling + RAM streaming, while llama.cpp handles full-VRAM dense models (each slot picks its best engine automatically).", ramGiB, vramGiB)
 	}
 
-	// 4. Default universal recommendation -> llama.cpp (with Strata available for MoE).
-	return eligible, config.EngineLlamaCpp, fmt.Sprintf("Universal GGUF support for %s (%.0f GiB VRAM / %.0f GiB RAM) with predictable Q4_K_XL / IQ4_XS sweet-spot quants; switch to Strata anytime for tiered MoE offloading.", target.Name, vramGiB, ramGiB)
+	// 4. Default universal recommendation -> llama.cpp (with Strata competing automatically on MoE slots).
+	return eligible, config.EngineLlamaCpp, fmt.Sprintf("Universal GGUF support for %s (%.0f GiB VRAM / %.0f GiB RAM) with predictable Q4_K_XL / IQ4_XS sweet-spot quants; Strata competes automatically where MoE pooling wins.", target.Name, vramGiB, ramGiB)
 }
 
 func normalizeOSProfile(raw, goos string) string {

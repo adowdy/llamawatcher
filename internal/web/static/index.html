@@ -1863,7 +1863,7 @@
               <div class="pane-top">
                 <div>
                   <div class="pane-title">Recommended for Your PC</div>
-                  <div class="status-meta" style="white-space:normal;">Top 3 configs sized to your largest GPU — engine, quant, and context picked automatically from your hardware profile (<code>parallel: 1</code>, 64K baseline)</div>
+                  <div class="status-meta" style="white-space:normal;">Engine-agnostic slots sized to your largest GPU: <strong>Best Intelligence</strong> (≥64K), <strong>High Context</strong> (128K+), and <strong>Max Speed</strong> (if applicable) — <code>parallel: 1</code></div>
                 </div>
                 <div class="pane-actions">
                   <button id="btnRefreshRecs" type="button" class="small">Refresh</button>
@@ -5613,7 +5613,7 @@ tasks:
       const mem = cur.memory || {};
       const pct = mem.usable_vram_mib > 0 ? Math.min(100, Math.round((mem.total_est_vram_mib / mem.usable_vram_mib) * 100)) : 0;
       const tightCls = pct >= 92 ? ' tight' : '';
-      const slotLabel = cur.slot === 'flagship' ? 'Slot 1 · Flagship' : cur.slot === 'fast' ? 'Slot 2 · Fast Daily Driver' : 'Slot 3 · Specialist';
+      const slotLabel = cur.slot_title || (cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot);
       const vb = cur.verified_benchmark;
       let verifiedHtml = '';
       if (vb && vb.avg_gen_tps > 0) {
@@ -5735,6 +5735,10 @@ tasks:
       const recEng = res.selected_engine || caps.recommended_engine || 'llama.cpp';
       const installed = payload.installed_engines || {};
 
+      const recs = res.recommendations || [];
+      const activeEngines = Array.from(new Set(recs.map((r) => r.engine).filter(Boolean)));
+      const engineBadgesHtml = (activeEngines.length > 0 ? activeEngines : [recEng]).map((e) => renderEngineBadge(e, true)).join(' ');
+
       banner.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
           <div style="font-size:12.5px;">
@@ -5742,8 +5746,8 @@ tasks:
             ${caps.simulated ? ' <span class="pill warn">Simulated Preset</span>' : ''}
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <span class="status-meta">Best engine for this PC:</span>
-            ${renderEngineBadge(recEng, true)}
+            <span class="status-meta">${activeEngines.length > 1 ? 'Winning engines:' : 'Best engine:'}</span>
+            ${engineBadgesHtml}
           </div>
         </div>
         <div class="status-meta" style="white-space:normal;line-height:1.4;">
@@ -5762,9 +5766,8 @@ tasks:
         presetSel.value = recUiState.preset || '';
       }
 
-      const recs = res.recommendations || [];
       if (diskWarn) {
-        const neededEngines = Array.from(new Set(recs.length > 0 ? recs.map((r) => r.engine).filter(Boolean) : [recEng]));
+        const neededEngines = activeEngines.length > 0 ? activeEngines : [recEng];
         const missingEngines = neededEngines.filter((engId) => !installed[engId]);
         if (missingEngines.length > 0) {
           const names = missingEngines.map((e) => engineDisplayLabel(e)).join(' / ');
@@ -5782,7 +5785,7 @@ tasks:
       } else {
         for (const rec of recs) {
           const card = document.createElement('div');
-          card.className = 'rec-slot-card' + (rec.slot === 'flagship' ? ' flagship' : '');
+          card.className = 'rec-slot-card' + (rec.slot === 'intelligence' ? ' flagship' : '');
           const mode = recUiState.slotVariantMode[rec.slot] || 'baseline';
           card.innerHTML = renderRecommendationCardHTML(rec, mode, payload);
           card.querySelectorAll('[data-rec-toggle]').forEach((tbtn) => {
@@ -6074,7 +6077,7 @@ tasks:
         }
         for (const rec of recs) {
           const card = document.createElement('div');
-          card.className = 'rec-slot-card' + (rec.slot === 'flagship' ? ' flagship' : '');
+          card.className = 'rec-slot-card' + (rec.slot === 'intelligence' ? ' flagship' : '');
           card.innerHTML = renderRecommendationCardHTML(rec, 'baseline', data);
           cardsEl.appendChild(card);
         }
