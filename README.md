@@ -18,16 +18,27 @@ No terminal required: download the app, double-click, follow the 4-step **Guided
 
 ---
 
-## Quick Start (No Terminal Required — 3 Clicks on Windows)
+## Quick Start
 
-1. **Download** `llamawatcher-windows-amd64.exe` from the [GitHub Releases](https://github.com/adowdy/llamawatcher/releases) page *(or use the rolling [`latest`](https://github.com/adowdy/llamawatcher/releases/tag/latest) build)*.
-2. **Double-click to run.**
-   - *Windows SmartScreen note:* Because LlamaWatcher is an unsigned indie open-source release, Windows may show *"Windows protected your PC"*. Click **More info → Run anyway**. (Verify integrity anytime against `SHA256SUMS.txt` on the Release page.)
-3. **Follow the 4-step visual Setup Wizard** that opens automatically in your browser at `http://127.0.0.1:7860`:
+### Windows (No Terminal, No Go, No Git Required)
+
+1. **Download** `llamawatcher-windows-amd64.exe` from the [GitHub Releases](https://github.com/adowdy/llamawatcher/releases) page *(or grab the rolling [`latest`](https://github.com/adowdy/llamawatcher/releases/tag/latest) build)*.
+2. **Double-click to launch.**
+   - *Windows SmartScreen note:* Because LlamaWatcher is an unsigned indie open-source release, Windows may show *"Windows protected your PC"*. Click **More info → Run anyway**. You can verify the download anytime against `SHA256SUMS.txt` on the Release page.
+   - *Tip:* Right-click the LlamaWatcher system tray icon and enable **Start with Windows** if you want it to launch automatically at login (no Admin required).
+3. **Follow the 4-step Setup Wizard** that opens automatically in your browser at `http://127.0.0.1:7860`:
    - **Step 1 — Account & Folders:** Create your local admin password, optionally generate an `engine_api_key` (for LAN/agent tools), and confirm or add extra **Runtimes** and **Models** folders across drives.
    - **Step 2 — Hello World Engine & Model:** One-click installs a host-matched `llama.cpp` build (works on CPU-only or any GPU) plus the tiny universal `Qwen2.5-0.5B-Instruct (Q4_K_M, ~491 MB)` starter model — skipping downloads automatically if already in any library folder (`✓ In Library`).
    - **Step 3 — Launch & Test Chat:** Click **Create & Launch Hello World Server**, watch the live status turn **✓ Ready**, and click **Open Local Chat in Browser ↗** to send your first message.
    - **Step 4 — Size a Model for Your PC:** Continue straight to hardware-matched picks sized automatically to your largest GPU, system RAM, and desktop headroom.
+
+### Linux *(Coming soon)*
+
+> *Coming soon:* A guided Linux Quick Start and packaging walkthrough is on the way. `llamawatcher-linux-amd64` is already cross-compiled in CI on every release — see [Developer / CLI / Headless Usage](#developer--cli--headless-usage) below if you'd like to run it headless now.
+
+### macOS *(Coming soon)*
+
+> *Coming soon:* A native macOS Quick Start and Apple Silicon validation guide is on the way. `llamawatcher-darwin-arm64-headless` is already cross-compiled in CI on every release — see [Developer / CLI / Headless Usage](#developer--cli--headless-usage) below if you'd like to try it early.
 
 ---
 
