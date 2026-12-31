@@ -16,6 +16,7 @@ import (
 type Settings struct {
 	ConfigsDir          string            `json:"configs_dir"`
 	RuntimesDir         string            `json:"runtimes_dir"`
+	ExtraRuntimesDirs   []string          `json:"extra_runtimes_dirs,omitempty"`
 	EngineRuntimeDirs   map[string]string `json:"engine_runtime_dirs,omitempty"`
 	ModelsDir           string            `json:"models_dir"`
 	ExtraModelsDirs     []string          `json:"extra_models_dirs,omitempty"`
@@ -41,9 +42,9 @@ func (s Settings) AutoUpdateEnabled() bool {
 	return *s.AutoUpdate
 }
 
-// NormalizeExtraModelsDirs cleans and deduplicates additional model library folders,
-// excluding empty paths and duplicates of primaryModelsDir.
-func NormalizeExtraModelsDirs(primaryModelsDir string, extras []string) []string {
+// NormalizeExtraDirs cleans and deduplicates additional workspace folders,
+// excluding empty paths and duplicates of primaryDir.
+func NormalizeExtraDirs(primaryDir string, extras []string) []string {
 	if len(extras) == 0 {
 		return nil
 	}
@@ -55,7 +56,7 @@ func NormalizeExtraModelsDirs(primaryModelsDir string, extras []string) []string
 		}
 		return clean
 	}
-	if p := strings.TrimSpace(primaryModelsDir); p != "" {
+	if p := strings.TrimSpace(primaryDir); p != "" {
 		seen[normKey(p)] = struct{}{}
 	}
 	out := make([]string, 0, len(extras))
@@ -78,6 +79,18 @@ func NormalizeExtraModelsDirs(primaryModelsDir string, extras []string) []string
 	return out
 }
 
+// NormalizeExtraModelsDirs cleans and deduplicates additional model library folders,
+// excluding empty paths and duplicates of primaryModelsDir.
+func NormalizeExtraModelsDirs(primaryModelsDir string, extras []string) []string {
+	return NormalizeExtraDirs(primaryModelsDir, extras)
+}
+
+// NormalizeExtraRuntimesDirs cleans and deduplicates additional runtime library folders,
+// excluding empty paths and duplicates of primaryRuntimesDir.
+func NormalizeExtraRuntimesDirs(primaryRuntimesDir string, extras []string) []string {
+	return NormalizeExtraDirs(primaryRuntimesDir, extras)
+}
+
 // AllModelsDirs returns the primary ModelsDir followed by any deduplicated ExtraModelsDirs.
 func (s Settings) AllModelsDirs() []string {
 	var dirs []string
@@ -85,6 +98,16 @@ func (s Settings) AllModelsDirs() []string {
 		dirs = append(dirs, filepath.Clean(p))
 	}
 	dirs = append(dirs, NormalizeExtraModelsDirs(s.ModelsDir, s.ExtraModelsDirs)...)
+	return dirs
+}
+
+// AllRuntimesDirs returns the primary RuntimesDir followed by any deduplicated ExtraRuntimesDirs.
+func (s Settings) AllRuntimesDirs() []string {
+	var dirs []string
+	if p := strings.TrimSpace(s.RuntimesDir); p != "" {
+		dirs = append(dirs, filepath.Clean(p))
+	}
+	dirs = append(dirs, NormalizeExtraRuntimesDirs(s.RuntimesDir, s.ExtraRuntimesDirs)...)
 	return dirs
 }
 
@@ -246,6 +269,7 @@ func (s *Store) loadLocked() Settings {
 	if strings.TrimSpace(loaded.RuntimesDir) == "" {
 		loaded.RuntimesDir = def.RuntimesDir
 	}
+	loaded.ExtraRuntimesDirs = NormalizeExtraRuntimesDirs(loaded.RuntimesDir, loaded.ExtraRuntimesDirs)
 	if strings.TrimSpace(loaded.ModelsDir) == "" {
 		loaded.ModelsDir = def.ModelsDir
 	}
@@ -292,6 +316,7 @@ func (s *Store) saveLocked(st *Settings) error {
 	if strings.TrimSpace(st.RuntimesDir) == "" {
 		st.RuntimesDir = def.RuntimesDir
 	}
+	st.ExtraRuntimesDirs = NormalizeExtraRuntimesDirs(st.RuntimesDir, st.ExtraRuntimesDirs)
 	if strings.TrimSpace(st.ModelsDir) == "" {
 		st.ModelsDir = def.ModelsDir
 	}
@@ -326,6 +351,7 @@ func (s *Store) ResetDefaults() (Settings, error) {
 		st.ConfigsDir = def.ConfigsDir
 		st.SuitesDir = def.SuitesDir
 		st.RuntimesDir = def.RuntimesDir
+		st.ExtraRuntimesDirs = nil
 		st.EngineRuntimeDirs = def.EngineRuntimeDirs
 		st.ModelsDir = def.ModelsDir
 		st.ExtraModelsDirs = nil

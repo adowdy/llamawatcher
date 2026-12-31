@@ -305,19 +305,19 @@ func TestClassifySpeedTierBoundariesAndHistoryBackfill(t *testing.T) {
 	}{
 		{-5.0, ""},
 		{0.0, ""},
-		{0.1, "too-slow"},
-		{4.99, "too-slow"},
-		{5.0, "human-reading"},
-		{14.99, "human-reading"},
-		{15.0, "agentic-poor"},
-		{29.99, "agentic-poor"},
-		{30.0, "agentic-medium"},
-		{49.99, "agentic-medium"},
-		{50.0, "agentic-fast"},
-		{89.99, "agentic-fast"},
-		{90.0, "agentic-plaid"},
-		{495.9, "agentic-plaid"},
-		{870.2, "agentic-plaid"},
+		{0.1, "xslow"},
+		{4.99, "xslow"},
+		{5.0, "slow"},
+		{14.99, "slow"},
+		{15.0, "medium"},
+		{29.99, "medium"},
+		{30.0, "med-high"},
+		{49.99, "med-high"},
+		{50.0, "fast"},
+		{89.99, "fast"},
+		{90.0, "xfast"},
+		{495.9, "xfast"},
+		{870.2, "xfast"},
 	}
 	for _, tc := range cases {
 		got := ClassifySpeedTier(tc.tps)
@@ -327,8 +327,8 @@ func TestClassifySpeedTierBoundariesAndHistoryBackfill(t *testing.T) {
 			}
 			continue
 		}
-		if got == nil || got.ID != tc.want {
-			t.Fatalf("ClassifySpeedTier(%.2f) = %+v, want id=%q", tc.tps, got, tc.want)
+		if got == nil || got.ID != tc.want || got.Label != tc.want {
+			t.Fatalf("ClassifySpeedTier(%.2f) = %+v, want id/label=%q", tc.tps, got, tc.want)
 		}
 	}
 
@@ -338,32 +338,41 @@ func TestClassifySpeedTierBoundariesAndHistoryBackfill(t *testing.T) {
 		t.Fatalf("expected nil SpeedTier for 0 tok/s summary, got %+v", zeroSum.SpeedTier)
 	}
 
-	// Measured plaid summary populates SpeedTier automatically.
+	// Measured xfast summary populates SpeedTier automatically.
 	plaidSum := ComputeSummary([]TaskResult{{ID: "ok", Passed: true, Score: 100, Weight: 1, WallTimeMs: 1200, GenTPS: 198.6}})
-	if plaidSum.SpeedTier == nil || plaidSum.SpeedTier.ID != "agentic-plaid" {
-		t.Fatalf("expected agentic-plaid SpeedTier, got %+v", plaidSum.SpeedTier)
+	if plaidSum.SpeedTier == nil || plaidSum.SpeedTier.ID != "xfast" || plaidSum.SpeedTier.Label != "xfast" {
+		t.Fatalf("expected xfast SpeedTier, got %+v", plaidSum.SpeedTier)
 	}
 
-	// Legacy history.jsonl records without speed_tier get backfilled on load only when avg_gen_tps > 0.
+	// Legacy history.jsonl records without speed_tier get backfilled on load only when avg_gen_tps > 0,
+	// and legacy "agentic-plaid"/"agentic-fast" labels normalize to "xfast"/"fast".
 	tmp := t.TempDir()
 	histPath := filepath.Join(tmp, "history.jsonl")
 	legacyLines := strings.Join([]string{
 		`{"run_id":"r1","status":"completed","suite_id":"practical-rigor","config_id":"c1","summary":{"avg_gen_tps":42.5,"intelligence":85}}`,
 		`{"run_id":"r2","status":"completed","suite_id":"deep-context","config_id":"c2","summary":{"avg_gen_tps":0,"intelligence":0}}`,
+		`{"run_id":"r3","status":"completed","suite_id":"practical-rigor","config_id":"c3","summary":{"avg_gen_tps":185.0,"intelligence":100,"speed_tier":{"id":"agentic-plaid","label":"agentic-plaid","range":"90+ tok/s"}}}`,
+		`{"run_id":"r4","status":"completed","suite_id":"practical-rigor","config_id":"c4","summary":{"avg_gen_tps":68.0,"intelligence":95,"speed_tier":{"id":"agentic-fast","label":"agentic-fast","range":"50–90 tok/s"}}}`,
 	}, "\n") + "\n"
 	if err := os.WriteFile(histPath, []byte(legacyLines), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	mgr := NewManager(histPath, "")
 	_, hist := mgr.GetState()
-	if len(hist) != 2 {
-		t.Fatalf("expected 2 history records, got %d", len(hist))
+	if len(hist) != 4 {
+		t.Fatalf("expected 4 history records, got %d", len(hist))
 	}
-	// Newest first: r2 then r1
-	if hist[0].Summary.SpeedTier != nil {
-		t.Fatalf("expected nil SpeedTier for legacy 0 tok/s run, got %+v", hist[0].Summary.SpeedTier)
+	// Newest first: r4, r3, r2, r1
+	if hist[0].Summary.SpeedTier == nil || hist[0].Summary.SpeedTier.ID != "fast" || hist[0].Summary.SpeedTier.Label != "fast" {
+		t.Fatalf("expected migrated fast SpeedTier for r4, got %+v", hist[0].Summary.SpeedTier)
 	}
-	if hist[1].Summary.SpeedTier == nil || hist[1].Summary.SpeedTier.ID != "agentic-medium" {
-		t.Fatalf("expected backfilled agentic-medium for 42.5 tok/s run, got %+v", hist[1].Summary.SpeedTier)
+	if hist[1].Summary.SpeedTier == nil || hist[1].Summary.SpeedTier.ID != "xfast" || hist[1].Summary.SpeedTier.Label != "xfast" {
+		t.Fatalf("expected migrated xfast SpeedTier for r3, got %+v", hist[1].Summary.SpeedTier)
+	}
+	if hist[2].Summary.SpeedTier != nil {
+		t.Fatalf("expected nil SpeedTier for legacy 0 tok/s run, got %+v", hist[2].Summary.SpeedTier)
+	}
+	if hist[3].Summary.SpeedTier == nil || hist[3].Summary.SpeedTier.ID != "med-high" || hist[3].Summary.SpeedTier.Label != "med-high" {
+		t.Fatalf("expected backfilled med-high for 42.5 tok/s run, got %+v", hist[3].Summary.SpeedTier)
 	}
 }

@@ -237,22 +237,13 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 		resp.Recommendations = append(resp.Recommendations, sub)
 	}
 
-	// Slot 5: Shared-Weights Orchestration (Single Model · parallel: 2 · 2x64K or 2x128K).
+	// Slot 5: Concurrent 2 (Single Model · parallel: 2 · prefers 2×128K or better, falls back to 2×64K).
 	// Reuses one set of weights in VRAM while exposing BOTH 'planner' (thinking: medium) and 'subagent'
 	// (thinking: low/none) behind LlamaWatcher's Pair Mux — empirically 2-3.6x faster and 9-10 GiB leaner
 	// than loading two separate models on 16-32 GB discrete GPUs!
 	if !explicitEngine {
 		if sharedRec, ok5 := pickBestSharedPair(candidatePool, caps, opts, slot1, port); ok5 {
 			resp.Recommendations = append(resp.Recommendations, sharedRec)
-		}
-	}
-
-	// Slot 6: Dual-Model Pair (Two Different Models · Local Planner + Distinct Smaller/Faster Subagent).
-	// Surfaced alongside Slot 5 so users can directly benchmark shared-weights vs. two co-resident models,
-	// and essential on 24/64 or 128 GB unified rigs where a massive 120B/400B planner pairs with a fast subagent.
-	if !explicitEngine && ok1 {
-		if pairRec, ok6 := pickBestPair(candidatePool, cat, caps, opts, slot1, port); ok6 {
-			resp.Recommendations = append(resp.Recommendations, pairRec)
 		}
 	}
 
@@ -539,14 +530,36 @@ func pickBestSharedPair(pool []CatalogModel, caps SystemCapabilities, opts Solve
 	}
 
 	rec := best.rec
+	// On high-VRAM / unified rigs, upgrade a 2×128K winner to 2×256K when the model supports >=512K and fits cleanly.
+	if rec.ContextSize == 262144 {
+		for _, m := range pool {
+			if m.ID != rec.ModelID {
+				continue
+			}
+			for _, q := range m.Quants {
+				if q.ID != rec.Quant.ID {
+					continue
+				}
+				if q.MaxContextTokens >= 524288 {
+					if bigger, ok := evaluateCandidate(m, q, caps, opts, 524288, 524288); ok &&
+						(bigger.Memory.FitsInVRAM || caps.UnifiedMemory) &&
+						bigger.Memory.TotalEstVRAMMiB <= usableVRAM {
+						rec = bigger
+					}
+				}
+				break
+			}
+			break
+		}
+	}
 	perSlot := rec.ContextSize / 2
 	subEffort := recommendedSubagentEffort(CatalogModel{ID: rec.ModelID})
 
 	rec.Slot = SlotSharedPair
-	rec.SlotTitle = fmt.Sprintf("Slot 5 · Shared-Weights Orchestration (2×%dK · parallel: 2)", perSlot/1024)
+	rec.SlotTitle = fmt.Sprintf("Slot 5 · Concurrent 2 (2×%dK · parallel: 2)", perSlot/1024)
 	rec.Variant = VariantSharedPair
-	rec.VariantLabel = fmt.Sprintf("Shared Weights · 2×%dK (%s planner + %s subagent)", perSlot/1024, "medium", subEffort)
-	rec.VariantIntent = fmt.Sprintf("Loads %s ONCE in VRAM with parallel: 2 (2×%dK slots) behind Pair Mux: 'planner' uses thinking: medium while 'subagent' injects thinking: %s — faster continuous batching and half the VRAM vs. two separate models.",
+	rec.VariantLabel = fmt.Sprintf("Concurrent 2 · 2×%dK (medium planner + %s subagent)", perSlot/1024, subEffort)
+	rec.VariantIntent = fmt.Sprintf("Loads %s ONCE in VRAM with parallel: 2 (2×%dK slots) behind the local router: 'planner' uses thinking: medium while 'subagent' uses thinking: %s for fast concurrent workloads.",
 		shortModelLabel(rec.ModelName), perSlot/1024, subEffort)
 	rec.Parallel = 2
 	rec.SubagentEffort = subEffort
@@ -554,12 +567,12 @@ func pickBestSharedPair(pool []CatalogModel, caps SystemCapabilities, opts Solve
 	rec.ShortContextAlternate = nil
 	rec.Parallel2Possible = false
 	rec.Parallel2Note = ""
-	rec.SuggestedConfigID = config.SlugifyID(fmt.Sprintf("shared-pair-%s-%s-2x%dk", rec.Engine, baseModelKey(rec.ModelID), perSlot/1024))
-	rec.SuggestedConfigName = fmt.Sprintf("Shared Pair: %s (2×%dK · P2)", shortModelLabel(rec.ModelName), perSlot/1024)
+	rec.SuggestedConfigID = config.SlugifyID(fmt.Sprintf("concurrent2-%s-%s-2x%dk", rec.Engine, baseModelKey(rec.ModelID), perSlot/1024))
+	rec.SuggestedConfigName = fmt.Sprintf("Concurrent 2: %s (2×%dK)", shortModelLabel(rec.ModelName), perSlot/1024)
 	rec.Memory.Summary = fmt.Sprintf("Single-model %.1f / %.1f GiB usable VRAM (2×%dK slots = %dK pool, %.1f GiB headroom)",
 		float64(rec.Memory.TotalEstVRAMMiB)/1024.0, float64(rec.Memory.UsableVRAMMiB)/1024.0,
 		perSlot/1024, rec.ContextSize/1024, float64(rec.Memory.VRAMHeadroomMiB)/1024.0)
-	rec.FitRationale = fmt.Sprintf("Shared-Weights Dual-Profile Pair Mux (%s, parallel: 2, 2×%dK = %dK total): reuses one weight set for both 'planner' (thinking: medium) and 'subagent' (thinking: %s) in %.1f / %.1f GiB VRAM.",
+	rec.FitRationale = fmt.Sprintf("Concurrent 2 (%s, parallel: 2, 2×%dK = %dK total): reuses one weight set for both 'planner' (thinking: medium) and 'subagent' (thinking: %s) in %.1f / %.1f GiB VRAM.",
 		rec.Engine, perSlot/1024, rec.ContextSize/1024, subEffort,
 		float64(rec.Memory.TotalEstVRAMMiB)/1024.0, float64(rec.Memory.UsableVRAMMiB)/1024.0)
 	rec.YAML = RenderSharedPairYAML(rec, caps, opts.RuntimeDir, port)
@@ -1427,7 +1440,7 @@ func RenderSharedPairYAML(rec Recommendation, caps SystemCapabilities, runtimeDi
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Auto-sized Shared-Weights Orchestration (parallel: 2) by LlamaWatcher for %s (%s)\n", caps.VRAMTierLabel, caps.Headroom.OSProfile)
+	fmt.Fprintf(&b, "# Auto-sized Concurrent 2 (parallel: 2) by LlamaWatcher for %s (%s)\n", caps.VRAMTierLabel, caps.Headroom.OSProfile)
 	fmt.Fprintf(&b, "# %s\n", rec.FitRationale)
 	fmt.Fprintf(&b, "# Single weight set in VRAM with 2x%dK slots (%dK total) behind built-in Pair Mux (GET /v1/models lists 'planner' and 'subagent').\n",
 		perSlotK, rec.ContextSize/1024)

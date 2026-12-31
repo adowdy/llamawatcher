@@ -168,12 +168,17 @@ func (a *strataAdapter) ResolveRuntimeDir(app AppConfig, rc RunConfig) string {
 	if dir := strings.TrimSpace(rc.RuntimeDir); dir != "" {
 		return ResolveRuntimeDirShorthand(app, EngineStrata, dir)
 	}
+	fallback := defaultStrataRuntimeDir()
 	if app.Defaults.EngineRuntimeDirs != nil {
 		if dir := strings.TrimSpace(app.Defaults.EngineRuntimeDirs[EngineStrata]); dir != "" {
-			return dir
+			fallback = dir
 		}
 	}
-	return defaultStrataRuntimeDir()
+	bin := strings.TrimSpace(rc.Binary)
+	if bin == "" {
+		bin = a.DefaultBinary()
+	}
+	return ResolveDefaultRuntimeDir(app, EngineStrata, bin, fallback)
 }
 
 func strataBundledPython(runtimeDir string) string {

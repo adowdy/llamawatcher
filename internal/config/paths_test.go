@@ -179,3 +179,45 @@ func TestResolveModelPathAcrossExtraModelsDirs(t *testing.T) {
 		t.Fatalf("expected extra nested %q, got %q", inExtraNested, got)
 	}
 }
+
+func TestResolveRuntimeDirAcrossExtraRuntimesDirs(t *testing.T) {
+	tmp := t.TempDir()
+	primaryRt := filepath.Join(tmp, "rt-primary")
+	extraRt := filepath.Join(tmp, "rt-extra")
+	extraLlama := filepath.Join(extraRt, "llama-b14000-cuda")
+	extraBasalt := filepath.Join(extraRt, "basalt", "basalt-v0.10.2-windows-x64")
+	for _, d := range []string{primaryRt, extraLlama, filepath.Join(extraBasalt, "bin")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(extraLlama, DefaultBinaryName()), []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	basaltBin := "basalt"
+	if runtime.GOOS == "windows" {
+		basaltBin = "basalt.exe"
+	}
+	if err := os.WriteFile(filepath.Join(extraBasalt, "bin", basaltBin), []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	app := MergeWorkspaceDirs(DefaultAppConfig(), primaryRt, "", nil)
+	app = MergeExtraRuntimesDirs(app, []string{extraRt})
+
+	// Shorthand resolution finds runtimes inside extra runtime folders (direct and engine-nested).
+	if got := ResolveRuntimeDirShorthand(app, EngineLlamaCpp, "llama-b14000-cuda"); got != extraLlama {
+		t.Fatalf("expected extra llama runtime %q, got %q", extraLlama, got)
+	}
+	if got := ResolveRuntimeDirShorthand(app, EngineBasalt, "basalt-v0.10.2-windows-x64"); got != extraBasalt {
+		t.Fatalf("expected extra basalt runtime %q, got %q", extraBasalt, got)
+	}
+
+	// Empty runtime_dir auto-discovers installed runtimes across extra runtime folders.
+	if got := ResolveDefaultRuntimeDir(app, EngineLlamaCpp, DefaultBinaryName(), primaryRt); got != extraLlama {
+		t.Fatalf("expected default runtime auto-discovery %q, got %q", extraLlama, got)
+	}
+	if got := ResolveDefaultRuntimeDir(app, EngineBasalt, basaltBin, primaryRt); got != extraBasalt {
+		t.Fatalf("expected default basalt runtime auto-discovery %q, got %q", extraBasalt, got)
+	}
+}

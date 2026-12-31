@@ -338,47 +338,80 @@ func ClassifySpeedTier(avgGenTPS float64) *SpeedTierInfo {
 	switch {
 	case avgGenTPS < 5.0:
 		return &SpeedTierInfo{
-			ID:          "too-slow",
-			Label:       "too-slow",
+			ID:          "xslow",
+			Label:       "xslow",
 			Range:       "<5 tok/s",
 			Description: "Below 5 tok/s — too slow for interactive chat or agentic loops.",
 		}
 	case avgGenTPS < 15.0:
 		return &SpeedTierInfo{
-			ID:          "human-reading",
-			Label:       "human-reading",
+			ID:          "slow",
+			Label:       "slow",
 			Range:       "5–15 tok/s",
 			Description: "5–15 tok/s — human reading pace; usable for patient background or async tasks.",
 		}
 	case avgGenTPS < 30.0:
 		return &SpeedTierInfo{
-			ID:          "agentic-poor",
-			Label:       "agentic-poor",
+			ID:          "medium",
+			Label:       "medium",
 			Range:       "15–30 tok/s",
 			Description: "15–30 tok/s — viable for background/cron agent jobs where you are not waiting live.",
 		}
 	case avgGenTPS < 50.0:
 		return &SpeedTierInfo{
-			ID:          "agentic-medium",
-			Label:       "agentic-medium",
+			ID:          "med-high",
+			Label:       "med-high",
 			Range:       "30–50 tok/s",
 			Description: "30–50 tok/s — minimum sweet spot where live pair-coding and interactive agent workflows feel viable.",
 		}
 	case avgGenTPS < 90.0:
 		return &SpeedTierInfo{
-			ID:          "agentic-fast",
-			Label:       "agentic-fast",
+			ID:          "fast",
+			Label:       "fast",
 			Range:       "50–90 tok/s",
 			Description: "50–90 tok/s — comfort zone: snappy, responsive daily-driver agent throughput.",
 		}
 	default:
 		return &SpeedTierInfo{
-			ID:          "agentic-plaid",
-			Label:       "agentic-plaid",
+			ID:          "xfast",
+			Label:       "xfast",
 			Range:       "90+ tok/s",
 			Description: "90+ tok/s — they've gone to plaid! Ultra-fast interactive agent & multi-step task-chain throughput.",
 		}
 	}
+}
+
+// NormalizeSpeedTier migrates legacy saved speed-tier labels to the current short scale
+// (xslow | slow | medium | med-high | fast | xfast) and backfills nil tiers when avgGenTPS > 0.
+func NormalizeSpeedTier(tier *SpeedTierInfo, avgGenTPS float64) *SpeedTierInfo {
+	if tier == nil {
+		if avgGenTPS > 0 {
+			return ClassifySpeedTier(avgGenTPS)
+		}
+		return nil
+	}
+	cp := *tier
+	switch cp.ID {
+	case "too-slow":
+		cp.ID = "xslow"
+		cp.Label = "xslow"
+	case "human-reading":
+		cp.ID = "slow"
+		cp.Label = "slow"
+	case "agentic-poor":
+		cp.ID = "medium"
+		cp.Label = "medium"
+	case "agentic-medium":
+		cp.ID = "med-high"
+		cp.Label = "med-high"
+	case "agentic-fast":
+		cp.ID = "fast"
+		cp.Label = "fast"
+	case "agentic-plaid":
+		cp.ID = "xfast"
+		cp.Label = "xfast"
+	}
+	return &cp
 }
 
 func round1(v float64) float64 { return math.Round(v*10) / 10 }

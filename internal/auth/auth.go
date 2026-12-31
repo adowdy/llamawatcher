@@ -56,6 +56,7 @@ type Manager struct {
 	tokens        map[string]tokenRecord  // sha256(rawToken) -> tokenRecord
 	attempts      map[string]*attemptBucket
 	v1Authorizer  func(*http.Request) bool
+	setupInfoFn   func() map[string]any
 }
 
 // SetV1Authorizer registers an optional authorizer for OpenAI router /v1/* requests.
@@ -64,6 +65,15 @@ func (m *Manager) SetV1Authorizer(fn func(*http.Request) bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.v1Authorizer = fn
+}
+
+// SetSetupInfoFunc registers an optional provider of non-secret initial setup defaults
+// (e.g. OS workspace directory paths and whether an engine API key already exists),
+// exposed ONLY on loopback requests while initial first-run setup is still pending.
+func (m *Manager) SetSetupInfoFunc(fn func() map[string]any) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.setupInfoFn = fn
 }
 
 // NewManager loads existing credentials or enters loopback-only setup_required mode.
@@ -446,11 +456,23 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 
 func (m *Manager) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	if m.SetupRequired() {
-		writeAuthJSON(w, http.StatusOK, map[string]any{
+		allowed := isLoopbackRequest(r)
+		resp := map[string]any{
 			"authenticated":  false,
 			"setup_required": true,
-			"setup_allowed":  isLoopbackRequest(r),
-		})
+			"setup_allowed":  allowed,
+		}
+		if allowed {
+			m.mu.Lock()
+			fn := m.setupInfoFn
+			m.mu.Unlock()
+			if fn != nil {
+				if defaults := fn(); len(defaults) > 0 {
+					resp["setup_defaults"] = defaults
+				}
+			}
+		}
+		writeAuthJSON(w, http.StatusOK, resp)
 		return
 	}
 	ent, ok := m.validateRequest(r)

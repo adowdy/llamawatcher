@@ -68,8 +68,8 @@ type TaskResult struct {
 // SpeedTierInfo classifies measured token-generation speed into human/agentic responsiveness bands.
 // It is ONLY populated from real measured benchmark runs (never estimated).
 type SpeedTierInfo struct {
-	ID          string `json:"id"`                    // too-slow | human-reading | agentic-poor | agentic-medium | agentic-fast | agentic-plaid
-	Label       string `json:"label"`                 // Display label (e.g. "agentic-plaid")
+	ID          string `json:"id"`                    // xslow | slow | medium | med-high | fast | xfast
+	Label       string `json:"label"`                 // Display label (e.g. "xfast")
 	Range       string `json:"range"`                 // e.g. "90+ tok/s"
 	Description string `json:"description,omitempty"` // Tooltip explanation of real-world usability
 }

@@ -3,6 +3,7 @@ name: Cross-OS Build & Test
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 jobs:
@@ -104,3 +105,47 @@ jobs:
           gh release upload latest dist/latest.json --clobber
           if ($LASTEXITCODE -ne 0) { exit 1 }
           gh release edit latest --notes "Rolling build of main at $env:GITHUB_SHA ($env:BUILT_AT). Consumed by the in-app updater; do not download manually unless installing fresh."
+
+  # Publishes a public versioned GitHub Release whenever a tag matching v* (e.g. v1.0.0) is pushed.
+  publish-tagged-release:
+    needs: test-and-cross-build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Build stamped release binaries
+        run: |
+          set -euo pipefail
+          BUILT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          PKG="github.com/adowdy/llamawatcher/internal/version"
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
+            -ldflags "-H=windowsgui -s -w -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuiltAt=$BUILT" \
+            -o dist/llamawatcher-windows-amd64.exe .
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+            -ldflags "-s -w -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuiltAt=$BUILT" \
+            -o dist/llamawatcher-linux-amd64 .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -tags headless -trimpath \
+            -ldflags "-s -w -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuiltAt=$BUILT" \
+            -o dist/llamawatcher-darwin-arm64-headless .
+          (cd dist && sha256sum llamawatcher-windows-amd64.exe llamawatcher-linux-amd64 llamawatcher-darwin-arm64-headless > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Create public GitHub Release
+        run: |
+          gh release create "$TAG" \
+            dist/llamawatcher-windows-amd64.exe \
+            dist/llamawatcher-linux-amd64 \
+            dist/llamawatcher-darwin-arm64-headless \
+            dist/SHA256SUMS.txt \
+            --title "LlamaWatcher $TAG" \
+            --generate-notes

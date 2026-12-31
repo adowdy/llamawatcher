@@ -67,6 +67,9 @@ type activeProc struct {
 	osHandle           *osProcessHandle
 	companionCmd       *exec.Cmd
 	companionOSHandle  *osProcessHandle
+	isSharedPair       bool
+	companionStarted   bool
+	companionDone      chan error
 	pairMux            *pairMuxServer
 	plannerHealthURL   string
 	companionHealthURL string
@@ -406,8 +409,11 @@ func (m *Manager) Stop() error {
 
 	m.notifyStatus(st)
 	if proc.pairMux != nil {
-		if proc.companionCmd != nil && proc.companionCmd.Process != nil {
-			m.appendLog("watcher", fmt.Sprintf("Stopping pair [%s] (planner PID %d, subagent PID %d)...", proc.cfg.ID, proc.cmd.Process.Pid, proc.companionCmd.Process.Pid))
+		m.mu.RLock()
+		cCmd := proc.companionCmd
+		m.mu.RUnlock()
+		if cCmd != nil && cCmd.Process != nil {
+			m.appendLog("watcher", fmt.Sprintf("Stopping pair [%s] (planner PID %d, subagent PID %d)...", proc.cfg.ID, proc.cmd.Process.Pid, cCmd.Process.Pid))
 		} else {
 			m.appendLog("watcher", fmt.Sprintf("Stopping shared-weights pair [%s] (PID %d)...", proc.cfg.ID, proc.cmd.Process.Pid))
 		}
@@ -418,8 +424,11 @@ func (m *Manager) Stop() error {
 
 	proc.cancel()
 	proc.osHandle.terminateGracefully()
-	if proc.companionOSHandle != nil {
-		proc.companionOSHandle.terminateGracefully()
+	m.mu.RLock()
+	cHandle := proc.companionOSHandle
+	m.mu.RUnlock()
+	if cHandle != nil {
+		cHandle.terminateGracefully()
 	}
 
 	select {
@@ -428,8 +437,11 @@ func (m *Manager) Stop() error {
 	case <-time.After(5 * time.Second):
 		m.appendLog("watcher", "Graceful stop timed out; forcing termination")
 		proc.osHandle.forceKill()
-		if proc.companionOSHandle != nil {
-			proc.companionOSHandle.forceKill()
+		m.mu.RLock()
+		cHandle = proc.companionOSHandle
+		m.mu.RUnlock()
+		if cHandle != nil {
+			cHandle.forceKill()
 		}
 		select {
 		case <-proc.done:

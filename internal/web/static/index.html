@@ -455,12 +455,12 @@
     .pill.engine-default { color: var(--muted); border-color: var(--border); background: var(--panel-2); }
     .pill.score { color: #fde047; border-color: rgba(253, 224, 71, 0.45); background: rgba(234, 179, 8, 0.14); }
     .pill.remote { color: #2dd4bf; border-color: rgba(45, 212, 191, 0.45); background: rgba(20, 184, 166, 0.14); }
-    .pill.speed-too-slow { color: #fca5a5; border-color: rgba(239, 68, 68, 0.55); background: rgba(127, 29, 29, 0.45); }
-    .pill.speed-human-reading { color: #fdba74; border-color: rgba(249, 115, 22, 0.5); background: rgba(154, 52, 18, 0.35); }
-    .pill.speed-agentic-poor { color: #fde68a; border-color: rgba(245, 158, 11, 0.5); background: rgba(146, 64, 14, 0.32); }
-    .pill.speed-agentic-medium { color: #93c5fd; border-color: rgba(59, 130, 246, 0.55); background: rgba(30, 58, 138, 0.38); }
-    .pill.speed-agentic-fast { color: #86efac; border-color: rgba(34, 197, 94, 0.55); background: rgba(20, 83, 45, 0.42); }
-    .pill.speed-agentic-plaid {
+    .pill.speed-too-slow, .pill.speed-xslow { color: #fca5a5; border-color: rgba(239, 68, 68, 0.55); background: rgba(127, 29, 29, 0.45); }
+    .pill.speed-human-reading, .pill.speed-slow { color: #fdba74; border-color: rgba(249, 115, 22, 0.5); background: rgba(154, 52, 18, 0.35); }
+    .pill.speed-agentic-poor, .pill.speed-medium { color: #fde68a; border-color: rgba(245, 158, 11, 0.5); background: rgba(146, 64, 14, 0.32); }
+    .pill.speed-agentic-medium, .pill.speed-med-high { color: #93c5fd; border-color: rgba(59, 130, 246, 0.55); background: rgba(30, 58, 138, 0.38); }
+    .pill.speed-agentic-fast, .pill.speed-fast { color: #86efac; border-color: rgba(34, 197, 94, 0.55); background: rgba(20, 83, 45, 0.42); }
+    .pill.speed-agentic-plaid, .pill.speed-xfast {
       color: #ffffff;
       font-weight: 700;
       letter-spacing: 0.02em;
@@ -480,6 +480,69 @@
       border-radius: 8px;
       border: 1px solid rgba(56, 189, 248, 0.35);
       background: rgba(14, 23, 42, 0.85);
+    }
+    .wiz-steps-bar {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .wiz-step-pill {
+      font-size: 11px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #0b1220;
+      color: var(--muted);
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .wiz-step-pill.active {
+      color: #ffffff;
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.16);
+      font-weight: 600;
+    }
+    .wiz-step-pill.done {
+      color: #86efac;
+      border-color: rgba(34, 197, 94, 0.45);
+      background: rgba(20, 83, 45, 0.28);
+    }
+    .wiz-section-box {
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #0b1220;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .wiz-section-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .wiz-live-status {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0b1220;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+    }
+    .wiz-live-status.ready {
+      border-color: rgba(34, 197, 94, 0.6);
+      background: rgba(20, 83, 45, 0.28);
     }
     .rec-controls-row {
       display: flex;
@@ -1114,7 +1177,7 @@
     .modal-card h2 { margin: 0; font-size: 17px; }
     .form-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
     .form-field label { font-size: 12px; color: var(--muted); }
-    .form-field input, select.ui-select {
+    .form-field input, .input-action-row input, select.ui-select {
       background: #080c15;
       color: var(--text);
       border: 1px solid var(--border);
@@ -1126,7 +1189,7 @@
       min-width: 0;
     }
     select.ui-select { padding: 4px 8px; font-size: 12px; }
-    .form-field input:focus, select.ui-select:focus { border-color: var(--accent); }
+    .form-field input:focus, .input-action-row input:focus, select.ui-select:focus { border-color: var(--accent); }
 
     .mobile-only { display: none; }
     .drawer-backdrop { display: none; }
@@ -1300,7 +1363,7 @@
       .score-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .modal-backdrop { padding: 10px; align-items: center; }
       .modal-card { padding: 14px; max-height: calc(100dvh - 20px); }
-      .form-field input, select.ui-select { font-size: 16px; }
+      .form-field input, .input-action-row input, select.ui-select { font-size: 16px; }
     }
 
     @media (hover: none), (pointer: coarse) {
@@ -1622,6 +1685,17 @@
           </div>
           <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:10px;display:flex;flex-direction:column;gap:8px;">
             <div>
+              <label for="setNewExtraRuntimeDir" style="font-size:12px;color:var(--muted);display:block;margin-bottom:2px;">Additional Runtime Library Folders (scanned for installed engines across drives)</label>
+              <div class="status-meta" style="white-space:normal;">Configs and the Engine Manager check every configured runtime folder equally so existing <code>llama.cpp</code>, <code>Basalt</code>, or <code>Strata</code> binaries on other drives work automatically.</div>
+            </div>
+            <div id="extraRuntimesDirsList" style="display:flex;flex-direction:column;gap:6px;"></div>
+            <div class="input-action-row">
+              <input id="setNewExtraRuntimeDir" type="text" placeholder="e.g. D:\runtimes or /opt/ai-runtimes" style="font-family:var(--mono);" />
+              <button id="btnAddExtraRuntimeDir" type="button" class="small primary">Add Folder</button>
+            </div>
+          </div>
+          <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+            <div>
               <label for="setNewExtraModelDir" style="font-size:12px;color:var(--muted);display:block;margin-bottom:2px;">Additional Model Library Folders (scanned for existing weights across drives)</label>
               <div class="status-meta" style="white-space:normal;">Recommended configs and quick smoke-test models check every configured folder so existing local weights are detected as <strong>✓ In Library</strong> instead of re-downloading.</div>
             </div>
@@ -1893,7 +1967,7 @@
               <div class="pane-top">
                 <div>
                   <div class="pane-title">Recommended for Your PC</div>
-                  <div class="status-meta" style="white-space:normal;">Engine-agnostic slots sized to your largest GPU: <strong>Best Intelligence</strong> (≥64K), <strong>High Context</strong> (128K+), <strong>Max Speed</strong>, <strong>Best Subagent</strong> (32K), and <strong>Dual-Model Pair</strong> (when co-resident VRAM fits)</div>
+                  <div class="status-meta" style="white-space:normal;">Engine-agnostic slots sized to your largest GPU: <strong>Best Intelligence</strong> (≥64K), <strong>High Context</strong> (128K+), <strong>Max Speed</strong>, <strong>Best Subagent</strong> (32K), and <strong>Concurrent 2</strong> (2×128K+)</div>
                 </div>
                 <div class="pane-actions">
                   <button id="btnRefreshRecs" type="button" class="small">Refresh</button>
@@ -2094,12 +2168,12 @@
       <div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:#0b1220;font-size:12px;">
         <div style="font-weight:600;">Measured Speed-Tier Badges (shown only after running a real benchmark)</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-          <span class="pill speed-too-slow">too-slow</span><span class="status-meta">&lt;5 t/s</span>
-          <span class="pill speed-human-reading">human-reading</span><span class="status-meta">5–15</span>
-          <span class="pill speed-agentic-poor">agentic-poor</span><span class="status-meta">15–30</span>
-          <span class="pill speed-agentic-medium">agentic-medium</span><span class="status-meta">30–50</span>
-          <span class="pill speed-agentic-fast">agentic-fast</span><span class="status-meta">50–90</span>
-          <span class="pill speed-agentic-plaid">agentic-plaid</span><span class="status-meta">90+ t/s</span>
+          <span class="pill speed-xslow">xslow</span><span class="status-meta">&lt;5 t/s</span>
+          <span class="pill speed-slow">slow</span><span class="status-meta">5–15</span>
+          <span class="pill speed-medium">medium</span><span class="status-meta">15–30</span>
+          <span class="pill speed-med-high">med-high</span><span class="status-meta">30–50</span>
+          <span class="pill speed-fast">fast</span><span class="status-meta">50–90</span>
+          <span class="pill speed-xfast">xfast</span><span class="status-meta">90+ t/s</span>
         </div>
         <div class="status-meta" style="white-space:normal;line-height:1.45;">
           Need to recover VRAM on Headless Linux, add multi-GPU splits, or raise concurrency? See <code>docs/hardware-sizing-guide.md</code> and <code>configs/examples/</code>, or click <strong>Copy AI Context</strong> on any config to tune further with your preferred AI assistant.
@@ -2396,46 +2470,125 @@ server:
   </div>
 
   <div id="onboardingModal" class="modal-backdrop">
-    <div class="modal-card" style="max-width:620px;">
+    <div class="modal-card" style="max-width:680px;max-height:90vh;overflow-y:auto;">
       <div>
-        <h2>Zero-to-First-Chat Setup Wizard</h2>
-        <div id="wizSubtitle" class="status-meta" style="margin-top:4px;white-space:normal;">Step 1 of 3 — Confirm your local folders for configs, runtimes, and models.</div>
+        <h2 id="wizTitle">Welcome to LlamaWatcher — Guided Setup</h2>
+        <div id="wizSubtitle" class="status-meta" style="margin-top:4px;white-space:normal;">Step 1 of 4 — Set up your admin password, optional API key, and local folders.</div>
+      </div>
+      <div class="wiz-steps-bar" aria-label="Setup steps">
+        <div id="wizPill1" class="wiz-step-pill active">1. Account &amp; Folders</div>
+        <div id="wizPill2" class="wiz-step-pill">2. Hello World</div>
+        <div id="wizPill3" class="wiz-step-pill">3. Launch &amp; Chat</div>
+        <div id="wizPill4" class="wiz-step-pill">4. Size for Your PC</div>
       </div>
       <div id="wizError" class="alert error" style="display:none;"></div>
 
-      <div id="wizStep1" style="display:flex;flex-direction:column;gap:10px;">
-        <div class="form-field">
-          <label for="wizConfigsDir">Run Configs Directory</label>
-          <input id="wizConfigsDir" type="text" />
+      <form id="wizStep1" style="display:flex;flex-direction:column;gap:10px;">
+        <div id="wizAccountCreateBox" class="wiz-section-box">
+          <div class="wiz-section-title">
+            <span>Admin Account</span>
+            <span class="status-meta">Saved locally (PBKDF2-SHA256)</span>
+          </div>
+          <div class="form-row-2">
+            <div class="form-field">
+              <label for="wizUsername">Username</label>
+              <input id="wizUsername" name="username" type="text" value="admin" autocomplete="username" />
+            </div>
+            <div class="form-field">
+              <label for="wizPassword">New Password (min 10 chars)</label>
+              <input id="wizPassword" name="password" type="password" autocomplete="new-password" placeholder="At least 10 characters" />
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="wizPasswordConfirm">Confirm Password</label>
+            <input id="wizPasswordConfirm" type="password" autocomplete="new-password" placeholder="Re-enter password" />
+          </div>
         </div>
-        <div class="form-field">
-          <label for="wizRuntimesDir">Runtimes Directory</label>
-          <input id="wizRuntimesDir" type="text" />
+
+        <div id="wizAccountReadyBox" class="wiz-section-box" style="display:none;">
+          <div class="wiz-section-title">
+            <span>Admin Account</span>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="in-library-pill">✓ Configured</span>
+              <button id="btnWizChangePwd" type="button" class="small">Change Password</button>
+            </div>
+          </div>
         </div>
-        <div class="form-field">
-          <label for="wizModelsDir">Models Directory</label>
-          <input id="wizModelsDir" type="text" />
+
+        <div class="wiz-section-box">
+          <div class="wiz-section-title">
+            <span>Engine API Key (<code>engine_api_key</code>)</span>
+            <span id="wizApiKeyReadyPill" class="in-library-pill" style="display:none;">✓ Configured (Preserved)</span>
+          </div>
+          <div id="wizApiKeyReadyNote" class="status-meta" style="display:none;white-space:normal;">Your existing <code>engine_api_key</code> is preserved automatically so connected agents and LAN clients keep working without edits.</div>
+          <div id="wizApiKeyCreateWrap" style="display:flex;flex-direction:column;gap:6px;">
+            <div class="status-meta" style="white-space:normal;">Optional shared key stored securely in <code>data/secrets.json</code> so your run configs stay shareable (needed if LAN clients or agents connect to your local AI server). Leave blank to skip for now.</div>
+            <div class="input-action-row">
+              <input id="wizEngineApiKey" type="text" placeholder="Optional — click Generate or paste a key" style="font-family:var(--mono);" autocomplete="off" />
+              <button id="btnWizGenApiKey" type="button" class="small">Generate</button>
+              <button id="btnWizCopyApiKey" type="button" class="small">Copy</button>
+            </div>
+          </div>
         </div>
-        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px;">
+
+        <div class="wiz-section-box">
+          <div class="wiz-section-title">
+            <span>Workspace Directories</span>
+            <span class="status-meta">Add extra folders across drives anytime</span>
+          </div>
+          <div class="form-field">
+            <label for="wizConfigsDir">Run Configs Directory</label>
+            <input id="wizConfigsDir" type="text" style="font-family:var(--mono);" />
+          </div>
+          <div class="form-field">
+            <label for="wizRuntimesDir">Primary Runtimes Directory (engines downloaded here)</label>
+            <input id="wizRuntimesDir" type="text" style="font-family:var(--mono);" />
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            <div class="status-meta">Additional Runtime Folders (checked equally by configs &amp; Engine Manager)</div>
+            <div id="wizExtraRuntimesList" style="display:flex;flex-direction:column;gap:5px;"></div>
+            <div class="input-action-row">
+              <input id="wizNewExtraRuntimeDir" type="text" placeholder="Optional extra runtimes folder (e.g. D:\runtimes)" style="font-family:var(--mono);" />
+              <button id="btnWizAddExtraRuntime" type="button" class="small">Add</button>
+            </div>
+          </div>
+          <div class="form-field" style="margin-top:2px;">
+            <label for="wizModelsDir">Primary Models Directory (models downloaded here)</label>
+            <input id="wizModelsDir" type="text" style="font-family:var(--mono);" />
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            <div class="status-meta">Additional Model Library Folders (checked equally for existing weights)</div>
+            <div id="wizExtraModelsList" style="display:flex;flex-direction:column;gap:5px;"></div>
+            <div class="input-action-row">
+              <input id="wizNewExtraModelDir" type="text" placeholder="Optional extra models folder (e.g. E:\weights)" style="font-family:var(--mono);" />
+              <button id="btnWizAddExtraModel" type="button" class="small">Add</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px;">
           <button id="btnWizDismiss" type="button">Skip Wizard</button>
-          <button id="btnWizStep1Next" type="button" class="primary">Save Folders &amp; Continue →</button>
+          <button id="btnWizStep1Next" type="submit" class="primary">Save &amp; Continue →</button>
         </div>
-      </div>
+      </form>
 
       <div id="wizStep2" style="display:none;flex-direction:column;gap:10px;">
-        <div style="font-size:13px;line-height:1.5;">Walk through an example setup with a small starter model (<code>Qwen2.5 0.5B Instruct Q4_K_M</code>, ~400 MB) and host-matched <code>llama.cpp</code> build?</div>
+        <div style="font-size:13px;line-height:1.5;">Let's get a fast <strong>"Hello World"</strong> model running on your machine! <code>Qwen2.5-0.5B-Instruct (Q4_K_M)</code> is ~491 MB and runs on virtually any PC (CPU-only or GPU) in seconds.</div>
         <div id="wizHwNote" class="status-meta" style="white-space:normal;"></div>
-        <div style="display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--border);border-radius:8px;background:#0b1220;">
+        <div class="wiz-section-box">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
             <div>
-              <div style="font-weight:600;font-size:13px;">1. Pull Recommended llama.cpp Runtime</div>
+              <div style="font-weight:600;font-size:13px;">1. Install Host-Matched <code>llama.cpp</code> Engine</div>
               <div id="wizRuntimeState" class="status-meta">Checking installed runtimes...</div>
             </div>
-            <button id="btnWizPullRuntime" type="button" class="small primary">Pull Runtime</button>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span id="wizRuntimeInstalledPill" class="in-library-pill" style="display:none;">✓ Installed</span>
+              <button id="btnWizPullRuntime" type="button" class="small primary">Install Engine</button>
+            </div>
           </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div style="border-top:1px solid var(--border);padding-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
             <div>
-              <div style="font-weight:600;font-size:13px;">2. Download Small Starter Chat Model</div>
+              <div style="font-weight:600;font-size:13px;">2. Download Universal "Hello World" Model (~491 MB)</div>
               <div id="wizModelState" class="status-meta">Qwen/Qwen2.5-0.5B-Instruct-GGUF (Q4_K_M)</div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
@@ -2448,30 +2601,36 @@ server:
         <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
           <button id="btnWizStep2Back" type="button">← Back</button>
           <div style="display:flex;gap:8px;">
-            <button id="btnWizStep2Skip" type="button">Skip Example</button>
-            <button id="btnWizStep2Next" type="button" class="primary">Next: Create &amp; Launch →</button>
+            <button id="btnWizStep2Skip" type="button">Skip Hello World</button>
+            <button id="btnWizStep2Next" type="button" class="primary">Next: Launch &amp; Chat →</button>
           </div>
         </div>
       </div>
 
       <div id="wizStep3" style="display:none;flex-direction:column;gap:10px;">
-        <div style="font-size:13px;line-height:1.5;">Create and launch the tiny smoke-test chat config to confirm your local engine works. Once local chat responds, click <strong>Next</strong> to size a serious daily-driver model for your hardware.</div>
-        <div id="wizLaunchResult" class="status-meta" style="white-space:normal;"></div>
+        <div style="font-size:13px;line-height:1.5;">Click below to create and start your <strong>Hello World</strong> local AI server. Once the status turns <strong>Ready</strong>, click <strong>Open Local Chat in Browser</strong> to send your first message!</div>
+        <div id="wizLiveStatusBox" class="wiz-live-status">
+          <div>
+            <div id="wizLaunchResult" style="font-weight:600;">Ready to launch Hello World server</div>
+            <div id="wizLaunchSub" class="status-meta" style="white-space:normal;">Runs locally on 127.0.0.1 with safe universal settings (4K context, CPU or GPU).</div>
+          </div>
+          <a id="wizChatLink" href="#" target="_blank" rel="noopener" style="display:none;align-items:center;padding:7px 12px;border:1px solid rgba(34,197,94,0.65);border-radius:6px;background:rgba(20,83,45,0.45);color:#86efac;text-decoration:none;font-size:12.5px;font-weight:600;">Open Local Chat in Browser ↗</a>
+        </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="btnWizCreateLaunch" type="button" class="primary">Create &amp; Launch Starter Config</button>
-          <a id="wizChatLink" href="#" target="_blank" rel="noopener" style="display:none;align-items:center;padding:6px 10px;border:1px solid var(--border);border-radius:6px;color:var(--accent);text-decoration:none;font-size:12px;">Open Chat UI ↗</a>
+          <button id="btnWizCreateLaunch" type="button" class="primary">Create &amp; Launch Hello World Server</button>
           <button id="btnWizOpenBench" type="button">Go to Benchmarks</button>
         </div>
         <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px;">
           <button id="btnWizStep3Back" type="button">← Back</button>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button id="btnWizFinish" type="button">Done for Now</button>
-            <button id="btnWizStep3Next" type="button" class="primary">Next: Size a Recommended Model →</button>
+            <button id="btnWizStep3Next" type="button" class="primary">Next: Size a Model for My PC →</button>
           </div>
         </div>
       </div>
 
       <div id="wizStep4" style="display:none;flex-direction:column;gap:10px;">
+        <div style="font-size:13px;line-height:1.5;">Ready for a serious daily-driver model? Here are the top configurations sized automatically for your detected hardware:</div>
         <div id="wizRecHwSummary" class="rec-hw-banner" style="font-size:12px;">Detecting hardware recommendations...</div>
         <div id="wizRecCards" style="display:flex;flex-direction:column;gap:8px;max-height:330px;overflow-y:auto;"></div>
         <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px;">
@@ -2523,6 +2682,8 @@ server:
       runtimeJob: null,
       runtimePollTimer: null,
       hfListing: null,
+      runtimesDir: '',
+      extraRuntimesDirs: [],
       modelsDir: '',
       extraModelsDirs: [],
       starterModels: [],
@@ -2747,12 +2908,12 @@ server:
     function classifySpeedTierFromMeasured(tps) {
       const n = Number(tps);
       if (!Number.isFinite(n) || n <= 0) return null;
-      if (n < 5) return { id: 'too-slow', label: 'too-slow', range: '<5 tok/s', description: 'Below 5 tok/s — too slow for interactive chat or agentic loops.' };
-      if (n < 15) return { id: 'human-reading', label: 'human-reading', range: '5–15 tok/s', description: '5–15 tok/s — human reading pace; usable for patient background or async tasks.' };
-      if (n < 30) return { id: 'agentic-poor', label: 'agentic-poor', range: '15–30 tok/s', description: '15–30 tok/s — viable for background/cron agent jobs where you are not waiting live.' };
-      if (n < 50) return { id: 'agentic-medium', label: 'agentic-medium', range: '30–50 tok/s', description: '30–50 tok/s — minimum sweet spot where live pair-coding and interactive agent workflows feel viable.' };
-      if (n < 90) return { id: 'agentic-fast', label: 'agentic-fast', range: '50–90 tok/s', description: '50–90 tok/s — comfort zone: snappy, responsive daily-driver agent throughput.' };
-      return { id: 'agentic-plaid', label: 'agentic-plaid', range: '90+ tok/s', description: '90+ tok/s — they\'ve gone to plaid! Ultra-fast interactive agent & multi-step task-chain throughput.' };
+      if (n < 5) return { id: 'xslow', label: 'xslow', range: '<5 tok/s', description: 'Below 5 tok/s — too slow for interactive chat or agentic loops.' };
+      if (n < 15) return { id: 'slow', label: 'slow', range: '5–15 tok/s', description: '5–15 tok/s — human reading pace; usable for patient background or async tasks.' };
+      if (n < 30) return { id: 'medium', label: 'medium', range: '15–30 tok/s', description: '15–30 tok/s — viable for background/cron agent jobs where you are not waiting live.' };
+      if (n < 50) return { id: 'med-high', label: 'med-high', range: '30–50 tok/s', description: '30–50 tok/s — minimum sweet spot where live pair-coding and interactive agent workflows feel viable.' };
+      if (n < 90) return { id: 'fast', label: 'fast', range: '50–90 tok/s', description: '50–90 tok/s — comfort zone: snappy, responsive daily-driver agent throughput.' };
+      return { id: 'xfast', label: 'xfast', range: '90+ tok/s', description: '90+ tok/s — they\'ve gone to plaid! Ultra-fast interactive agent & multi-step task-chain throughput.' };
     }
 
     function renderSpeedTierBadge(tierOrObj, measuredTps) {
@@ -2760,9 +2921,9 @@ server:
       let tps = Number(measuredTps || 0);
       if (tierOrObj && typeof tierOrObj === 'object') {
         if (tierOrObj.id && tierOrObj.label) {
-          tier = tierOrObj;
+          tier = { ...tierOrObj };
         } else if (tierOrObj.speed_tier && tierOrObj.speed_tier.id) {
-          tier = tierOrObj.speed_tier;
+          tier = { ...tierOrObj.speed_tier };
           if (!tps && tierOrObj.avg_gen_tps) tps = Number(tierOrObj.avg_gen_tps);
         } else if (tierOrObj.avg_gen_tps > 0) {
           tps = Number(tierOrObj.avg_gen_tps);
@@ -2771,6 +2932,15 @@ server:
       }
       if (!tier && tps > 0) tier = classifySpeedTierFromMeasured(tps);
       if (!tier || !tier.id) return '';
+      const speedTierAlias = {
+        'too-slow': 'xslow',
+        'human-reading': 'slow',
+        'agentic-poor': 'medium',
+        'agentic-medium': 'med-high',
+        'agentic-fast': 'fast',
+        'agentic-plaid': 'xfast',
+      };
+      if (speedTierAlias[tier.id]) { tier.id = speedTierAlias[tier.id]; tier.label = tier.id; }
       const measuredText = tps > 0 ? `Measured ${tps.toFixed(1)} tok/s · ` : '';
       const tip = `${measuredText}${tier.range || ''} — ${tier.description || tier.label}`;
       return `<span class="pill speed-${escapeHtml(tier.id)}" title="${escapeHtml(tip)}">${escapeHtml(tier.label)}</span>`;
@@ -5090,11 +5260,12 @@ tasks:
       } catch (e) { showToast(e.message, true); }
     };
 
-    function setAuthUI(authed, setupRequired = false, setupAllowed = false) {
+    function setAuthUI(authed, setupRequired = false, setupAllowed = false, setupDefaults = null) {
       state.authenticated = authed;
-      el('authOverlay').classList.toggle('open', !authed);
+      const unifiedFirstRun = (!authed && setupRequired && setupAllowed);
+      el('authOverlay').classList.toggle('open', !authed && !unifiedFirstRun);
 
-      el('setupForm').style.display = (!authed && setupRequired && setupAllowed) ? 'flex' : 'none';
+      el('setupForm').style.display = 'none';
       el('setupBlockedCard').style.display = (!authed && setupRequired && !setupAllowed) ? 'flex' : 'none';
       el('loginForm').style.display = (!authed && !setupRequired) ? 'flex' : 'none';
 
@@ -5104,8 +5275,8 @@ tasks:
           state.sse = null;
         }
         el('pwdModal').classList.remove('open');
-        if (setupRequired && setupAllowed) {
-          setTimeout(() => el('setupPass').focus(), 50);
+        if (unifiedFirstRun) {
+          openFirstRunSetupWizard(setupDefaults || {});
         } else if (!setupRequired) {
           setTimeout(() => el('loginPass').focus(), 50);
         }
@@ -5120,6 +5291,9 @@ tasks:
         state.autoStartDefault = !!s.auto_start_default;
         el('setConfigsDir').value = s.configs_dir || '';
         el('setRuntimesDir').value = s.runtimes_dir || '';
+        state.runtimesDir = s.runtimes_dir || '';
+        state.extraRuntimesDirs = Array.isArray(s.extra_runtimes_dirs) ? s.extra_runtimes_dirs.slice() : [];
+        renderExtraRuntimesDirsList();
         el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
         if (el('setStrataRuntimeDir')) el('setStrataRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.strata) || '';
         el('setModelsDir').value = s.models_dir || '';
@@ -5177,6 +5351,71 @@ tasks:
     }
 
     el('btnSaveStartup').onclick = () => saveStartupSettings();
+
+    function renderExtraRuntimesDirsList() {
+      const container = el('extraRuntimesDirsList');
+      if (!container) return;
+      const dirs = state.extraRuntimesDirs || [];
+      if (dirs.length === 0) {
+        container.innerHTML = '<div class="status-meta">No additional runtime folders configured yet.</div>';
+        return;
+      }
+      container.innerHTML = '';
+      for (const dir of dirs) {
+        const row = document.createElement('div');
+        row.className = 'input-action-row';
+        row.innerHTML = `
+          <input type="text" value="${escapeHtml(dir)}" readonly style="font-family:var(--mono);opacity:0.92;" title="${escapeHtml(dir)}" />
+          <button type="button" class="small" data-open-extra-rt>Open</button>
+          <button type="button" class="small danger" data-remove-extra-rt>Remove</button>
+        `;
+        row.querySelector('[data-open-extra-rt]').onclick = () => openWorkspaceFolder('extra_runtime', dir);
+        row.querySelector('[data-remove-extra-rt]').onclick = async () => {
+          const next = (state.extraRuntimesDirs || []).filter((d) => d.toLowerCase() !== dir.toLowerCase());
+          await persistExtraRuntimesDirs(next);
+        };
+        container.appendChild(row);
+      }
+    }
+
+    async function persistExtraRuntimesDirs(nextDirs) {
+      try {
+        const data = await api('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({ extra_runtimes_dirs: nextDirs }),
+        });
+        const s = data.settings || {};
+        state.runtimesDir = s.runtimes_dir || state.runtimesDir;
+        state.extraRuntimesDirs = Array.isArray(s.extra_runtimes_dirs) ? s.extra_runtimes_dirs.slice() : [];
+        renderExtraRuntimesDirsList();
+        await loadRuntimesState(true);
+        await loadConfigs(false);
+        if (recUiState.data) loadRecommendations(true);
+        showToast('Runtime library folders updated');
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    if (el('btnAddExtraRuntimeDir')) {
+      el('btnAddExtraRuntimeDir').onclick = async () => {
+        const input = el('setNewExtraRuntimeDir');
+        const val = (input?.value || '').trim();
+        if (!val) return;
+        const next = (state.extraRuntimesDirs || []).slice();
+        if (!next.some((d) => d.toLowerCase() === val.toLowerCase())) {
+          next.push(val);
+        }
+        input.value = '';
+        await persistExtraRuntimesDirs(next);
+      };
+    }
+    if (el('setNewExtraRuntimeDir')) {
+      el('setNewExtraRuntimeDir').addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          el('btnAddExtraRuntimeDir')?.click();
+        }
+      });
+    }
 
     function renderExtraModelsDirsList() {
       const container = el('extraModelsDirsList');
@@ -5244,6 +5483,12 @@ tasks:
 
     async function saveWorkspaceSettings(resetPaths = false) {
       try {
+        const pendingExtraRt = (el('setNewExtraRuntimeDir')?.value || '').trim();
+        const extraRtDirs = (state.extraRuntimesDirs || []).slice();
+        if (!resetPaths && pendingExtraRt && !extraRtDirs.some((d) => d.toLowerCase() === pendingExtraRt.toLowerCase())) {
+          extraRtDirs.push(pendingExtraRt);
+          if (el('setNewExtraRuntimeDir')) el('setNewExtraRuntimeDir').value = '';
+        }
         const pendingExtra = (el('setNewExtraModelDir')?.value || '').trim();
         const extraDirs = (state.extraModelsDirs || []).slice();
         if (!resetPaths && pendingExtra && !extraDirs.some((d) => d.toLowerCase() === pendingExtra.toLowerCase())) {
@@ -5253,6 +5498,7 @@ tasks:
         const payload = resetPaths ? { reset_paths: true } : {
           configs_dir: el('setConfigsDir').value.trim(),
           runtimes_dir: el('setRuntimesDir').value.trim(),
+          extra_runtimes_dirs: extraRtDirs,
           engine_runtime_dirs: {
             basalt: el('setBasaltRuntimeDir').value.trim(),
             strata: el('setStrataRuntimeDir') ? el('setStrataRuntimeDir').value.trim() : '',
@@ -5268,6 +5514,9 @@ tasks:
         const s = data.settings || {};
         el('setConfigsDir').value = s.configs_dir || '';
         el('setRuntimesDir').value = s.runtimes_dir || '';
+        state.runtimesDir = s.runtimes_dir || '';
+        state.extraRuntimesDirs = Array.isArray(s.extra_runtimes_dirs) ? s.extra_runtimes_dirs.slice() : [];
+        renderExtraRuntimesDirsList();
         el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
         if (el('setStrataRuntimeDir')) el('setStrataRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.strata) || '';
         el('setModelsDir').value = s.models_dir || '';
@@ -5539,9 +5788,12 @@ tasks:
         state.runtimeHardware = data.hardware || null;
         state.installedRuntimes = data.installed || [];
         state.runtimeJob = data.job || null;
+        state.extraRuntimesDirs = Array.isArray(data.extra_runtimes_dirs) ? data.extra_runtimes_dirs.slice() : (state.extraRuntimesDirs || []);
         if (el('rtInstalledRoot')) {
-          el('rtInstalledRoot').textContent = elideMiddlePath(data.runtimes_dir || '', 44);
-          el('rtInstalledRoot').title = data.runtimes_dir || '';
+          const extraRtCount = state.extraRuntimesDirs.length;
+          const rtText = elideMiddlePath(data.runtimes_dir || '', 44) + (extraRtCount > 0 ? ` (+${extraRtCount} extra)` : '');
+          el('rtInstalledRoot').textContent = rtText;
+          el('rtInstalledRoot').title = [data.runtimes_dir || '', ...state.extraRuntimesDirs].filter(Boolean).join('\n');
         }
         renderRuntimeHardware();
         renderInstalledRuntimes();
@@ -5851,7 +6103,7 @@ tasks:
       const mem = cur.memory || {};
       const pct = mem.usable_vram_mib > 0 ? Math.min(100, Math.round((mem.total_est_vram_mib / mem.usable_vram_mib) * 100)) : 0;
       const tightCls = pct >= 92 ? ' tight' : '';
-      const slotLabel = cur.slot_title || (cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot === 'subagent' ? 'Slot 4 · Best Subagent (32K)' : cur.slot === 'shared_pair' ? 'Slot 5 · Shared-Weights Orchestration (parallel: 2)' : cur.slot === 'pair' ? 'Slot 6 · Dual-Model Pair (Two Different Models)' : cur.slot);
+      const slotLabel = cur.slot_title || (cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot === 'subagent' ? 'Slot 4 · Best Subagent (32K)' : cur.slot === 'shared_pair' ? 'Slot 5 · Concurrent 2 (parallel: 2)' : cur.slot);
       const vb = cur.verified_benchmark;
       let verifiedHtml = '';
       if (vb && vb.avg_gen_tps > 0) {
@@ -6355,19 +6607,112 @@ tasks:
     }
 
     let onboardingState = null;
+    let wizFirstRunMode = false;
+    let wizHasEngineApiKey = false;
+    let wizExtraRuntimesDraft = [];
+    let wizExtraModelsDraft = [];
+    let wizHealthPollTimer = null;
+
+    function stopWizHealthPoll() {
+      if (wizHealthPollTimer) {
+        clearInterval(wizHealthPollTimer);
+        wizHealthPollTimer = null;
+      }
+    }
+
+    function generateRandomApiKey() {
+      const bytes = new Uint8Array(24);
+      crypto.getRandomValues(bytes);
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      return 'lw_' + hex;
+    }
+
+    function renderWizExtraDirsList(containerId, list, onRemove) {
+      const box = el(containerId);
+      if (!box) return;
+      box.innerHTML = '';
+      for (const dir of list) {
+        const row = document.createElement('div');
+        row.className = 'input-action-row';
+        row.innerHTML = `
+          <input type="text" value="${escapeHtml(dir)}" readonly style="font-family:var(--mono);opacity:0.92;" title="${escapeHtml(dir)}" />
+          <button type="button" class="small danger" data-wiz-rm>Remove</button>
+        `;
+        row.querySelector('[data-wiz-rm]').onclick = () => onRemove(dir);
+        box.appendChild(row);
+      }
+    }
+
+    function renderWizDraftDirs() {
+      renderWizExtraDirsList('wizExtraRuntimesList', wizExtraRuntimesDraft, (dir) => {
+        wizExtraRuntimesDraft = wizExtraRuntimesDraft.filter((d) => d.toLowerCase() !== dir.toLowerCase());
+        renderWizDraftDirs();
+      });
+      renderWizExtraDirsList('wizExtraModelsList', wizExtraModelsDraft, (dir) => {
+        wizExtraModelsDraft = wizExtraModelsDraft.filter((d) => d.toLowerCase() !== dir.toLowerCase());
+        renderWizDraftDirs();
+      });
+    }
+
+    function updateWizAccountAndKeyUI() {
+      const createBox = el('wizAccountCreateBox');
+      const readyBox = el('wizAccountReadyBox');
+      if (createBox) createBox.style.display = wizFirstRunMode ? 'flex' : 'none';
+      if (readyBox) readyBox.style.display = wizFirstRunMode ? 'none' : 'flex';
+      if (el('wizPassword')) el('wizPassword').required = wizFirstRunMode;
+      if (el('wizPasswordConfirm')) el('wizPasswordConfirm').required = wizFirstRunMode;
+      if (el('btnWizDismiss')) el('btnWizDismiss').style.display = wizFirstRunMode ? 'none' : '';
+      if (el('btnWizStep1Next')) {
+        el('btnWizStep1Next').textContent = wizFirstRunMode ? 'Create Account & Continue →' : 'Save Folders & Continue →';
+      }
+      if (el('wizApiKeyReadyPill')) el('wizApiKeyReadyPill').style.display = wizHasEngineApiKey ? 'inline-flex' : 'none';
+      if (el('wizApiKeyReadyNote')) el('wizApiKeyReadyNote').style.display = wizHasEngineApiKey ? 'block' : 'none';
+      if (el('wizApiKeyCreateWrap')) el('wizApiKeyCreateWrap').style.display = wizHasEngineApiKey ? 'none' : 'flex';
+    }
+
     function setWizardStep(step) {
+      if (step !== 3) stopWizHealthPoll();
       el('wizStep1').style.display = step === 1 ? 'flex' : 'none';
       el('wizStep2').style.display = step === 2 ? 'flex' : 'none';
       el('wizStep3').style.display = step === 3 ? 'flex' : 'none';
       if (el('wizStep4')) el('wizStep4').style.display = step === 4 ? 'flex' : 'none';
+      for (let i = 1; i <= 4; i++) {
+        const pill = el(`wizPill${i}`);
+        if (!pill) continue;
+        pill.classList.toggle('active', i === step);
+        pill.classList.toggle('done', i < step);
+      }
       const subtitles = {
-        1: 'Step 1 of 4 — Confirm your local folders for configs, runtimes, and models.',
-        2: 'Step 2 of 4 — Pull a host-matched runtime and an optional tiny smoke-test chat model.',
-        3: 'Step 3 of 4 — Verify local chat works, then continue to size a real daily-driver model.',
-        4: 'Step 4 of 4 — Pick a hardware-sized daily-driver model tailored to your largest GPU.',
+        1: wizFirstRunMode
+          ? 'Step 1 of 4 — Create your admin password, optional engine API key, and workspace directories.'
+          : 'Step 1 of 4 — Review your account, API key, and local folders across drives.',
+        2: 'Step 2 of 4 — Install a host-matched llama.cpp engine and the tiny universal "Hello World" model.',
+        3: 'Step 3 of 4 — Launch Hello World and open local chat in your browser to verify everything works.',
+        4: 'Step 4 of 4 — Level up to a daily-driver model sized automatically for your PC.',
       };
       el('wizSubtitle').textContent = subtitles[step] || '';
       if (step === 4) loadWizardStep4Recommendations();
+    }
+
+    function openFirstRunSetupWizard(defaults = {}) {
+      wizFirstRunMode = true;
+      wizHasEngineApiKey = !!defaults.has_engine_api_key;
+      el('wizError').style.display = 'none';
+      if (el('wizTitle')) el('wizTitle').textContent = 'Welcome to LlamaWatcher — First-Time Setup';
+      if (el('wizUsername')) el('wizUsername').value = 'admin';
+      if (el('wizPassword')) el('wizPassword').value = '';
+      if (el('wizPasswordConfirm')) el('wizPasswordConfirm').value = '';
+      if (el('wizEngineApiKey')) el('wizEngineApiKey').value = '';
+      if (el('wizConfigsDir')) el('wizConfigsDir').value = defaults.configs_dir || '';
+      if (el('wizRuntimesDir')) el('wizRuntimesDir').value = defaults.runtimes_dir || '';
+      if (el('wizModelsDir')) el('wizModelsDir').value = defaults.models_dir || '';
+      wizExtraRuntimesDraft = Array.isArray(defaults.extra_runtimes_dirs) ? defaults.extra_runtimes_dirs.slice() : [];
+      wizExtraModelsDraft = Array.isArray(defaults.extra_models_dirs) ? defaults.extra_models_dirs.slice() : [];
+      renderWizDraftDirs();
+      updateWizAccountAndKeyUI();
+      setWizardStep(1);
+      el('onboardingModal').classList.add('open');
+      setTimeout(() => el('wizPassword')?.focus(), 60);
     }
 
     async function loadWizardStep4Recommendations() {
@@ -6402,16 +6747,27 @@ tasks:
       }
     }
 
-    async function refreshWizardStatus() {
+    async function refreshWizardStatus(syncDirInputs = false) {
       try {
         onboardingState = await api('/api/onboarding/status');
         const st = onboardingState.settings || {};
-        if (!el('wizConfigsDir').value) el('wizConfigsDir').value = st.configs_dir || '';
-        if (!el('wizRuntimesDir').value) el('wizRuntimesDir').value = st.runtimes_dir || '';
-        if (!el('wizModelsDir').value) el('wizModelsDir').value = st.models_dir || '';
+        wizHasEngineApiKey = !!onboardingState.has_engine_api_key;
+        updateWizAccountAndKeyUI();
+        if (syncDirInputs || !el('wizConfigsDir').value) el('wizConfigsDir').value = st.configs_dir || '';
+        if (syncDirInputs || !el('wizRuntimesDir').value) el('wizRuntimesDir').value = st.runtimes_dir || '';
+        if (syncDirInputs || !el('wizModelsDir').value) el('wizModelsDir').value = st.models_dir || '';
+        if (syncDirInputs) {
+          wizExtraRuntimesDraft = Array.isArray(st.extra_runtimes_dirs) ? st.extra_runtimes_dirs.slice() : [];
+          wizExtraModelsDraft = Array.isArray(st.extra_models_dirs) ? st.extra_models_dirs.slice() : [];
+          renderWizDraftDirs();
+        }
         const hw = onboardingState.hardware || {};
         el('wizHwNote').textContent = `Detected hardware: ${hw.primary_gpu || hw.primary_vendor || 'CPU'} (${hw.os || ''}/${hw.arch || ''}${hw.cuda_version ? ', CUDA ' + hw.cuda_version : ''})`;
-        el('wizRuntimeState').textContent = onboardingState.has_runtimes ? 'Runtime already installed ✓' : 'No runtime installed yet';
+        const hasRt = !!onboardingState.has_runtimes;
+        el('wizRuntimeState').textContent = hasRt ? 'Engine runtime detected across your runtime folders ✓' : 'No engine runtime installed yet — click Install Engine to auto-fetch llama.cpp';
+        if (el('wizRuntimeInstalledPill')) el('wizRuntimeInstalledPill').style.display = hasRt ? 'inline-flex' : 'none';
+        if (el('btnWizPullRuntime')) el('btnWizPullRuntime').textContent = hasRt ? 'Re-install / Update' : 'Install Engine';
+
         const starterInLib = !!(onboardingState.starter_model && onboardingState.starter_model.in_library);
         const starterPath = onboardingState.starter_model?.local_path || '';
         if (starterInLib) {
@@ -6427,8 +6783,8 @@ tasks:
           }
         } else {
           el('wizModelState').textContent = onboardingState.has_models
-            ? 'Local model(s) detected ✓ (optional starter not yet downloaded)'
-            : (onboardingState.starter_model?.name || 'Starter GGUF');
+            ? 'Local model(s) detected ✓ (optional 491 MB Hello World starter not yet downloaded)'
+            : (onboardingState.starter_model?.name || 'Qwen2.5 0.5B Instruct (Q4_K_M, ~491 MB)');
           el('wizModelState').title = '';
           if (el('wizStarterInLibrary')) el('wizStarterInLibrary').style.display = 'none';
           if (el('btnWizPullModel')) {
@@ -6440,45 +6796,170 @@ tasks:
     }
 
     async function openSetupWizard() {
+      wizFirstRunMode = false;
       el('wizError').style.display = 'none';
-      await refreshWizardStatus();
+      if (el('wizTitle')) el('wizTitle').textContent = 'LlamaWatcher Guided Setup Wizard';
+      if (el('wizEngineApiKey')) el('wizEngineApiKey').value = '';
+      await refreshWizardStatus(true);
       setWizardStep(1);
       el('onboardingModal').classList.add('open');
     }
 
     if (el('btnRunWizard')) el('btnRunWizard').onclick = openSetupWizard;
+    if (el('btnWizChangePwd')) {
+      el('btnWizChangePwd').onclick = () => {
+        el('onboardingModal').classList.remove('open');
+        el('btnAccount')?.click();
+      };
+    }
+    if (el('btnWizGenApiKey')) {
+      el('btnWizGenApiKey').onclick = () => {
+        if (el('wizEngineApiKey')) el('wizEngineApiKey').value = generateRandomApiKey();
+      };
+    }
+    if (el('btnWizCopyApiKey')) {
+      el('btnWizCopyApiKey').onclick = async () => {
+        const val = (el('wizEngineApiKey')?.value || '').trim();
+        if (!val) {
+          showToast('Generate or enter a key first', true);
+          return;
+        }
+        const ok = await copyTextToClipboard(val);
+        showToast(ok ? 'API key copied to clipboard' : 'Select and copy the key manually');
+      };
+    }
+    if (el('btnWizAddExtraRuntime')) {
+      el('btnWizAddExtraRuntime').onclick = () => {
+        const inp = el('wizNewExtraRuntimeDir');
+        const val = (inp?.value || '').trim();
+        if (!val) return;
+        if (!wizExtraRuntimesDraft.some((d) => d.toLowerCase() === val.toLowerCase())) {
+          wizExtraRuntimesDraft.push(val);
+        }
+        inp.value = '';
+        renderWizDraftDirs();
+      };
+    }
+    if (el('wizNewExtraRuntimeDir')) {
+      el('wizNewExtraRuntimeDir').addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          el('btnWizAddExtraRuntime')?.click();
+        }
+      });
+    }
+    if (el('btnWizAddExtraModel')) {
+      el('btnWizAddExtraModel').onclick = () => {
+        const inp = el('wizNewExtraModelDir');
+        const val = (inp?.value || '').trim();
+        if (!val) return;
+        if (!wizExtraModelsDraft.some((d) => d.toLowerCase() === val.toLowerCase())) {
+          wizExtraModelsDraft.push(val);
+        }
+        inp.value = '';
+        renderWizDraftDirs();
+      };
+    }
+    if (el('wizNewExtraModelDir')) {
+      el('wizNewExtraModelDir').addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          el('btnWizAddExtraModel')?.click();
+        }
+      });
+    }
     if (el('btnWizDismiss')) {
       el('btnWizDismiss').onclick = async () => {
+        stopWizHealthPoll();
         el('onboardingModal').classList.remove('open');
         try { await api('/api/onboarding/complete', { method: 'POST' }); } catch (_) {}
       };
     }
     if (el('btnWizFinish')) {
       el('btnWizFinish').onclick = async () => {
+        stopWizHealthPoll();
         el('onboardingModal').classList.remove('open');
         try { await api('/api/onboarding/complete', { method: 'POST' }); } catch (_) {}
       };
     }
-    if (el('btnWizStep1Next')) {
-      el('btnWizStep1Next').onclick = async () => {
+    if (el('wizStep1')) {
+      el('wizStep1').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
         el('wizError').style.display = 'none';
+        const btn = el('btnWizStep1Next');
+        if (btn) btn.disabled = true;
         try {
+          if (wizFirstRunMode) {
+            const user = (el('wizUsername')?.value || '').trim() || 'admin';
+            const pwd = el('wizPassword')?.value || '';
+            const confirmPwd = el('wizPasswordConfirm')?.value || '';
+            if (pwd.length < 10) {
+              throw new Error('Password must be at least 10 characters.');
+            }
+            if (pwd !== confirmPwd) {
+              throw new Error('Passwords do not match.');
+            }
+            await api('/api/auth/setup', {
+              method: 'POST',
+              body: JSON.stringify({ username: user, password: pwd }),
+            });
+            el('wizPassword').value = '';
+            el('wizPasswordConfirm').value = '';
+            wizFirstRunMode = false;
+            state.authenticated = true;
+            el('authOverlay').classList.remove('open');
+            showToast('Admin account created');
+          }
+
+          const pendingRt = (el('wizNewExtraRuntimeDir')?.value || '').trim();
+          if (pendingRt && !wizExtraRuntimesDraft.some((d) => d.toLowerCase() === pendingRt.toLowerCase())) {
+            wizExtraRuntimesDraft.push(pendingRt);
+            if (el('wizNewExtraRuntimeDir')) el('wizNewExtraRuntimeDir').value = '';
+          }
+          const pendingMdl = (el('wizNewExtraModelDir')?.value || '').trim();
+          if (pendingMdl && !wizExtraModelsDraft.some((d) => d.toLowerCase() === pendingMdl.toLowerCase())) {
+            wizExtraModelsDraft.push(pendingMdl);
+            if (el('wizNewExtraModelDir')) el('wizNewExtraModelDir').value = '';
+          }
+
           await api('/api/settings', {
             method: 'PUT',
             body: JSON.stringify({
               configs_dir: el('wizConfigsDir').value.trim(),
               runtimes_dir: el('wizRuntimesDir').value.trim(),
+              extra_runtimes_dirs: wizExtraRuntimesDraft,
               models_dir: el('wizModelsDir').value.trim(),
+              extra_models_dirs: wizExtraModelsDraft,
             }),
           });
-          await loadSettings();
-          await refreshWizardStatus();
+
+          const newApiKey = !wizHasEngineApiKey ? (el('wizEngineApiKey')?.value || '').trim() : '';
+          if (newApiKey) {
+            await api('/api/secrets/engine_api_key', {
+              method: 'PUT',
+              body: JSON.stringify({ value: newApiKey }),
+            });
+            wizHasEngineApiKey = true;
+            if (el('wizEngineApiKey')) el('wizEngineApiKey').value = '';
+          }
+
+          if (!state.dashboardBooted) {
+            await bootDashboard({ skipAutoWizard: true });
+          } else {
+            await loadSettings();
+            await loadRuntimesState(false);
+            await loadModelsState();
+          }
+          if (typeof loadSecretsState === 'function') await loadSecretsState();
+          await refreshWizardStatus(true);
           setWizardStep(2);
         } catch (e) {
           el('wizError').textContent = e.message;
           el('wizError').style.display = 'block';
+        } finally {
+          if (btn) btn.disabled = false;
         }
-      };
+      });
     }
     if (el('btnWizStep2Back')) el('btnWizStep2Back').onclick = () => setWizardStep(1);
     if (el('btnWizStep3Back')) el('btnWizStep3Back').onclick = () => setWizardStep(2);
@@ -6486,6 +6967,7 @@ tasks:
     if (el('btnWizStep4Back')) el('btnWizStep4Back').onclick = () => setWizardStep(3);
     if (el('btnWizStep4Done')) {
       el('btnWizStep4Done').onclick = async () => {
+        stopWizHealthPoll();
         el('onboardingModal').classList.remove('open');
         try { await api('/api/onboarding/complete', { method: 'POST' }); } catch (_) {}
       };
@@ -6507,11 +6989,11 @@ tasks:
               const data = await api('/api/runtimes');
               const j = data.job;
               if (!j) return;
-              prog.textContent = `Runtime: ${j.phase || j.status} (${j.percent || 0}%)`;
+              prog.textContent = `Engine: ${j.phase || j.status} (${j.percent || 0}%)`;
               if (j.status !== 'running') {
                 clearInterval(poll);
                 await loadRuntimesState(false);
-                await refreshWizardStatus();
+                await refreshWizardStatus(false);
                 if (j.status === 'failed') {
                   el('wizError').textContent = j.error || 'Runtime install failed';
                   el('wizError').style.display = 'block';
@@ -6544,11 +7026,11 @@ tasks:
               const data = await api('/api/models');
               const j = data.job;
               if (!j) return;
-              prog.textContent = `Model: ${j.phase || j.status} (${j.percent || 0}%)`;
+              prog.textContent = `Hello World Model: ${j.phase || j.status} (${j.percent || 0}%)`;
               if (j.status !== 'running') {
                 clearInterval(poll);
                 await loadModelsState();
-                await refreshWizardStatus();
+                await refreshWizardStatus(false);
                 if (j.status === 'failed') {
                   el('wizError').textContent = j.error || 'Model download failed';
                   el('wizError').style.display = 'block';
@@ -6565,29 +7047,43 @@ tasks:
     if (el('btnWizCreateLaunch')) {
       el('btnWizCreateLaunch').onclick = async () => {
         el('wizError').style.display = 'none';
+        stopWizHealthPoll();
+        const box = el('wizLiveStatusBox');
+        const resEl = el('wizLaunchResult');
+        const subEl = el('wizLaunchSub');
+        const linkEl = el('wizChatLink');
+        if (box) box.classList.remove('ready');
         try {
-          const mdlData = await api('/api/models');
-          const first = (mdlData.local || [])[0];
-          let created;
-          if (first) {
-            created = await api('/api/models/create-config', {
-              method: 'POST',
-              body: JSON.stringify({ model_path: first.path, mmproj_path: first.paired_mmproj || '', engine: first.engine }),
-            });
-          } else {
-            created = await api('/api/configs', {
-              method: 'POST',
-              body: JSON.stringify({ engine: 'llama.cpp', template_id: 'generic', name: 'Starter Model' }),
-            });
-          }
+          const created = await api('/api/onboarding/hello-world', { method: 'POST' });
           await loadConfigs(false);
           selectConfig(created.config.id);
           await api('/api/runner/start', { method: 'POST', body: JSON.stringify({ id: created.config.id }) });
-          el('wizLaunchResult').textContent = `Started ${created.config.name}. Watch Status pill or Server Logs for /health ready!`;
-          if (created.preview?.endpoint_url) {
-            el('wizChatLink').href = created.preview.endpoint_url;
-            el('wizChatLink').style.display = 'inline-flex';
+          const chatUrl = created.preview?.endpoint_url || `http://127.0.0.1:${created.port || 8080}`;
+          if (linkEl) {
+            linkEl.href = chatUrl;
+            linkEl.style.display = 'inline-flex';
           }
+          if (resEl) resEl.textContent = `⏳ Starting ${created.config.name}...`;
+          if (subEl) subEl.textContent = `Waiting for /health on ${chatUrl}`;
+
+          wizHealthPollTimer = setInterval(async () => {
+            try {
+              const st = await api('/api/status');
+              renderStatus(st);
+              if (st.state === 'running' && st.health === 'healthy') {
+                stopWizHealthPoll();
+                if (box) box.classList.add('ready');
+                if (resEl) resEl.textContent = `✓ ${created.config.name} is Ready!`;
+                if (subEl) subEl.textContent = `Serving local chat at ${chatUrl} — click the button to test it in your browser, then click Next to size a model for your PC.`;
+              } else if (st.state === 'stopped' || st.state === 'error' || st.state === 'crashed') {
+                stopWizHealthPoll();
+                if (resEl) resEl.textContent = `Server stopped (${st.last_error || st.state})`;
+                if (subEl) subEl.textContent = 'Check Step 2 to ensure llama.cpp and the starter model are installed, or inspect Server Logs.';
+              } else {
+                if (resEl) resEl.textContent = `⏳ Loading ${created.config.name}... (${st.health || st.state})`;
+              }
+            } catch (_) {}
+          }, 700);
         } catch (e) {
           el('wizError').textContent = e.message;
           el('wizError').style.display = 'block';
@@ -6596,6 +7092,7 @@ tasks:
     }
     if (el('btnWizOpenModels')) {
       el('btnWizOpenModels').onclick = async () => {
+        stopWizHealthPoll();
         el('onboardingModal').classList.remove('open');
         try { await api('/api/onboarding/complete', { method: 'POST' }); } catch (_) {}
         switchTab('models');
@@ -6603,6 +7100,7 @@ tasks:
     }
     if (el('btnWizOpenBench')) {
       el('btnWizOpenBench').onclick = async () => {
+        stopWizHealthPoll();
         el('onboardingModal').classList.remove('open');
         try { await api('/api/onboarding/complete', { method: 'POST' }); } catch (_) {}
         switchTab('bench');
@@ -6746,7 +7244,7 @@ tasks:
       };
     }
 
-    async function bootDashboard() {
+    async function bootDashboard(opts = {}) {
       if (state.dashboardBooted) return;
       state.dashboardBooted = true;
       await loadEngines();
@@ -6771,24 +7269,26 @@ tasks:
         if (!state.authenticated) return;
         try { renderStatus(await api('/api/status')); } catch (_) {}
       }, 3000);
-      try {
-        const ob = await api('/api/onboarding/status');
-        if (!ob.completed && !ob.has_configs) {
-          await openSetupWizard();
-        }
-      } catch (_) {}
+      if (!opts.skipAutoWizard) {
+        try {
+          const ob = await api('/api/onboarding/status');
+          if (!ob.completed && !ob.has_configs) {
+            await openSetupWizard();
+          }
+        } catch (_) {}
+      }
     }
 
     async function checkAuthAndBoot() {
       try {
         const auth = await api('/api/auth/status');
-        setAuthUI(!!auth.authenticated, !!auth.setup_required, !!auth.setup_allowed);
+        setAuthUI(!!auth.authenticated, !!auth.setup_required, !!auth.setup_allowed, auth.setup_defaults || null);
         if (auth.authenticated) {
           await bootDashboard();
           if (!state.sse) connectSSE();
         }
       } catch (_) {
-        setAuthUI(false, false, false);
+        setAuthUI(false, false, false, null);
       }
     }
 

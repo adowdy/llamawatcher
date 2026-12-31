@@ -107,6 +107,12 @@ func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manag
 		}
 		return app.Defaults.RuntimeDir
 	})
+	s.runtimes.SetExtraRuntimesDirsFunc(func() []string {
+		if s.settingsStore != nil {
+			return s.settingsStore.Load().ExtraRuntimesDirs
+		}
+		return s.currentAppCfg().Defaults.ExtraRuntimesDirs
+	})
 	if manager != nil {
 		s.powerMgr = power.NewManager(manager.Shutdown)
 	} else {
@@ -303,7 +309,8 @@ func (s *Server) currentConfigsDir() string {
 func (s *Server) effectiveAppCfg(base config.AppConfig) config.AppConfig {
 	if s.settingsStore != nil {
 		st := s.settingsStore.Load()
-		return config.MergeWorkspaceDirs(base, st.RuntimesDir, st.ModelsDir, st.EngineRuntimeDirs, st.ExtraModelsDirs)
+		merged := config.MergeWorkspaceDirs(base, st.RuntimesDir, st.ModelsDir, st.EngineRuntimeDirs, st.ExtraModelsDirs)
+		return config.MergeExtraRuntimesDirs(merged, st.ExtraRuntimesDirs)
 	}
 	return base
 }
@@ -387,6 +394,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/onboarding/status", s.handleOnboardingStatus)
 	mux.HandleFunc("POST /api/onboarding/complete", s.handleOnboardingComplete)
 	mux.HandleFunc("POST /api/onboarding/reset", s.handleOnboardingReset)
+	mux.HandleFunc("POST /api/onboarding/hello-world", s.handleOnboardingHelloWorld)
 	mux.HandleFunc("GET /api/engines", s.handleListEngines)
 	mux.HandleFunc("GET /api/runtimes", s.handleListRuntimes)
 	mux.HandleFunc("GET /api/runtimes/catalog", s.handleRuntimeCatalog)
@@ -910,10 +918,7 @@ func (s *Server) configActivitySnapshot() (map[string]time.Time, map[string]Conf
 			if r.Status != "completed" {
 				continue
 			}
-			stTier := r.Summary.SpeedTier
-			if stTier == nil && r.Summary.AvgGenTPS > 0 {
-				stTier = bench.ClassifySpeedTier(r.Summary.AvgGenTPS)
-			}
+			stTier := bench.NormalizeSpeedTier(r.Summary.SpeedTier, r.Summary.AvgGenTPS)
 			cand := ConfigPerfSummary{
 				ValueScore:      r.Summary.ValueScore,
 				Intelligence:    r.Summary.Intelligence,
@@ -1502,10 +1507,7 @@ func (s *Server) handleAgentContext(w http.ResponseWriter, r *http.Request) {
 			b.WriteString("\n## Recent Benchmarks for This Config\n")
 			for _, rec := range matching {
 				tierLabel := ""
-				st := rec.Summary.SpeedTier
-				if st == nil && rec.Summary.AvgGenTPS > 0 {
-					st = bench.ClassifySpeedTier(rec.Summary.AvgGenTPS)
-				}
+				st := bench.NormalizeSpeedTier(rec.Summary.SpeedTier, rec.Summary.AvgGenTPS)
 				if st != nil {
 					tierLabel = fmt.Sprintf(", SpeedTier=`%s` (%s)", st.Label, st.Range)
 				}
@@ -1908,13 +1910,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ResetPaths        bool              `json:"reset_paths"`
-		ConfigsDir        *string           `json:"configs_dir"`
-		RuntimesDir       *string           `json:"runtimes_dir"`
-		EngineRuntimeDirs map[string]string `json:"engine_runtime_dirs"`
-		ModelsDir         *string           `json:"models_dir"`
-		ExtraModelsDirs   *[]string         `json:"extra_models_dirs"`
-		SuitesDir         *string           `json:"suites_dir"`
+		ResetPaths             bool              `json:"reset_paths"`
+		ConfigsDir             *string           `json:"configs_dir"`
+		RuntimesDir            *string           `json:"runtimes_dir"`
+		ExtraRuntimesDirs      *[]string         `json:"extra_runtimes_dirs"`
+		EngineRuntimeDirs      map[string]string `json:"engine_runtime_dirs"`
+		ModelsDir              *string           `json:"models_dir"`
+		ExtraModelsDirs        *[]string         `json:"extra_models_dirs"`
+		SuitesDir              *string           `json:"suites_dir"`
 		DefaultConfigID        *string           `json:"default_config_id"`
 		AutoStartDefault       *bool             `json:"auto_start_default"`
 		DefaultEngineHost      *string           `json:"default_engine_host"`
@@ -1943,6 +1946,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			if body.RuntimesDir != nil && strings.TrimSpace(*body.RuntimesDir) != "" {
 				st.RuntimesDir = strings.TrimSpace(*body.RuntimesDir)
+			}
+			if body.ExtraRuntimesDirs != nil {
+				st.ExtraRuntimesDirs = settings.NormalizeExtraRuntimesDirs(st.RuntimesDir, *body.ExtraRuntimesDirs)
 			}
 			if len(body.EngineRuntimeDirs) > 0 {
 				if st.EngineRuntimeDirs == nil {
@@ -2008,10 +2014,12 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	s.configsDir = updated.ConfigsDir
 	if appCfg, appErr := config.LoadAppConfig(updated.ConfigsDir); appErr == nil {
 		appCfg = config.MergeWorkspaceDirs(appCfg, updated.RuntimesDir, updated.ModelsDir, updated.EngineRuntimeDirs, updated.ExtraModelsDirs)
+		appCfg = config.MergeExtraRuntimesDirs(appCfg, updated.ExtraRuntimesDirs)
 		s.appCfg = appCfg
 		s.manager.UpdateAppConfig(appCfg)
 	} else {
-		s.appCfg = config.MergeWorkspaceDirs(s.appCfg, updated.RuntimesDir, updated.ModelsDir, updated.EngineRuntimeDirs, updated.ExtraModelsDirs)
+		merged := config.MergeWorkspaceDirs(s.appCfg, updated.RuntimesDir, updated.ModelsDir, updated.EngineRuntimeDirs, updated.ExtraModelsDirs)
+		s.appCfg = config.MergeExtraRuntimesDirs(merged, updated.ExtraRuntimesDirs)
 		s.manager.UpdateAppConfig(s.appCfg)
 	}
 	s.mu.Unlock()
@@ -2079,6 +2087,18 @@ func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
 			}
 			target = cand
 		}
+	case "extra_runtime":
+		wantPath := filepath.Clean(strings.TrimSpace(body.ID))
+		for _, extra := range st.ExtraRuntimesDirs {
+			if strings.EqualFold(filepath.Clean(extra), wantPath) {
+				target = extra
+				break
+			}
+		}
+		if target == "" {
+			writeError(w, http.StatusBadRequest, "folder is not in configured additional runtime folders")
+			return
+		}
 	case "models":
 		target = st.ModelsDir
 	case "extra_model":
@@ -2125,10 +2145,12 @@ func (s *Server) handleListRuntimes(w http.ResponseWriter, r *http.Request) {
 	refresh := r.URL.Query().Get("refresh") == "1"
 	engineFilter := strings.TrimSpace(r.URL.Query().Get("engine"))
 	runtimesDir := s.currentAppCfg().Defaults.RuntimeDir
+	var extraRuntimeDirs []string
 	var engineDirs map[string]string
 	if s.settingsStore != nil {
 		st := s.settingsStore.Load()
 		runtimesDir = st.RuntimesDir
+		extraRuntimeDirs = st.ExtraRuntimesDirs
 		engineDirs = st.EngineRuntimeDirs
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -2136,6 +2158,7 @@ func (s *Server) handleListRuntimes(w http.ResponseWriter, r *http.Request) {
 		"installed":           rm.ListInstalled(engineFilter),
 		"job":                 rm.GetJob(),
 		"runtimes_dir":        runtimesDir,
+		"extra_runtimes_dirs": extraRuntimeDirs,
 		"engine_runtime_dirs": engineDirs,
 	})
 }
@@ -2706,15 +2729,111 @@ func (s *Server) handleOnboardingStatus(w http.ResponseWriter, r *http.Request) 
 
 	starters := s.quickStarterModelStatuses()
 	primaryStarter := starters[0]
+	hasEngineAPIKey := false
+	if ss := s.secrets(); ss != nil {
+		_, hasEngineAPIKey = ss.Get(secrets.EngineAPIKeyName)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"completed":      st.OnboardingCompleted,
-		"has_configs":    len(cfgs) > 0,
-		"has_runtimes":   len(installedRuntimes) > 0,
-		"has_models":     len(localModels) > 0,
-		"settings":       st,
-		"hardware":       hw,
-		"starter_models": starters,
-		"starter_model":  primaryStarter,
+		"completed":          st.OnboardingCompleted,
+		"has_configs":        len(cfgs) > 0,
+		"has_runtimes":       len(installedRuntimes) > 0,
+		"has_models":         len(localModels) > 0,
+		"has_engine_api_key": hasEngineAPIKey,
+		"settings":           st,
+		"hardware":           hw,
+		"starter_models":     starters,
+		"starter_model":      primaryStarter,
+	})
+}
+
+func (s *Server) handleOnboardingHelloWorld(w http.ResponseWriter, _ *http.Request) {
+	configsDir := s.currentConfigsDir()
+	appCfg := s.effectiveAppCfg(s.currentAppCfg())
+
+	// Pick the universal ~491 MB Hello World GGUF if present in any configured model folder,
+	// otherwise fall back to the smallest local llama.cpp GGUF model.
+	modelPath := ""
+	modelTitle := "Qwen2.5 0.5B"
+	starters := s.quickStarterModelStatuses()
+	if len(starters) > 0 && starters[0].InLibrary && starters[0].LocalPath != "" {
+		modelPath = starters[0].LocalPath
+	} else if mm := s.modelMgr(); mm != nil {
+		var smallest *models.LocalModel
+		for i := range mm.ListLocal() {
+			m := mm.ListLocal()[i]
+			if m.Engine != config.EngineLlamaCpp {
+				continue
+			}
+			if smallest == nil || (m.SizeBytes > 0 && m.SizeBytes < smallest.SizeBytes) {
+				cp := m
+				smallest = &cp
+			}
+		}
+		if smallest != nil {
+			modelPath = smallest.Path
+			modelTitle = strings.TrimSuffix(smallest.Name, filepath.Ext(smallest.Name))
+		}
+	}
+
+	runtimeDir := ""
+	if rm := s.runtimeMgr(); rm != nil {
+		runtimeDir = rm.PreferredRuntimeDir(config.EngineLlamaCpp)
+	}
+	if runtimeDir == "" {
+		runtimeDir = config.ResolveDefaultRuntimeDir(appCfg, config.EngineLlamaCpp, config.DefaultBinaryName(), appCfg.Defaults.RuntimeDir)
+	}
+
+	// Pick a free loopback port starting at 8080 so first-time users never collide with existing services.
+	port := 8080
+	for _, cand := range []int{8080, 8081, 8083, 8084, 8085, 8086, 8087, 8088, 8089} {
+		if !config.CheckPortInUse("127.0.0.1", cand) {
+			port = cand
+			break
+		}
+	}
+
+	displayName := "Hello World (" + modelTitle + ")"
+	if modelPath == "" {
+		modelPath = "qwen2.5-0.5b-instruct-q4_k_m.gguf"
+	}
+
+	rawYAML := fmt.Sprintf(`# Universal Hello World starter created by the LlamaWatcher Setup Wizard.
+# Open http://127.0.0.1:%d in your browser once Ready to test local chat!
+engine: llama.cpp
+name: %q
+description: Universal Hello World chat starter that runs on virtually any PC (CPU or GPU).
+runtime_dir: %q
+binary: %q
+
+priority: below_normal
+auto_restart: false
+
+host: 127.0.0.1
+port: %d
+model: %q
+
+args:
+  ctx-size: 4096
+  n-gpu-layers: 99
+  parallel: 1
+  flash-attn: on
+  jinja: true
+  timeout: 120
+
+extra_args: []
+`, port, displayName, runtimeDir, config.DefaultBinaryName(), port, modelPath)
+
+	const id = "hello-world"
+	saved, err := config.SaveRunConfigYAML(configsDir, id, rawYAML)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	preview := config.BuildCommand(appCfg, saved)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"config":  saved,
+		"preview": preview,
+		"port":    port,
 	})
 }
 

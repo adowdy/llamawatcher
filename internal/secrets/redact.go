@@ -14,17 +14,18 @@ var (
 	inlineAPIKeyEqRe    = regexp.MustCompile(`(--?api-key)=([^\s]+)`)
 )
 
-// IsSensitiveEnvKey reports whether an environment variable name likely holds a credential.
+// IsSensitiveEnvKey reports whether an environment variable name or YAML key likely holds a credential.
 func IsSensitiveEnvKey(key string) bool {
 	upper := strings.ToUpper(strings.TrimSpace(key))
 	if upper == "" {
 		return false
 	}
-	if strings.Contains(upper, "TOKENIZER") || strings.Contains(upper, "MAX_TOKEN") || strings.Contains(upper, "KEY_CACHE") {
+	norm := strings.ReplaceAll(upper, "-", "_")
+	if strings.Contains(norm, "TOKENIZER") || strings.Contains(norm, "MAX_TOKEN") || strings.Contains(norm, "KEY_CACHE") {
 		return false
 	}
 	for _, marker := range []string{"SECRET", "PASSWORD", "PASSWD", "TOKEN", "API_KEY", "_KEY", "AUTH"} {
-		if strings.Contains(upper, marker) {
+		if strings.Contains(norm, marker) {
 			return true
 		}
 	}

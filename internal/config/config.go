@@ -69,6 +69,7 @@ func (s ServerConfig) ResolveTLS(flagCert, flagKey, configsDir string) (certPath
 type DefaultsConfig struct {
 	RuntimeDir        string            `yaml:"runtime_dir" json:"runtime_dir"`
 	RuntimesDir       string            `yaml:"runtimes_dir,omitempty" json:"runtimes_dir,omitempty"`
+	ExtraRuntimesDirs []string          `yaml:"extra_runtimes_dirs,omitempty" json:"extra_runtimes_dirs,omitempty"`
 	ModelsDir         string            `yaml:"models_dir,omitempty" json:"models_dir,omitempty"`
 	ExtraModelsDirs   []string          `yaml:"extra_models_dirs,omitempty" json:"extra_models_dirs,omitempty"`
 	EngineRuntimeDirs map[string]string `yaml:"engine_runtime_dirs,omitempty" json:"engine_runtime_dirs,omitempty"`
@@ -246,6 +247,34 @@ func MergeWorkspaceDirs(app AppConfig, runtimesDir, modelsDir string, engineRunt
 		}
 		app.Defaults.ExtraModelsDirs = merged
 	}
+	return app
+}
+
+// MergeExtraRuntimesDirs merges additional runtime library directories into AppConfig.Defaults.
+func MergeExtraRuntimesDirs(app AppConfig, extraRuntimesDirs []string) AppConfig {
+	if len(extraRuntimesDirs) == 0 {
+		app.Defaults.ExtraRuntimesDirs = nil
+		return app
+	}
+	seen := map[string]struct{}{}
+	if primary := strings.TrimSpace(app.Defaults.RuntimesDir); primary != "" {
+		seen[strings.ToLower(filepath.Clean(primary))] = struct{}{}
+	}
+	var merged []string
+	for _, raw := range extraRuntimesDirs {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		clean := filepath.Clean(trimmed)
+		key := strings.ToLower(clean)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		merged = append(merged, clean)
+	}
+	app.Defaults.ExtraRuntimesDirs = merged
 	return app
 }
 

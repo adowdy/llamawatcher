@@ -67,12 +67,17 @@ func (a *basaltAdapter) ResolveRuntimeDir(app AppConfig, rc RunConfig) string {
 	if dir := strings.TrimSpace(rc.RuntimeDir); dir != "" {
 		return ResolveRuntimeDirShorthand(app, EngineBasalt, dir)
 	}
+	fallback := defaultBasaltRuntimeDir()
 	if app.Defaults.EngineRuntimeDirs != nil {
 		if dir := strings.TrimSpace(app.Defaults.EngineRuntimeDirs[EngineBasalt]); dir != "" {
-			return dir
+			fallback = dir
 		}
 	}
-	return defaultBasaltRuntimeDir()
+	bin := strings.TrimSpace(rc.Binary)
+	if bin == "" {
+		bin = a.DefaultBinary()
+	}
+	return ResolveDefaultRuntimeDir(app, EngineBasalt, bin, fallback)
 }
 
 func (a *basaltAdapter) BuildCommand(app AppConfig, rc RunConfig) CommandPreview {

@@ -120,12 +120,18 @@ func TestWarningsAndRedaction(t *testing.T) {
 		t.Fatalf("expected placeholder preserved, got %q", placeholderCmd)
 	}
 
-	yamlIn := "name: test\nenv:\n  HF_TOKEN: hf_abc\n  LLAMA_API_KEY: ${secret:engine_api_key}\nargs:\n  api-key: sk-123\n  api-key-file: ${secret_file:engine_api_key}\n"
+	yamlIn := "name: test\nenv:\n  HF_TOKEN: hf_abc\n  LLAMA_API_KEY: ${secret:engine_api_key}\nargs:\n  api-key: sk-123\n  api-key-file: ${secret_file:engine_api_key}\n  fit-max-tokens: true\n"
 	yamlOut := RedactYAML(yamlIn)
 	if strings.Contains(yamlOut, "hf_abc") || strings.Contains(yamlOut, "sk-123") {
 		t.Fatalf("expected literals redacted in YAML:\n%s", yamlOut)
 	}
 	if !strings.Contains(yamlOut, "${secret:engine_api_key}") || !strings.Contains(yamlOut, "${secret_file:engine_api_key}") {
 		t.Fatalf("expected placeholders preserved in YAML:\n%s", yamlOut)
+	}
+	if !strings.Contains(yamlOut, "fit-max-tokens: true") {
+		t.Fatalf("expected fit-max-tokens NOT redacted in YAML:\n%s", yamlOut)
+	}
+	if IsSensitiveEnvKey("fit-max-tokens") || IsSensitiveEnvKey("max-tokens") {
+		t.Fatal("expected fit-max-tokens/max-tokens not flagged as sensitive")
 	}
 }

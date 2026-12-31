@@ -112,6 +112,7 @@ func main() {
 		log.Fatalf("load app config: %v", err)
 	}
 	appCfg = config.MergeWorkspaceDirs(appCfg, userSettings.RuntimesDir, userSettings.ModelsDir, userSettings.EngineRuntimeDirs, userSettings.ExtraModelsDirs)
+	appCfg = config.MergeExtraRuntimesDirs(appCfg, userSettings.ExtraRuntimesDirs)
 	if *hostFlag != "" {
 		appCfg.Server.Host = *hostFlag
 	}
@@ -143,6 +144,19 @@ func main() {
 	if err != nil {
 		log.Fatalf("init secrets store: %v", err)
 	}
+	authMgr.SetSetupInfoFunc(func() map[string]any {
+		cur := settingsStore.Load()
+		cur.ConfigsDir = resolveConfigsDir(*configsFlag, cur.ConfigsDir, baseDir)
+		_, hasEngineKey := secretStore.Get(secrets.EngineAPIKeyName)
+		return map[string]any{
+			"configs_dir":         cur.ConfigsDir,
+			"runtimes_dir":        cur.RuntimesDir,
+			"extra_runtimes_dirs": cur.ExtraRuntimesDirs,
+			"models_dir":          cur.ModelsDir,
+			"extra_models_dirs":   cur.ExtraModelsDirs,
+			"has_engine_api_key":  hasEngineKey,
+		}
+	})
 	var mgr *runner.Manager
 	mgr = runner.NewManager(appCfg, func(st runner.Status) {
 		if !*headlessFlag {
@@ -260,6 +274,7 @@ func main() {
 		dir := resolveConfigsDir(*configsFlag, latestSettings.ConfigsDir, baseDir)
 		if latestApp, appErr := config.LoadAppConfig(dir); appErr == nil {
 			latestApp = config.MergeWorkspaceDirs(latestApp, latestSettings.RuntimesDir, latestSettings.ModelsDir, latestSettings.EngineRuntimeDirs, latestSettings.ExtraModelsDirs)
+			latestApp = config.MergeExtraRuntimesDirs(latestApp, latestSettings.ExtraRuntimesDirs)
 			mgr.UpdateAppConfig(latestApp)
 		}
 		configs, err := config.LoadAllRunConfigs(dir)

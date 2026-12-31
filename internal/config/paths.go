@@ -185,14 +185,23 @@ func ResolveRuntimeDirShorthand(app AppConfig, engineID, raw string) string {
 				return match
 			}
 		}
-		// One subfolder deeper inside RuntimesDir (e.g. runtimes/<engine>/<name>).
+		// One subfolder deeper inside RuntimesDir and any ExtraRuntimesDirs (e.g. runtimes/<engine>/<name>).
+		containerRoots := make([]string, 0, 1+len(app.Defaults.ExtraRuntimesDirs))
 		if rDir := strings.TrimSpace(app.Defaults.RuntimesDir); rDir != "" {
-			if entries, err := os.ReadDir(rDir); err == nil {
+			containerRoots = append(containerRoots, rDir)
+		}
+		containerRoots = append(containerRoots, app.Defaults.ExtraRuntimesDirs...)
+		for _, cRoot := range containerRoots {
+			cRoot = strings.TrimSpace(cRoot)
+			if cRoot == "" {
+				continue
+			}
+			if entries, err := os.ReadDir(cRoot); err == nil {
 				for _, entry := range entries {
 					if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 						continue
 					}
-					sub := filepath.Join(rDir, entry.Name())
+					sub := filepath.Join(cRoot, entry.Name())
 					if candidate := filepath.Join(sub, wantNative); isExistingDir(candidate) {
 						return candidate
 					}
@@ -205,6 +214,56 @@ func ResolveRuntimeDirShorthand(app AppConfig, engineID, raw string) string {
 	}
 
 	return filepath.Join(roots[0], wantNative)
+}
+
+// ResolveDefaultRuntimeDir searches configured primary and extra runtime folders for an installed
+// runtime containing binaryName (or bin/<binaryName> / strata.py for Strata) when a RunConfig
+// omits runtime_dir. If none is found, it returns fallback unchanged.
+func ResolveDefaultRuntimeDir(app AppConfig, engineID, binaryName, fallback string) string {
+	eng := NormalizeEngine(engineID)
+	hasBinary := func(dir string) bool {
+		if strings.TrimSpace(dir) == "" {
+			return false
+		}
+		cands := []string{
+			filepath.Join(dir, binaryName),
+			filepath.Join(dir, "bin", binaryName),
+		}
+		if eng == EngineStrata {
+			cands = append(cands, filepath.Join(dir, "strata.py"))
+		}
+		for _, p := range cands {
+			if info, err := os.Stat(p); err == nil && !info.IsDir() {
+				return true
+			}
+		}
+		return false
+	}
+
+	if fb := strings.TrimSpace(fallback); fb != "" && hasBinary(fb) {
+		return fb
+	}
+
+	roots := runtimeSearchRoots(app, eng)
+	for _, root := range roots {
+		if hasBinary(root) {
+			return root
+		}
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+				continue
+			}
+			sub := filepath.Join(root, entry.Name())
+			if hasBinary(sub) {
+				return sub
+			}
+		}
+	}
+	return fallback
 }
 
 func runtimeSearchRoots(app AppConfig, eng string) []string {
@@ -232,6 +291,16 @@ func runtimeSearchRoots(app AppConfig, eng string) []string {
 			add(filepath.Join(rDir, eng))
 		}
 		add(rDir)
+	}
+	for _, extra := range app.Defaults.ExtraRuntimesDirs {
+		extra = strings.TrimSpace(extra)
+		if extra == "" {
+			continue
+		}
+		if eng != "" {
+			add(filepath.Join(extra, eng))
+		}
+		add(extra)
 	}
 	if eng == EngineLlamaCpp || eng == "" {
 		add(app.Defaults.RuntimeDir)
