@@ -164,3 +164,61 @@ func TestBrowseDownloadResumeAndDelete(t *testing.T) {
 		t.Fatal("expected 0 local models after deleting split set")
 	}
 }
+
+func TestMultiFolderModelLibraryListFindAndSafeDelete(t *testing.T) {
+	tmp := t.TempDir()
+	primaryDir := filepath.Join(tmp, "weights-c")
+	extraDir := filepath.Join(tmp, "weights-e")
+	outsideFile := filepath.Join(tmp, "outside.gguf")
+	if err := os.MkdirAll(primaryDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(extraDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	pModel := filepath.Join(primaryDir, "Qwen4-35B-A3B-NVFP4.basalt")
+	eModel := filepath.Join(extraDir, "Gemma-4-12B-it-F8.basalt")
+	eStarter := filepath.Join(extraDir, "qwen2.5-0.5b-instruct-q4_k_m.gguf")
+	for _, p := range []string{pModel, eModel, eStarter, outsideFile} {
+		if err := os.WriteFile(p, []byte("weights"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mgr := NewManager(func() string { return primaryDir })
+	mgr.SetExtraModelsDirsFunc(func() []string { return []string{extraDir, primaryDir} })
+
+	allDirs := mgr.AllModelsDirs()
+	if len(allDirs) != 2 {
+		t.Fatalf("expected 2 deduplicated model dirs, got %+v", allDirs)
+	}
+
+	local := mgr.ListLocal()
+	if len(local) != 3 {
+		t.Fatalf("expected 3 local models across primary+extra dirs, got %d: %+v", len(local), local)
+	}
+
+	// FindLocalFile detects files in extra library folder too.
+	foundPath, ok := mgr.FindLocalFile("jesdga/Gemma-4-Basalt", "Gemma-4-12B-it-F8.basalt")
+	if !ok || foundPath != eModel {
+		t.Fatalf("expected FindLocalFile -> %q, got ok=%v path=%q", eModel, ok, foundPath)
+	}
+	foundStarter, ok := mgr.FindLocalFile("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "qwen2.5-0.5b-instruct-q4_k_m.gguf")
+	if !ok || foundStarter != eStarter {
+		t.Fatalf("expected starter FindLocalFile -> %q, got ok=%v path=%q", eStarter, ok, foundStarter)
+	}
+
+	// Reject deleting a file outside configured model folders.
+	if err := mgr.DeleteLocalByPath("", outsideFile); err == nil {
+		t.Fatal("expected error deleting file outside configured library folders")
+	}
+
+	// Allow deleting a file inside an extra library folder by full path.
+	if err := mgr.DeleteLocalByPath("Gemma-4-12B-it-F8.basalt", eModel); err != nil {
+		t.Fatalf("DeleteLocalByPath extra folder: %v", err)
+	}
+	if _, err := os.Stat(eModel); !os.IsNotExist(err) {
+		t.Fatalf("expected %q removed, err=%v", eModel, err)
+	}
+}

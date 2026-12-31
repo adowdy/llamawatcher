@@ -707,6 +707,19 @@
       border-radius: 7px;
       flex-wrap: wrap;
     }
+    .in-library-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #86efac;
+      background: rgba(20, 83, 45, 0.34);
+      border: 1px solid rgba(34, 197, 94, 0.5);
+      white-space: nowrap;
+    }
     .inline-help-link {
       background: none;
       border: none;
@@ -1593,7 +1606,7 @@
               </div>
             </div>
             <div class="form-field">
-              <label for="setModelsDir">Models Directory (GGUF weights)</label>
+              <label for="setModelsDir">Primary Models Directory (new downloads go here)</label>
               <div class="input-action-row">
                 <input id="setModelsDir" type="text" style="font-family:var(--mono);" />
                 <button id="btnOpenModelsDir" type="button" class="small">Open</button>
@@ -1605,6 +1618,17 @@
                 <input id="setSuitesDir" type="text" style="font-family:var(--mono);" />
                 <button id="btnOpenSuitesDir" type="button" class="small">Open</button>
               </div>
+            </div>
+          </div>
+          <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+            <div>
+              <label for="setNewExtraModelDir" style="font-size:12px;color:var(--muted);display:block;margin-bottom:2px;">Additional Model Library Folders (scanned for existing weights across drives)</label>
+              <div class="status-meta" style="white-space:normal;">Recommended configs and quick smoke-test models check every configured folder so existing local weights are detected as <strong>✓ In Library</strong> instead of re-downloading.</div>
+            </div>
+            <div id="extraModelsDirsList" style="display:flex;flex-direction:column;gap:6px;"></div>
+            <div class="input-action-row">
+              <input id="setNewExtraModelDir" type="text" placeholder="e.g. E:\weights or /mnt/models" style="font-family:var(--mono);" />
+              <button id="btnAddExtraModelDir" type="button" class="small primary">Add Folder</button>
             </div>
           </div>
         </div>
@@ -1914,7 +1938,9 @@
                       Smallest broadly used GGUF test model · <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">Hugging Face ↗</a>
                     </div>
                   </div>
-                  <button type="button" class="small primary" data-starter-repo="Qwen/Qwen2.5-0.5B-Instruct-GGUF" data-starter-file="qwen2.5-0.5b-instruct-q4_k_m.gguf">Download</button>
+                  <div class="asset-actions" data-starter-slot data-repo="Qwen/Qwen2.5-0.5B-Instruct-GGUF" data-file="qwen2.5-0.5b-instruct-q4_k_m.gguf" data-engine="llama.cpp">
+                    <button type="button" class="small primary" data-starter-dl data-starter-repo="Qwen/Qwen2.5-0.5B-Instruct-GGUF" data-starter-file="qwen2.5-0.5b-instruct-q4_k_m.gguf">Download</button>
+                  </div>
                 </div>
 
                 <div class="starter-model-row">
@@ -1929,7 +1955,9 @@
                       Smallest published Basalt pack for engine tests · <a href="https://huggingface.co/jesdga/Gemma-4-Basalt" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">Hugging Face ↗</a>
                     </div>
                   </div>
-                  <button type="button" class="small primary" data-starter-repo="jesdga/Gemma-4-Basalt" data-starter-file="Gemma-4-12B-it-F8.basalt">Download</button>
+                  <div class="asset-actions" data-starter-slot data-repo="jesdga/Gemma-4-Basalt" data-file="Gemma-4-12B-it-F8.basalt" data-engine="basalt">
+                    <button type="button" class="small primary" data-starter-dl data-starter-repo="jesdga/Gemma-4-Basalt" data-starter-file="Gemma-4-12B-it-F8.basalt">Download</button>
+                  </div>
                 </div>
               </div>
 
@@ -2360,7 +2388,10 @@
               <div style="font-weight:600;font-size:13px;">2. Download Small Starter Chat Model</div>
               <div id="wizModelState" class="status-meta">Qwen/Qwen2.5-0.5B-Instruct-GGUF (Q4_K_M)</div>
             </div>
-            <button id="btnWizPullModel" type="button" class="small primary">Download Starter</button>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span id="wizStarterInLibrary" class="in-library-pill" style="display:none;">✓ In Library</span>
+              <button id="btnWizPullModel" type="button" class="small primary">Download Starter</button>
+            </div>
           </div>
         </div>
         <div id="wizProgressText" class="status-meta" style="color:var(--accent);display:none;"></div>
@@ -2442,6 +2473,9 @@
       runtimeJob: null,
       runtimePollTimer: null,
       hfListing: null,
+      modelsDir: '',
+      extraModelsDirs: [],
+      starterModels: [],
       localModels: [],
       modelDlJob: null,
       modelPollTimer: null,
@@ -5038,6 +5072,9 @@ tasks:
         el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
         if (el('setStrataRuntimeDir')) el('setStrataRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.strata) || '';
         el('setModelsDir').value = s.models_dir || '';
+        state.modelsDir = s.models_dir || '';
+        state.extraModelsDirs = Array.isArray(s.extra_models_dirs) ? s.extra_models_dirs.slice() : [];
+        renderExtraModelsDirsList();
         el('setSuitesDir').value = s.suites_dir || '';
         if (el('setDefaultEngineHost')) el('setDefaultEngineHost').value = s.default_engine_host || '';
         if (el('setDefaultEnginePort')) el('setDefaultEnginePort').value = s.default_engine_port ? String(s.default_engine_port) : '';
@@ -5090,8 +5127,78 @@ tasks:
 
     el('btnSaveStartup').onclick = () => saveStartupSettings();
 
+    function renderExtraModelsDirsList() {
+      const container = el('extraModelsDirsList');
+      if (!container) return;
+      const dirs = state.extraModelsDirs || [];
+      if (dirs.length === 0) {
+        container.innerHTML = '<div class="status-meta">No additional model folders configured yet.</div>';
+        return;
+      }
+      container.innerHTML = '';
+      for (const dir of dirs) {
+        const row = document.createElement('div');
+        row.className = 'input-action-row';
+        row.innerHTML = `
+          <input type="text" value="${escapeHtml(dir)}" readonly style="font-family:var(--mono);opacity:0.92;" title="${escapeHtml(dir)}" />
+          <button type="button" class="small" data-open-extra>Open</button>
+          <button type="button" class="small danger" data-remove-extra>Remove</button>
+        `;
+        row.querySelector('[data-open-extra]').onclick = () => openWorkspaceFolder('extra_model', dir);
+        row.querySelector('[data-remove-extra]').onclick = async () => {
+          const next = (state.extraModelsDirs || []).filter((d) => d.toLowerCase() !== dir.toLowerCase());
+          await persistExtraModelsDirs(next);
+        };
+        container.appendChild(row);
+      }
+    }
+
+    async function persistExtraModelsDirs(nextDirs) {
+      try {
+        const data = await api('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({ extra_models_dirs: nextDirs }),
+        });
+        const s = data.settings || {};
+        state.modelsDir = s.models_dir || state.modelsDir;
+        state.extraModelsDirs = Array.isArray(s.extra_models_dirs) ? s.extra_models_dirs.slice() : [];
+        renderExtraModelsDirsList();
+        await loadModelsState();
+        if (recUiState.data) loadRecommendations(true);
+        showToast('Model library folders updated');
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    if (el('btnAddExtraModelDir')) {
+      el('btnAddExtraModelDir').onclick = async () => {
+        const input = el('setNewExtraModelDir');
+        const val = (input?.value || '').trim();
+        if (!val) return;
+        const next = (state.extraModelsDirs || []).slice();
+        if (!next.some((d) => d.toLowerCase() === val.toLowerCase())) {
+          next.push(val);
+        }
+        input.value = '';
+        await persistExtraModelsDirs(next);
+      };
+    }
+    if (el('setNewExtraModelDir')) {
+      el('setNewExtraModelDir').addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          el('btnAddExtraModelDir')?.click();
+        }
+      });
+    }
+
     async function saveWorkspaceSettings(resetPaths = false) {
       try {
+        const pendingExtra = (el('setNewExtraModelDir')?.value || '').trim();
+        const extraDirs = (state.extraModelsDirs || []).slice();
+        if (!resetPaths && pendingExtra && !extraDirs.some((d) => d.toLowerCase() === pendingExtra.toLowerCase())) {
+          extraDirs.push(pendingExtra);
+          if (el('setNewExtraModelDir')) el('setNewExtraModelDir').value = '';
+        }
         const payload = resetPaths ? { reset_paths: true } : {
           configs_dir: el('setConfigsDir').value.trim(),
           runtimes_dir: el('setRuntimesDir').value.trim(),
@@ -5100,6 +5207,7 @@ tasks:
             strata: el('setStrataRuntimeDir') ? el('setStrataRuntimeDir').value.trim() : '',
           },
           models_dir: el('setModelsDir').value.trim(),
+          extra_models_dirs: extraDirs,
           suites_dir: el('setSuitesDir').value.trim(),
         };
         const data = await api('/api/settings', {
@@ -5112,19 +5220,24 @@ tasks:
         el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
         if (el('setStrataRuntimeDir')) el('setStrataRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.strata) || '';
         el('setModelsDir').value = s.models_dir || '';
+        state.modelsDir = s.models_dir || '';
+        state.extraModelsDirs = Array.isArray(s.extra_models_dirs) ? s.extra_models_dirs.slice() : [];
+        renderExtraModelsDirsList();
         el('setSuitesDir').value = s.suites_dir || '';
         state.runtimeSchemas = {};
         await loadConfigs(false);
         await loadRuntimesState(true);
+        await loadModelsState();
+        if (recUiState.data) loadRecommendations(true);
         showToast('Workspace settings saved');
       } catch (e) { showToast(e.message, true); }
     }
 
-    async function openWorkspaceFolder(kind) {
+    async function openWorkspaceFolder(kind, id = '') {
       try {
         await api('/api/settings/open-folder', {
           method: 'POST',
-          body: JSON.stringify({ kind }),
+          body: JSON.stringify(id ? { kind, id } : { kind }),
         });
       } catch (e) { showToast(e.message, true); }
     }
@@ -5342,7 +5455,7 @@ tasks:
       if (el('btnPullRuntime')) el('btnPullRuntime').disabled = running;
       if (el('btnCancelRuntime')) el('btnCancelRuntime').style.display = running ? 'inline-block' : 'none';
 
-      document.querySelectorAll('[data-starter-repo]').forEach((btn) => {
+      document.querySelectorAll('button[data-starter-dl]').forEach((btn) => {
         btn.disabled = running;
       });
       if (wrap) {
@@ -5459,7 +5572,7 @@ tasks:
       if (el('modelDlDot')) el('modelDlDot').style.display = running ? 'inline-block' : 'none';
       const wrap = el('hfProgressWrap');
       const errBox = el('hfErrorBox');
-      document.querySelectorAll('[data-starter-repo]').forEach((btn) => {
+      document.querySelectorAll('button[data-starter-dl]').forEach((btn) => {
         btn.disabled = running;
       });
       if (wrap) {
@@ -5500,12 +5613,15 @@ tasks:
         const quantPill = m.quant ? `<span class="pill">${escapeHtml(m.quant)}</span>` : '';
         const shardPill = m.shard_count > 1 ? `<span class="pill">${m.shard_count} shards</span>` : '';
         const mmPill = m.paired_mmproj ? `<span class="pill">+mmproj</span>` : '';
+        const libPill = (m.library_dir && state.modelsDir && m.library_dir.toLowerCase() !== state.modelsDir.toLowerCase())
+          ? `<span class="pill" title="Library folder: ${escapeHtml(m.library_dir)}">${escapeHtml(elideMiddlePath(m.library_dir, 24))}</span>`
+          : '';
         row.innerHTML = `
           <div class="asset-info">
             <div class="asset-title-row">
               <span>${escapeHtml(m.name)}</span>
               <span class="pill engine-badge">${escapeHtml(engLabel)}</span>
-              ${quantPill}${shardPill}${mmPill}
+              ${quantPill}${shardPill}${mmPill}${libPill}
               <span class="status-meta">${formatBytes(m.size_bytes)}</span>
             </div>
             <div class="asset-path" title="${escapeHtml(m.path)}">${escapeHtml(elideMiddlePath(m.path, 54))}</div>
@@ -5539,37 +5655,18 @@ tasks:
         row.querySelector('[data-delmdl]').onclick = async () => {
           if (!confirm(`Delete model "${m.name}" from disk?`)) return;
           try {
-            await api('/api/models', { method: 'DELETE', body: JSON.stringify({ rel_path: m.rel_path }) });
+            await api('/api/models', { method: 'DELETE', body: JSON.stringify({ rel_path: m.rel_path, path: m.path }) });
             showToast(`Deleted ${m.name}`);
             await loadModelsState();
+            if (recUiState.data) loadRecommendations(true);
           } catch (e) { showToast(e.message, true); }
         };
         list.appendChild(row);
       }
     }
 
-    async function loadModelsState() {
-      try {
-        const prevStatus = state.modelDlJob ? state.modelDlJob.status : '';
-        const data = await api('/api/models');
-        state.localModels = data.local || [];
-        state.modelDlJob = data.job || null;
-        if (el('modelsRootMeta')) {
-          el('modelsRootMeta').textContent = elideMiddlePath(data.models_dir || '', 54);
-          el('modelsRootMeta').title = data.models_dir || '';
-        }
-        renderLocalModels();
-        renderModelDownloadJob();
-        if (state.modelDlJob && state.modelDlJob.status === 'running') {
-          clearTimeout(state.modelPollTimer);
-          state.modelPollTimer = setTimeout(() => loadModelsState(), 600);
-        } else if (prevStatus === 'running' && state.modelDlJob && state.modelDlJob.status === 'completed') {
-          showToast('Model download complete');
-        }
-      } catch (_) {}
-    }
-
-    document.querySelectorAll('[data-starter-repo]').forEach((btn) => {
+    function wireStarterDownloadButton(btn) {
+      if (!btn) return;
       btn.onclick = async () => {
         const repo = btn.dataset.starterRepo || '';
         const file = btn.dataset.starterFile || '';
@@ -5579,7 +5676,7 @@ tasks:
         try {
           const job = await api('/api/models/download', {
             method: 'POST',
-            body: JSON.stringify({ repo, files: [file] }),
+            body: JSON.stringify({ repo, files: [file], reject_if_in_library: true }),
           });
           state.modelDlJob = job;
           renderModelDownloadJob();
@@ -5592,7 +5689,84 @@ tasks:
           }
         }
       };
-    });
+    }
+
+    function renderStarterModelsStatus() {
+      const running = !!(state.modelDlJob && state.modelDlJob.status === 'running');
+      const byKey = new Map();
+      for (const sm of (state.starterModels || [])) {
+        byKey.set(`${(sm.repo || '').toLowerCase()}::${(sm.file || '').toLowerCase()}`, sm);
+      }
+      const localByBase = new Map();
+      for (const lm of (state.localModels || [])) {
+        const base = (lm.name || '').toLowerCase();
+        if (base && !localByBase.has(base)) localByBase.set(base, lm);
+      }
+
+      document.querySelectorAll('[data-starter-slot]').forEach((slot) => {
+        const repo = slot.dataset.repo || '';
+        const file = slot.dataset.file || '';
+        const engine = slot.dataset.engine || 'llama.cpp';
+        const match = byKey.get(`${repo.toLowerCase()}::${file.toLowerCase()}`);
+        const localFallback = localByBase.get(file.toLowerCase());
+        const inLibrary = !!(match?.in_library || localFallback);
+        const localPath = match?.local_path || localFallback?.path || '';
+
+        if (inLibrary) {
+          slot.innerHTML = `
+            <span class="in-library-pill" title="Found in local library: ${escapeHtml(localPath)}">✓ In Library</span>
+            <button type="button" class="small primary" data-starter-mkcfg>Create Config</button>
+          `;
+          slot.querySelector('[data-starter-mkcfg]').onclick = async () => {
+            try {
+              const view = await api('/api/models/create-config', {
+                method: 'POST',
+                body: JSON.stringify({ model_path: localPath, engine }),
+              });
+              await loadConfigs(false);
+              selectConfig(view.config.id);
+              switchTab('config');
+              showToast(`Created config ${view.config.file_name}`);
+            } catch (e) { showToast(e.message, true); }
+          };
+        } else {
+          slot.innerHTML = `<button type="button" class="small primary" data-starter-dl data-starter-repo="${escapeHtml(repo)}" data-starter-file="${escapeHtml(file)}"${running ? ' disabled' : ''}>Download</button>`;
+          wireStarterDownloadButton(slot.querySelector('button[data-starter-dl]'));
+        }
+      });
+    }
+
+    async function loadModelsState() {
+      try {
+        const prevStatus = state.modelDlJob ? state.modelDlJob.status : '';
+        const data = await api('/api/models');
+        state.modelsDir = data.models_dir || '';
+        state.extraModelsDirs = Array.isArray(data.extra_models_dirs) ? data.extra_models_dirs : [];
+        state.starterModels = Array.isArray(data.starter_models) ? data.starter_models : [];
+        state.localModels = data.local || [];
+        state.modelDlJob = data.job || null;
+        if (el('modelsRootMeta')) {
+          const extrasCount = state.extraModelsDirs.length;
+          const baseText = elideMiddlePath(data.models_dir || '', 44);
+          el('modelsRootMeta').textContent = extrasCount > 0 ? `${baseText} (+${extrasCount} extra folder${extrasCount === 1 ? '' : 's'})` : baseText;
+          el('modelsRootMeta').title = (data.all_models_dirs && data.all_models_dirs.length > 0)
+            ? `Scanned model folders:\n${data.all_models_dirs.join('\n')}`
+            : (data.models_dir || '');
+        }
+        renderLocalModels();
+        renderStarterModelsStatus();
+        renderModelDownloadJob();
+        if (state.modelDlJob && state.modelDlJob.status === 'running') {
+          clearTimeout(state.modelPollTimer);
+          state.modelPollTimer = setTimeout(() => loadModelsState(), 600);
+        } else if (prevStatus === 'running' && state.modelDlJob && state.modelDlJob.status === 'completed') {
+          showToast('Model download complete');
+          if (recUiState.data) loadRecommendations(true);
+        }
+      } catch (_) {}
+    }
+
+    document.querySelectorAll('button[data-starter-dl]').forEach((btn) => wireStarterDownloadButton(btn));
     if (el('btnOpenFormatsModal')) {
       el('btnOpenFormatsModal').onclick = () => el('modelFormatsModal')?.classList.add('open');
     }
@@ -5667,11 +5841,17 @@ tasks:
       }
       const btnText = pairComp
         ? (cur.already_downloaded
-            ? 'Create Pair Config (Both Ready ✓)'
+            ? 'Create Pair Config'
             : (missingPairBytes > 0 ? `Download Missing (${formatBytes(missingPairBytes)}) & Create Pair` : 'Create Pair Config'))
         : (cur.already_downloaded
-            ? 'Create Config (Local Ready ✓)'
+            ? 'Create Config'
             : (cur.engine === 'strata' && cur.quant?.strata_family ? 'Create Config (Strata Auto-Pack)' : `Download (${formatBytes(cur.quant?.total_size_bytes || 0)}) & Create Config`));
+      const inLibraryTip = pairComp
+        ? `Planner: ${cur.local_model_path || ''}\nSubagent: ${pairComp.local_model_path || ''}`
+        : `Found in library: ${cur.local_model_path || ''}`;
+      const actionClusterHtml = cur.already_downloaded
+        ? `<div class="asset-actions"><span class="in-library-pill" title="${escapeHtml(inLibraryTip)}">✓ In Library</span><button type="button" class="small primary" data-rec-create data-model-id="${escapeHtml(cur.model_id)}" data-quant-id="${escapeHtml(cur.quant?.id || '')}" data-engine="${escapeHtml(cur.engine)}" data-variant="${escapeHtml(cur.variant)}" data-already="1">${btnText}</button></div>`
+        : `<button type="button" class="small primary" data-rec-create data-model-id="${escapeHtml(cur.model_id)}" data-quant-id="${escapeHtml(cur.quant?.id || '')}" data-engine="${escapeHtml(cur.engine)}" data-variant="${escapeHtml(cur.variant)}" data-already="0">${btnText}</button>`;
       const offloadBadge = mem.uses_ram_offload ? `<span class="pill" title="Streams overflow/PLE tensors via system RAM">RAM +${(mem.est_ram_mib / 1024).toFixed(1)} GiB</span>` : '';
       const subagentBadge = cur.slot === 'subagent'
         ? `<span class="pill" style="color:#c4b5fd;border-color:rgba(167,139,250,0.45);background:rgba(46,16,101,0.32);">Cloud-Paired · Full GPU 32K</span>`
@@ -5693,7 +5873,7 @@ tasks:
             ${renderEngineBadge(cur.engine, true)}
             <span class="pill">${escapeHtml(cur.quant?.id || '')}</span>
             <span class="pill">${Math.round((cur.context_size || 0) / 1024)}K ctx</span>
-            ${plannerLocal ? '<span class="pill" style="color:#86efac;border-color:rgba(34,197,94,0.45);">In Library ✓</span>' : ''}
+            ${plannerLocal ? `<span class="in-library-pill" title="${escapeHtml(cur.local_model_path || '')}">✓ In Library</span>` : '<span class="pill warn">Needs Download</span>'}
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <span class="pill" style="color:#c4b5fd;">subagent</span>
@@ -5701,7 +5881,7 @@ tasks:
             ${renderEngineBadge(pairComp.engine, true)}
             <span class="pill">${escapeHtml(pairComp.quant?.id || '')}</span>
             <span class="pill">${Math.round((pairComp.context_size || 0) / 1024)}K ctx</span>
-            ${subLocal ? '<span class="pill" style="color:#86efac;border-color:rgba(34,197,94,0.45);">In Library ✓</span>' : ''}
+            ${subLocal ? `<span class="in-library-pill" title="${escapeHtml(pairComp.local_model_path || '')}">✓ In Library</span>` : '<span class="pill warn">Needs Download</span>'}
           </div>
         </div>
       ` : '';
@@ -5720,7 +5900,7 @@ tasks:
               ${estBadge}
             </div>
           </div>
-          <button type="button" class="small primary" data-rec-create data-model-id="${escapeHtml(cur.model_id)}" data-quant-id="${escapeHtml(cur.quant?.id || '')}" data-engine="${escapeHtml(cur.engine)}" data-variant="${escapeHtml(cur.variant)}" data-already="${cur.already_downloaded ? '1' : '0'}">${btnText}</button>
+          ${actionClusterHtml}
         </div>
         ${pairDetailHtml}
         ${altToggleHtml}
@@ -6162,7 +6342,30 @@ tasks:
         const hw = onboardingState.hardware || {};
         el('wizHwNote').textContent = `Detected hardware: ${hw.primary_gpu || hw.primary_vendor || 'CPU'} (${hw.os || ''}/${hw.arch || ''}${hw.cuda_version ? ', CUDA ' + hw.cuda_version : ''})`;
         el('wizRuntimeState').textContent = onboardingState.has_runtimes ? 'Runtime already installed ✓' : 'No runtime installed yet';
-        el('wizModelState').textContent = onboardingState.has_models ? 'Local model(s) detected ✓' : (onboardingState.starter_model?.name || 'Starter GGUF');
+        const starterInLib = !!(onboardingState.starter_model && onboardingState.starter_model.in_library);
+        const starterPath = onboardingState.starter_model?.local_path || '';
+        if (starterInLib) {
+          el('wizModelState').textContent = `Already in library: ${elideMiddlePath(starterPath, 54)}`;
+          el('wizModelState').title = starterPath;
+          if (el('wizStarterInLibrary')) {
+            el('wizStarterInLibrary').style.display = 'inline-flex';
+            el('wizStarterInLibrary').title = `Found in local library: ${starterPath}`;
+          }
+          if (el('btnWizPullModel')) {
+            el('btnWizPullModel').style.display = 'none';
+            el('btnWizPullModel').disabled = true;
+          }
+        } else {
+          el('wizModelState').textContent = onboardingState.has_models
+            ? 'Local model(s) detected ✓ (optional starter not yet downloaded)'
+            : (onboardingState.starter_model?.name || 'Starter GGUF');
+          el('wizModelState').title = '';
+          if (el('wizStarterInLibrary')) el('wizStarterInLibrary').style.display = 'none';
+          if (el('btnWizPullModel')) {
+            el('btnWizPullModel').style.display = '';
+            el('btnWizPullModel').disabled = false;
+          }
+        }
       } catch (_) {}
     }
 
@@ -6257,10 +6460,13 @@ tasks:
         el('wizError').style.display = 'none';
         const prog = el('wizProgressText');
         const starter = onboardingState?.starter_model || { repo: 'Qwen/Qwen2.5-0.5B-Instruct-GGUF', file: 'qwen2.5-0.5b-instruct-q4_k_m.gguf' };
+        if (starter.in_library) {
+          return;
+        }
         try {
           await api('/api/models/download', {
             method: 'POST',
-            body: JSON.stringify({ repo: starter.repo, files: [starter.file] }),
+            body: JSON.stringify({ repo: starter.repo, files: [starter.file], reject_if_in_library: true }),
           });
           prog.style.display = 'block';
           const poll = setInterval(async () => {

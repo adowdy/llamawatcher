@@ -30,12 +30,13 @@ type HFRepoListing struct {
 	FetchedAt   time.Time      `json:"fetched_at"`
 }
 
-// LocalModel describes a downloaded model file (or grouped split-GGUF set) in settings.ModelsDir.
+// LocalModel describes a downloaded model file (or grouped split-GGUF set) in any configured model library folder.
 type LocalModel struct {
 	RelPath      string    `json:"rel_path"`
 	Path         string    `json:"path"`
+	LibraryDir   string    `json:"library_dir,omitempty"`
 	Name         string    `json:"name"`
-	Engine       string    `json:"engine"` // llama.cpp | basalt
+	Engine       string    `json:"engine"` // llama.cpp | basalt | strata
 	Quant        string    `json:"quant,omitempty"`
 	SizeBytes    int64     `json:"size_bytes"`
 	ShardCount   int       `json:"shard_count"`

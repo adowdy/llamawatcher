@@ -9,7 +9,8 @@ import (
 // ResolveModelPath resolves a run config model or mmproj path.
 // Absolute paths and already-valid relative paths are returned unchanged.
 // Shorthand filenames or relative paths (e.g. "Qwen4-35B-A3B-NVFP4.basalt") are searched inside
-// app.Defaults.ModelsDir (directly and up to 3 subdirectories deep for repo folders like org__model/).
+// app.Defaults.ModelsDir and all app.Defaults.ExtraModelsDirs (directly and up to 3 subdirectories
+// deep for repo folders like org__model/).
 func ResolveModelPath(app AppConfig, raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -22,15 +23,17 @@ func ResolveModelPath(app AppConfig, raw string) string {
 		return trimmed
 	}
 
-	modelsDir := strings.TrimSpace(app.Defaults.ModelsDir)
-	if modelsDir == "" {
+	roots := modelSearchRoots(app)
+	if len(roots) == 0 {
 		return trimmed
 	}
 
 	wantNative := filepath.FromSlash(trimmed)
-	direct := filepath.Join(modelsDir, wantNative)
-	if info, err := os.Stat(direct); err == nil && !info.IsDir() {
-		return direct
+	for _, root := range roots {
+		direct := filepath.Join(root, wantNative)
+		if info, err := os.Stat(direct); err == nil && !info.IsDir() {
+			return direct
+		}
 	}
 
 	wantSlash := filepath.ToSlash(trimmed)
@@ -103,14 +106,39 @@ func ResolveModelPath(app AppConfig, raw string) string {
 		}
 	}
 
-	walk(modelsDir, "", 0)
-	if exactMatch != "" {
-		return exactMatch
+	for _, root := range roots {
+		walk(root, "", 0)
+		if exactMatch != "" {
+			return exactMatch
+		}
 	}
 	if foldMatch != "" {
 		return foldMatch
 	}
-	return direct
+	return filepath.Join(roots[0], wantNative)
+}
+
+func modelSearchRoots(app AppConfig) []string {
+	var roots []string
+	seen := make(map[string]struct{})
+	add := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			return
+		}
+		clean := filepath.Clean(dir)
+		key := strings.ToLower(clean)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		roots = append(roots, clean)
+	}
+	add(app.Defaults.ModelsDir)
+	for _, extra := range app.Defaults.ExtraModelsDirs {
+		add(extra)
+	}
+	return roots
 }
 
 // ResolveRuntimeDirShorthand resolves a run config runtime_dir value.

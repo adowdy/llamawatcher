@@ -1465,3 +1465,129 @@ func TestUnifiedRecommendationsUIHasNoEngineTabs(t *testing.T) {
 		t.Fatalf("expected pair config with companion preview, got: %s", pairRec.Body.String())
 	}
 }
+
+func TestMultiFolderModelLibraryAndStarterInLibraryAPIs(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	h := srv.Handler()
+
+	primaryDir := filepath.Join(base, "weights-primary")
+	extraDir := filepath.Join(base, "weights-extra")
+	if err := os.MkdirAll(primaryDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(extraDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Place Glimmer NVFP4 + both Quick Smoke-Test models across primary and extra folders.
+	glimmerPath := filepath.Join(extraDir, "Muse-Glimmer-1.5-30B-NVFP4.basalt")
+	e4bPath := filepath.Join(extraDir, "gemma-4-E4B-it-UD-Q4_K_XL.gguf")
+	smokeQwen := filepath.Join(extraDir, "qwen2.5-0.5b-instruct-q4_k_m.gguf")
+	smokeGemma := filepath.Join(primaryDir, "Gemma-4-12B-it-F8.basalt")
+	for _, p := range []string{glimmerPath, e4bPath, smokeQwen, smokeGemma} {
+		if err := os.WriteFile(p, []byte("weights"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Configure primary + extra_models_dirs via PUT /api/settings.
+	putSet := doJSONReq(t, h, http.MethodPut, "/api/settings", map[string]any{
+		"models_dir":        primaryDir,
+		"extra_models_dirs": []string{extraDir},
+	})
+	if putSet.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings status=%d body=%s", putSet.Code, putSet.Body.String())
+	}
+
+	// 2. GET /api/models scans both folders and marks both Quick Smoke-Test models as in_library=true.
+	mdlRec := doJSONReq(t, h, http.MethodGet, "/api/models", nil)
+	if mdlRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/models status=%d body=%s", mdlRec.Code, mdlRec.Body.String())
+	}
+	var mdlPayload struct {
+		ExtraModelsDirs []string `json:"extra_models_dirs"`
+		Local           []struct {
+			Name       string `json:"name"`
+			Path       string `json:"path"`
+			LibraryDir string `json:"library_dir"`
+		} `json:"local"`
+		StarterModels []struct {
+			File      string `json:"file"`
+			InLibrary bool   `json:"in_library"`
+			LocalPath string `json:"local_path"`
+		} `json:"starter_models"`
+	}
+	if err := json.Unmarshal(mdlRec.Body.Bytes(), &mdlPayload); err != nil {
+		t.Fatalf("decode /api/models: %v", err)
+	}
+	if len(mdlPayload.ExtraModelsDirs) != 1 || len(mdlPayload.Local) != 4 {
+		t.Fatalf("expected 1 extra dir and 4 local models across folders, got dirs=%v count=%d", mdlPayload.ExtraModelsDirs, len(mdlPayload.Local))
+	}
+	if len(mdlPayload.StarterModels) < 2 {
+		t.Fatalf("expected >=2 starter_models entries, got %+v", mdlPayload.StarterModels)
+	}
+	for _, sm := range mdlPayload.StarterModels {
+		if !sm.InLibrary || sm.LocalPath == "" {
+			t.Fatalf("expected starter model %q in_library=true across multi-folder library, got %+v", sm.File, sm)
+		}
+	}
+
+	// 3. POST /api/models/download with reject_if_in_library=true returns 409 Conflict for an existing model.
+	dlRec := doJSONReq(t, h, http.MethodPost, "/api/models/download", map[string]any{
+		"repo":                 "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+		"files":                []string{"qwen2.5-0.5b-instruct-q4_k_m.gguf"},
+		"reject_if_in_library": true,
+	})
+	if dlRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict for already-in-library starter download, got %d: %s", dlRec.Code, dlRec.Body.String())
+	}
+
+	// 4. GET /api/onboarding/status marks starter_model.in_library=true.
+	obRec := doJSONReq(t, h, http.MethodGet, "/api/onboarding/status", nil)
+	if obRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/onboarding/status status=%d", obRec.Code)
+	}
+	if !strings.Contains(obRec.Body.String(), `"in_library":true`) {
+		t.Fatalf("expected starter_model.in_library=true in /api/onboarding/status, got: %s", obRec.Body.String())
+	}
+
+	// 5. GET /api/recommendations?preset=win-32gb-5090 detects weights from extraDir as already_downloaded=true.
+	recRes := doJSONReq(t, h, http.MethodGet, "/api/recommendations?preset=win-32gb-5090", nil)
+	if recRes.Code != http.StatusOK {
+		t.Fatalf("GET /api/recommendations status=%d body=%s", recRes.Code, recRes.Body.String())
+	}
+	var recPayload struct {
+		Result struct {
+			Recommendations []struct {
+				Slot              string `json:"slot"`
+				AlreadyDownloaded bool   `json:"already_downloaded"`
+				LocalModelPath    string `json:"local_model_path"`
+			} `json:"recommendations"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(recRes.Body.Bytes(), &recPayload); err != nil {
+		t.Fatalf("decode /api/recommendations: %v", err)
+	}
+	checkedPair := false
+	for _, r := range recPayload.Result.Recommendations {
+		if r.Slot == "intelligence" || r.Slot == "pair" {
+			if !r.AlreadyDownloaded || r.LocalModelPath != glimmerPath {
+				t.Fatalf("expected slot %s already_downloaded=true with path %q, got %+v", r.Slot, glimmerPath, r)
+			}
+			if r.Slot == "pair" {
+				checkedPair = true
+			}
+		}
+	}
+	if !checkedPair {
+		t.Fatal("expected pair slot in win-32gb-5090 recommendations")
+	}
+
+	// 6. UI contains multi-folder Settings input and In Library indicator elements.
+	idx := doJSONReq(t, h, http.MethodGet, "/", nil).Body.String()
+	for _, needle := range []string{"extraModelsDirsList", "btnAddExtraModelDir", "in-library-pill", "wizStarterInLibrary", "data-starter-slot"} {
+		if !strings.Contains(idx, needle) {
+			t.Fatalf("expected %q in index.html", needle)
+		}
+	}
+}
