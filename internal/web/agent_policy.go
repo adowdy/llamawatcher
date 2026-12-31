@@ -68,6 +68,7 @@ func isAllowedForRole(p auth.Principal, method, path string) bool {
 			"/api/status",
 			"/api/system",
 			"/api/gpus",
+			"/api/hardware/profile",
 			"/api/engines",
 			"/api/runtimes",
 			"/api/models",
