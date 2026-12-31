@@ -1,0 +1,25 @@
+# Universal "Hello World" starter config — runs on virtually any PC (CPU-only or GPU).
+# Model: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF (~491 MB)
+# Open http://127.0.0.1:8080 in your browser once Ready to test local chat!
+engine: llama.cpp
+name: Hello World (Qwen2.5 0.5B)
+description: Tiny universal starter config (~491 MB) that runs on any PC to verify your engine and test browser chat before sizing up.
+runtime_dir: ""
+binary: ""
+
+priority: below_normal
+auto_restart: false
+
+host: 127.0.0.1
+port: 8080
+model: qwen2.5-0.5b-instruct-q4_k_m.gguf
+
+args:
+  ctx-size: 4096
+  n-gpu-layers: 99
+  parallel: 1
+  flash-attn: on
+  jinja: true
+  timeout: 120
+
+extra_args: []
