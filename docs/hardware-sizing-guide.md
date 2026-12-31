@@ -70,7 +70,10 @@ All measurements below were captured directly on **GPU 0 (`NVIDIA GeForce RTX 50
 | **12 GB** | `llama.cpp` | Gemma-4-12B `UD-Q4_K_XL` | 64K / `q8_0` | **8.44 GiB** | 46.5 / 33.2 | **50.0** (48K pass) | — | 136.4 t/s |
 | **16 GB (64K)** | `llama.cpp` | Gemma-4-26B-A4B `UD-IQ4_XS` | 64K / `q8_0` | **14.49 GiB** | 18.5 / 9.7 | **50.0** (48K pass) | — | 209.7 t/s |
 | **16 GB (32K Alt)** | `llama.cpp` | **Qwen3.8-27B `UD-IQ4_XS`** | 32K / `q4_0` | **14.02 GiB** | **80.0 / 60.4** | **0.0** (`CONTEXT_LIMIT`) | — | 92.3 t/s |
+| **12–16 GB Sweet Spot** | `llama.cpp` | **Muse-Glimmer-1.5-30B `GSQ-RCO IQ3_XXS`** | 64K / 128K (`q8_0`) | **10.83 GiB** (64K) | **100.0 / 87.3** | **100.0** (48K + 112K!) | **100.0** | 107.1 t/s |
+| **16 GB + DFlash-2** | `llama.cpp` | **Muse-Glimmer-1.5-30B `IQ3_XXS` + `DFlash-2`** | 128K / `q8_0` | **13.86 GiB** | **100.0 / 95.1** | **100.0** (48K + 112K!) | **100.0** | **326.0 t/s** |
 | **16 GB Blackwell** | `basalt` | **Gemma-4-12B-it `F8`** | 64K / `fp8` | **13.93 GiB** | **67.0 / 50.4** | **50.0** (48K pass) | — | 351.9 t/s |
+| **24 GB Blackwell Dense** | `basalt` | **Muse-Glimmer-1.5-30B `NVFP4`** *(DFlash-2)* | 128K / `int8` | **18.51 GiB** | **100.0 / 89.7** | **100.0** (48K + 112K!) | **100.0** | **598.7–672.7 t/s** |
 | **24 GB** | `basalt` | **Gemma-4-26B-A4B `NVFP4-F8`** | 128K / `fp8` | **17.31 GiB** | **82.0 / 62.8** | **90.0** (48K + 112K!) | — | 562.6 t/s |
 | **24 GB** | `llama.cpp` | **Qwen3.8-27B `UD-Q5_K_M`** | 64K / `q8_0` | **20.63 GiB** | **80.0 / 55.1** | **50.0** (48K pass) | — | 71.1 t/s |
 | **16–32 GB MoE** | `strata` | **Qwen4-35B-A3B `Compact`** | 64K / auto | **17.6–22.8 GiB*** | **100.0 / 97.5** | **50.0** (48K pass) | — | 495.9 t/s |
@@ -82,7 +85,9 @@ All measurements below were captured directly on **GPU 0 (`NVIDIA GeForce RTX 50
 ### What the Scores Make Clear
 1. **The 8 GB Floor Reality:** Tiny models feel fast (`200+ t/s` on 5090, `45–80 t/s` on 8 GB GPUs) and pass simple smoke checks, but hit a hard wall on multi-step `practical-rigor` (`18.5–69.6`) and fail `deep-context` (`0.0 CONTEXT_LIMIT` at 32K).
 2. **The 16 GB 64K-vs-32K Tradeoff:** On 16 GB `llama.cpp`, trading 64K context down to 32K unlocks `Qwen3.8-27B UD-IQ4_XS` (`14.02 GiB`), jumping **`+33.5` points on `practical-rigor` (`80.0`)** while clearly sacrificing `deep-context` (`0.0`).
-3. **Why 24–32 GB + Qwen4-35B-A3B Is the Sweet Spot:** Qwen4-35B-A3B's hybrid linear+GQA attention scales from `128K → 262K` on Basalt for only **`+154 MiB` VRAM** (`22,382 → 22,536 MiB`), achieving **`100.0` Intelligence across all 4 benchmark tiers**.
+3. **Why 24–32 GB + Qwen4-35B-A3B & Muse-Glimmer-1.5-30B Are the Sweet Spots:**
+   - **Qwen4-35B-A3B (`Basalt NVFP4`, `21.9 GiB`)** remains the fastest all-round 32 GB Blackwell flagship (`791–870 tok/s`, Value `98.8`, zero overthink, `+154 MiB` for `262K`).
+   - **Muse-Glimmer-1.5-30B (`Basalt NVFP4`, `18.5 GiB` VRAM / `1.4 GiB` RAM, `599–673 tok/s`)** brings **100.0 IQ across all 4 tiers** down to **24 GB Blackwell cards**, while **`GSQ-RCO IQ3_XXS` + `DFlash-2` (`13.86 GiB` at `128K`, `326–374 tok/s`)** brings that exact same **100.0 IQ** all the way down to **16 GB `llama.cpp` gaming PCs** (even **12 GB Headless** at `10.83 GiB` without drafter)!
 
 ---
 

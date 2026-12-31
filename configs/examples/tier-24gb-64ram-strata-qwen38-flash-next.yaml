@@ -1,0 +1,25 @@
+# Hypothetical / Unverified High-RAM Reference Config (24 GB VRAM + 64 GB System RAM)
+# Model: Qwen3.8-Flash-Next (125B MoE / 6B active) GSQ-RCO IQ3_XXS (~70.6 GiB) via Strata.
+# Community sentiment puts 24 GB VRAM + 64 GB RAM as the Strata sweet spot (~30-60+ t/s decode)
+# with hot experts + KV cached in 24 GB VRAM and cold experts pinned across 64 GB host RAM.
+# NOTE: Requires 64 GB system RAM (will page/thrash on 32 GB RAM hosts). Not yet empirically
+# benchmarked on this 32 GB RAM calibration rig.
+name: Qwen3.8-Flash-Next IQ3_XXS (Strata · 24/64 Hypothetical 128K)
+description: Hypothetical 24 GB VRAM + 64 GB RAM Strata Tier 5 planner (~70.6 GiB total; hot experts in VRAM + cold experts in 64 GB RAM).
+engine: strata
+host: 0.0.0.0
+port: 8082
+model: qwen
+auto_restart: false
+priority: below_normal
+env:
+  CUDA_DEVICE_ORDER: PCI_BUS_ID
+  CUDA_VISIBLE_DEVICES: "0"
+args:
+  model: iq3_xxs
+  ctx-size: 131072
+  kv-quant: int8
+  vision: "off"
+  tune: skip
+  vram-reserve-mib: 512   # Headless Linux default; raise to 2560 on Windows desktop
+  api-key: ${secret:engine_api_key}

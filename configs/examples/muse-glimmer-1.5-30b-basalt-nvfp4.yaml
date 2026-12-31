@@ -1,0 +1,39 @@
+# Muse-Glimmer-1.5-30B NVFP4 (Basalt Blackwell · RTX 50-Series 24-32 GB)
+# Requires: Basalt v0.10.0+ (tested on Basalt v0.12.0)
+# Repo: https://huggingface.co/jesdga/Muse-Glimmer-1.5-Basalt (17.98 GiB single-file pack)
+#
+# Built-in: Byte-for-byte Meta NVFP4 weights + NVFP4 DFlash-2 speculative drafter + vision tower.
+# NOTE: Do NOT pass `--drafter` for this pack — Basalt enables the built-in DFlash-2 drafter automatically.
+#
+# Empirical RTX 5090 (GPU 0) calibration (128K int8 KV):
+#   - Peak VRAM:       18,954 MiB (18.51 GiB) · Peak Host RAM: 1,402 MiB (1.37 GiB!)
+#   - smoke-fast:      100.0 IQ · 411.5 tok/s [agentic-plaid] · Value 98.4
+#   - practical-rigor: 100.0 IQ · 598.7 tok/s [agentic-plaid] · Value 89.7
+#   - deep-context:    100.0 IQ (48K + 112K) · 520.9 tok/s [agentic-plaid] · Value 86.0
+#   - frontier-hard:   100.0 IQ · 672.7 tok/s [agentic-plaid] · Value 95.4 (TTFT 120ms)
+
+engine: basalt
+name: "Muse-Glimmer-1.5-30B NVFP4 (Basalt · 128K)"
+description: "RTX 50-series Blackwell dense 30B NVFP4 + built-in DFlash-2 (18.5 GiB peak, 100.0 IQ all 4 suites)."
+host: 0.0.0.0
+port: 8082
+priority: normal
+auto_restart: false
+
+env:
+  CUDA_DEVICE_ORDER: "PCI_BUS_ID"
+  CUDA_VISIBLE_DEVICES: "0"
+
+model: Muse-Glimmer-1.5-30B-NVFP4.basalt
+
+args:
+  gpu: 0
+  max-context: 131072
+  max-running: 1
+  kv: int8
+  checkpoint-pool-mib: 512
+  prompt-cache: 1
+  ram-reserve-mib: 1024
+  fit-max-tokens: true
+  health-loading: "503"
+  api-key-file: ${secret_file:engine_api_key}

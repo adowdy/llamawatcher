@@ -1,0 +1,48 @@
+# Muse-Glimmer-1.5-30B GSQ-RCO IQ3_XXS + DFlash-2 Drafter (llama.cpp · 16 GB 128K Rocket)
+# Repo: https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF
+#   - Main model: Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf (11.76 GiB)
+#   - Drafter:    dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf (1.75 GiB)
+#
+# Empirical RTX 5090 (GPU 0) calibration (128K q8_0 KV, solo):
+#   - Peak VRAM:       14,190 MiB (13.86 GiB — fits 16 GB Windows Desktop!) · Peak RAM: 15,847 MiB
+#   - smoke-fast:      100.0 IQ · 374.3 tok/s [agentic-plaid] · Value 100.0 (~3.4x over non-draft!)
+#   - practical-rigor: 100.0 IQ · 326.0 tok/s [agentic-plaid] · Value 95.1 (beats llama.cpp Qwen4-35B!)
+#   - deep-context:    100.0 IQ (48K + 112K) · 277.0 tok/s [agentic-plaid] · Value 80.4
+#   - frontier-hard:   100.0 IQ · 356.4 tok/s [agentic-plaid] · Value 92.3 (beats llama.cpp Qwen4-35B!)
+
+engine: llama.cpp
+name: "Muse-Glimmer-1.5-30B GSQ-RCO IQ3_XXS + DFlash-2 (128K)"
+description: "16 GB llama.cpp powerhouse: 13.86 GiB peak VRAM, 128K ctx, 326-374 tok/s, 100.0 IQ all 4 suites."
+host: 0.0.0.0
+port: 8082
+priority: below_normal
+auto_restart: false
+
+env:
+  CUDA_DEVICE_ORDER: "PCI_BUS_ID"
+  CUDA_VISIBLE_DEVICES: "0"
+
+model: Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf
+
+args:
+  device: CUDA0
+  main-gpu: 0
+  n-gpu-layers: 999
+  ctx-size: 131072
+  parallel: 1
+  cache-type-k: q8_0
+  cache-type-v: q8_0
+  flash-attn: "on"
+  jinja: true
+  threads: 12
+  batch-size: 512
+  ubatch-size: 512
+  temp: 1.0
+  top-p: 0.95
+  top-k: 64
+  reasoning-effort: medium
+  model-draft: dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf
+  n-gpu-layers-draft: 99
+  spec-type: draft-dflash
+  spec-draft-n-max: 15
+  api-key-file: ${secret_file:engine_api_key}

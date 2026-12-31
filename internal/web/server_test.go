@@ -1279,10 +1279,17 @@ func TestExampleConfigsParseCleanly(t *testing.T) {
 		t.Fatalf("LoadAllRunConfigs(%s): %v", exDir, err)
 	}
 	wantIDs := map[string]bool{
-		"qwen4-35b-a3b-windows-desktop":    false,
-		"qwen4-35b-a3b-headless-linux":     false,
-		"multi-gpu-tensor-split-example":   false,
-		"strata-moe-qwen4-35b-compact":     false,
+		"qwen4-35b-a3b-windows-desktop":               false,
+		"qwen4-35b-a3b-headless-linux":                false,
+		"multi-gpu-tensor-split-example":              false,
+		"strata-moe-qwen4-35b-compact":                false,
+		"muse-glimmer-1.5-30b-basalt-nvfp4":           false,
+		"muse-glimmer-1.5-30b-gsq-rco-iq3xxs":         false,
+		"muse-glimmer-1.5-30b-gsq-rco-iq3xxs-dflash":  false,
+		"tier-8gb-gemma4-e4b-64k":                     false,
+		"tier-12gb-gemma4-12b-64k":                    false,
+		"tier-16gb-basalt-gemma4-12b-fp8":             false,
+		"tier-16gb-qwen38-27b-32k-high-intel":         false,
 	}
 	for _, rc := range cfgs {
 		if _, ok := wantIDs[rc.ID]; ok {
@@ -1368,5 +1375,77 @@ func TestDefaultHostPortAndAutoEngineAPIKeyOnGeneratedConfigs(t *testing.T) {
 		!strings.Contains(tplRec.Body.String(), `"port":8082`) ||
 		!strings.Contains(tplRec.Body.String(), `${secret_file:engine_api_key}`) {
 		t.Fatalf("expected 0.0.0.0:8082 + secret_file:engine_api_key on llama.cpp template config, got: %s", tplRec.Body.String())
+	}
+}
+
+func TestDottedConfigIDSaveRenameDelete(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	h := srv.Handler()
+	id := "muse-glimmer-1.5-30b-basalt-nvfp4"
+	cfgPath := filepath.Join(base, "configs", id+".yaml")
+	raw := "name: Muse-Glimmer-1.5-30B NVFP4 (Basalt · 128K)\nengine: basalt\nhost: 0.0.0.0\nport: 8082\nmodel: glimmer.basalt\n"
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Save edited YAML on dotted ID.
+	saveRec := doJSONReq(t, h, http.MethodPut, "/api/configs/"+id, map[string]any{
+		"raw_yaml": raw + "auto_restart: true\n",
+	})
+	if saveRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/configs/%s status=%d body=%s", id, saveRec.Code, saveRec.Body.String())
+	}
+
+	// Rename dotted ID -> another dotted ID.
+	renamedID := "muse-glimmer-1.5-30b-nvfp4"
+	renRec := doJSONReq(t, h, http.MethodPost, "/api/configs/"+id+"/rename", map[string]any{
+		"new_id": renamedID,
+		"name":   "Muse-Glimmer-1.5-30B NVFP4",
+	})
+	if renRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/configs/%s/rename status=%d body=%s", id, renRec.Code, renRec.Body.String())
+	}
+
+	// Delete dotted ID.
+	delRec := doJSONReq(t, h, http.MethodDelete, "/api/configs/"+renamedID, nil)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/configs/%s status=%d body=%s", renamedID, delRec.Code, delRec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(base, "configs", renamedID+".yaml")); !os.IsNotExist(err) {
+		t.Fatalf("expected %s.yaml removed from disk, err=%v", renamedID, err)
+	}
+}
+
+func TestUnifiedRecommendationsUIHasNoEngineTabs(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	idxRec := doJSONReq(t, srv.Handler(), http.MethodGet, "/", nil)
+	if idxRec.Code != http.StatusOK {
+		t.Fatalf("GET / status=%d", idxRec.Code)
+	}
+	html := idxRec.Body.String()
+	if strings.Contains(html, "recEngineTabs") {
+		t.Fatal("expected #recEngineTabs selector removed from unified Recommended for Your PC panel")
+	}
+	if !strings.Contains(html, "res.profile") || !strings.Contains(html, "res.selected_engine") {
+		t.Fatal("expected UI to read res.profile and res.selected_engine from /api/recommendations")
+	}
+	if !strings.Contains(html, "Cloud-Paired") || !strings.Contains(html, "Best Subagent") {
+		t.Fatal("expected UI to render Slot 4 Cloud-Paired Best Subagent pill")
+	}
+
+	// Verify creating Slot 4 (subagent_32k) produces a 32K subagent config cleanly even when the same model appears in Slot 2 at 64K.
+	subRec := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/recommendations/create-config", map[string]any{
+		"model_id":            "llamacpp-gemma4-e4b",
+		"quant_id":            "UD-Q4_K_XL",
+		"engine":              "llama.cpp",
+		"variant":             "subagent_32k",
+		"preset":              "win-8gb-16ram",
+		"download_if_missing": false,
+	})
+	if subRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/recommendations/create-config (subagent_32k) status=%d body=%s", subRec.Code, subRec.Body.String())
+	}
+	if !strings.Contains(subRec.Body.String(), "32768") || !strings.Contains(subRec.Body.String(), "subagent") {
+		t.Fatalf("expected 32K subagent config created, got: %s", subRec.Body.String())
 	}
 }

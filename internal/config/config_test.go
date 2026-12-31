@@ -85,12 +85,35 @@ extra_args:
 }
 
 func TestValidateID(t *testing.T) {
-	if err := ValidateID("qwen4-35b_v2"); err != nil {
-		t.Fatalf("expected valid ID, got %v", err)
+	for _, good := range []string{"qwen4-35b_v2", "muse-glimmer-1.5-30b-basalt-nvfp4", "llama-3.3-70b"} {
+		if err := ValidateID(good); err != nil {
+			t.Errorf("expected valid ID %q, got %v", good, err)
+		}
 	}
-	for _, bad := range []string{"_app", "../escape", "bad space", ""} {
+	for _, bad := range []string{"_app", ".hidden", "../escape", "a..b", "trailing.", "bad space", "a/b", `a\b`, ""} {
 		if err := ValidateID(bad); err == nil {
 			t.Errorf("expected error for invalid ID %q", bad)
+		}
+	}
+
+	// Every committed example run config filename must pass ValidateID so it can be edited/renamed/deleted in the UI.
+	examplesDir := filepath.Join("..", "..", "configs", "examples")
+	entries, err := os.ReadDir(examplesDir)
+	if err != nil {
+		t.Fatalf("ReadDir(%s): %v", examplesDir, err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || strings.HasPrefix(name, "_") {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(name))
+		if ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+		id := strings.TrimSuffix(name, filepath.Ext(name))
+		if err := ValidateID(id); err != nil {
+			t.Errorf("example config %s has invalid ID %q: %v", name, id, err)
 		}
 	}
 }

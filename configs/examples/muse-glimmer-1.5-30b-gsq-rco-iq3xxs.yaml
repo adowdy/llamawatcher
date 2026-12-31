@@ -1,0 +1,47 @@
+# Muse-Glimmer-1.5-30B GSQ-RCO IQ3_XXS (llama.cpp · 12-16 GB Minimal-Footprint Sweet Spot)
+# Repo: https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF (11.76 GiB file)
+#
+# Why IQ3_XXS is the minimal-footprint sweet spot:
+#   - Retains 99.7% of BF16 base accuracy (AIME25 98.96, GPQA-D 90.40, LCB v6 91.62)
+#   - llama.cpp keeps the 2.69 GB BF16 token embedding in host RAM automatically -> only ~9.94 GB weights on GPU!
+#   - 3:1 sliding-window + 2-KV-head GQA keeps 64K-128K KV cache ultra-compact
+#
+# Empirical RTX 5090 (GPU 0) calibration (solo without drafter):
+#   - Peak VRAM (64K): 11,094 MiB (10.83 GiB) · Peak RAM: 10,413 MiB
+#   - smoke-fast:      100.0 IQ · 108.7 tok/s [agentic-plaid] · Value 98.3
+#   - practical-rigor: 100.0 IQ · 107.1 tok/s [agentic-plaid] · Value 87.3
+#   - deep-context:    100.0 IQ (at 128K) · 90.2 tok/s [agentic-plaid] · Value 79.2
+#   - frontier-hard:   100.0 IQ · 107.5 tok/s [agentic-plaid] · Value 84.4
+
+engine: llama.cpp
+name: "Muse-Glimmer-1.5-30B GSQ-RCO IQ3_XXS (64K)"
+description: "Minimal-footprint 30B dense sweet spot (10.8 GiB VRAM at 64K, 99.7% BF16 accuracy, 100.0 IQ)."
+host: 0.0.0.0
+port: 8082
+priority: below_normal
+auto_restart: false
+
+env:
+  CUDA_DEVICE_ORDER: "PCI_BUS_ID"
+  CUDA_VISIBLE_DEVICES: "0"
+
+model: Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf
+
+args:
+  device: CUDA0
+  main-gpu: 0
+  n-gpu-layers: 999
+  ctx-size: 65536             # Raise to 131072 on 16+ GB GPUs
+  parallel: 1
+  cache-type-k: q8_0
+  cache-type-v: q8_0
+  flash-attn: "on"
+  jinja: true
+  threads: 12
+  batch-size: 512
+  ubatch-size: 512
+  temp: 1.0
+  top-p: 0.95
+  top-k: 64
+  reasoning-effort: medium
+  api-key-file: ${secret_file:engine_api_key}

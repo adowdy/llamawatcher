@@ -1,0 +1,30 @@
+# Tier Example: 16 GB Blackwell GPU (RTX 5060 Ti / 5070 Ti / 5080 · Basalt FP8)
+# Repo: https://huggingface.co/jesdga/Gemma-4-Basalt (13.40 GiB)
+# IMPORTANT: Gemma-4 Basalt packs require `--kv fp8` (or `fp16`); `--kv int8` is rejected.
+# Empirical RTX 5090 calibration: 14,266 MiB (13.93 GiB) peak VRAM · Practical Rigor 67.0 IQ (351.9 t/s) · Deep-Context 50.0
+
+engine: basalt
+name: "Tier 16 GB Blackwell — Gemma-4-12B-it FP8 (Basalt · 64K)"
+description: "Verified 16 GB RTX 50-series Basalt starter (13.93 GiB peak VRAM, fp8 KV, 64K ctx)."
+host: 0.0.0.0
+port: 8082
+priority: normal
+auto_restart: false
+
+env:
+  CUDA_DEVICE_ORDER: "PCI_BUS_ID"
+  CUDA_VISIBLE_DEVICES: "0"
+
+model: Gemma-4-12B-it-F8.basalt
+
+args:
+  gpu: 0
+  max-context: 65536
+  max-running: 1
+  kv: fp8
+  checkpoint-pool-mib: 512
+  prompt-cache: 1
+  ram-reserve-mib: 1024
+  fit-max-tokens: true
+  health-loading: "503"
+  api-key-file: ${secret_file:engine_api_key}

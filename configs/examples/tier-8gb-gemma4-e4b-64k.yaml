@@ -1,0 +1,35 @@
+# Tier Example: 8 GB VRAM Floor (Windows Desktop · 64K Fast Edge)
+# Repo: https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF (4.77 GiB)
+# Empirical RTX 5090 calibration: 4,628 MiB (4.52 GiB) peak VRAM · Practical Rigor 54.8 IQ · Deep-Context 40.0
+
+engine: llama.cpp
+name: "Tier 8 GB Floor — Gemma-4-E4B UD-Q4_K_XL (64K)"
+description: "Verified 8 GB Windows desktop baseline fitting 64K context inside 6.8 GiB usable VRAM (4.52 GiB peak)."
+host: 0.0.0.0
+port: 8082
+priority: below_normal
+auto_restart: false
+
+env:
+  CUDA_DEVICE_ORDER: "PCI_BUS_ID"
+  CUDA_VISIBLE_DEVICES: "0"
+
+model: gemma-4-E4B-it-UD-Q4_K_XL.gguf
+
+args:
+  device: CUDA0
+  main-gpu: 0
+  n-gpu-layers: 999
+  ctx-size: 65536
+  parallel: 1
+  cache-type-k: q8_0
+  cache-type-v: q8_0
+  flash-attn: "on"
+  jinja: true
+  threads: 6
+  batch-size: 512
+  ubatch-size: 512
+  temp: 1.0
+  top-k: 64
+  top-p: 0.95
+  api-key-file: ${secret_file:engine_api_key}
