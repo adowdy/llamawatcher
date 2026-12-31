@@ -450,6 +450,23 @@
     .pill.engine-default { color: var(--muted); border-color: var(--border); background: var(--panel-2); }
     .pill.score { color: #fde047; border-color: rgba(253, 224, 71, 0.45); background: rgba(234, 179, 8, 0.14); }
     .pill.remote { color: #2dd4bf; border-color: rgba(45, 212, 191, 0.45); background: rgba(20, 184, 166, 0.14); }
+    .pill.speed-too-slow { color: #fca5a5; border-color: rgba(239, 68, 68, 0.55); background: rgba(127, 29, 29, 0.45); }
+    .pill.speed-human-reading { color: #fdba74; border-color: rgba(249, 115, 22, 0.5); background: rgba(154, 52, 18, 0.35); }
+    .pill.speed-agentic-poor { color: #fde68a; border-color: rgba(245, 158, 11, 0.5); background: rgba(146, 64, 14, 0.32); }
+    .pill.speed-agentic-medium { color: #93c5fd; border-color: rgba(59, 130, 246, 0.55); background: rgba(30, 58, 138, 0.38); }
+    .pill.speed-agentic-fast { color: #86efac; border-color: rgba(34, 197, 94, 0.55); background: rgba(20, 83, 45, 0.42); }
+    .pill.speed-agentic-plaid {
+      color: #ffffff;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      border-color: rgba(250, 204, 21, 0.85);
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 4px rgba(0, 0, 0, 0.9);
+      background-color: #1e293b;
+      background-image:
+        repeating-linear-gradient(90deg, rgba(220, 38, 38, 0.48) 0 6px, rgba(250, 204, 21, 0.45) 6px 8px, transparent 8px 14px, rgba(22, 163, 74, 0.48) 14px 20px),
+        repeating-linear-gradient(0deg, rgba(37, 99, 235, 0.48) 0 5px, rgba(250, 204, 21, 0.42) 5px 7px, transparent 7px 12px, rgba(220, 38, 38, 0.42) 12px 17px);
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45) inset;
+    }
     .engine-picker {
       display: flex;
       flex-wrap: wrap;
@@ -2499,6 +2516,38 @@
       return (cand.avg_gen_tps || 0) > (cur.avg_gen_tps || 0);
     }
 
+    function classifySpeedTierFromMeasured(tps) {
+      const n = Number(tps);
+      if (!Number.isFinite(n) || n <= 0) return null;
+      if (n < 5) return { id: 'too-slow', label: 'too-slow', range: '<5 tok/s', description: 'Below 5 tok/s — too slow for interactive chat or agentic loops.' };
+      if (n < 15) return { id: 'human-reading', label: 'human-reading', range: '5–15 tok/s', description: '5–15 tok/s — human reading pace; usable for patient background or async tasks.' };
+      if (n < 30) return { id: 'agentic-poor', label: 'agentic-poor', range: '15–30 tok/s', description: '15–30 tok/s — viable for background/cron agent jobs where you are not waiting live.' };
+      if (n < 50) return { id: 'agentic-medium', label: 'agentic-medium', range: '30–50 tok/s', description: '30–50 tok/s — minimum sweet spot where live pair-coding and interactive agent workflows feel viable.' };
+      if (n < 90) return { id: 'agentic-fast', label: 'agentic-fast', range: '50–90 tok/s', description: '50–90 tok/s — comfort zone: snappy, responsive daily-driver agent throughput.' };
+      return { id: 'agentic-plaid', label: 'agentic-plaid', range: '90+ tok/s', description: '90+ tok/s — they\'ve gone to plaid! Ultra-fast interactive agent & multi-step task-chain throughput.' };
+    }
+
+    function renderSpeedTierBadge(tierOrObj, measuredTps) {
+      let tier = null;
+      let tps = Number(measuredTps || 0);
+      if (tierOrObj && typeof tierOrObj === 'object') {
+        if (tierOrObj.id && tierOrObj.label) {
+          tier = tierOrObj;
+        } else if (tierOrObj.speed_tier && tierOrObj.speed_tier.id) {
+          tier = tierOrObj.speed_tier;
+          if (!tps && tierOrObj.avg_gen_tps) tps = Number(tierOrObj.avg_gen_tps);
+        } else if (tierOrObj.avg_gen_tps > 0) {
+          tps = Number(tierOrObj.avg_gen_tps);
+          tier = classifySpeedTierFromMeasured(tps);
+        }
+      }
+      if (!tier && tps > 0) tier = classifySpeedTierFromMeasured(tps);
+      if (!tier || !tier.id) return '';
+      const measuredText = tps > 0 ? `Measured ${tps.toFixed(1)} tok/s · ` : '';
+      const tip = `${measuredText}${tier.range || ''} — ${tier.description || tier.label}`;
+      return `<span class="pill speed-${escapeHtml(tier.id)}" title="${escapeHtml(tip)}">${escapeHtml(tier.label)}</span>`;
+    }
+
     function getConfigBestPerf(item) {
       const cfgId = item?.config?.id || '';
       let best = item?.best_perf || null;
@@ -2511,6 +2560,7 @@
           speed_score: r.summary.speed_score ?? 0,
           avg_ttft_ms: r.summary.avg_ttft_ms ?? 0,
           avg_gen_tps: r.summary.avg_gen_tps ?? 0,
+          speed_tier: r.summary.speed_tier || classifySpeedTierFromMeasured(r.summary.avg_gen_tps),
           suite_id: r.suite_id || '',
           suite_name: r.suite_name || '',
           is_full_suite: r.suite_id === 'all' || r.suite_id === 'practical-rigor' || r.suite_id === 'frontier-hard' || r.suite_id === 'deep-context' || r.suite_id === 'concurrent-dual' || r.suite_category === 'rigor' || r.suite_category === 'frontier' || r.suite_category === 'stress' || r.suite_category === 'concurrency',
@@ -2641,7 +2691,9 @@
         const defPill = cfg.id === state.defaultConfigId ? `<span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.45);">default</span>` : '';
         const remotePill = cfg.allow_remote_run ? `<span class="pill remote" title="Approved for remote Runner tokens">remote</span>` : '';
         const engPill = renderEngineBadge(cfg.engine, true);
-        const bestPerf = (mode === 'perf' || mode === 'smart' || mode === 'speed') ? getConfigBestPerf(item) : null;
+        const anyBestPerf = getConfigBestPerf(item);
+        const bestPerf = (mode === 'perf' || mode === 'smart' || mode === 'speed') ? anyBestPerf : null;
+        const speedTierPill = (anyBestPerf && anyBestPerf.avg_gen_tps > 0) ? renderSpeedTierBadge(anyBestPerf, anyBestPerf.avg_gen_tps) : '';
         let scorePill = '';
         if (bestPerf) {
           const ttftInfo = bestPerf.avg_ttft_ms ? ` · TTFT ${bestPerf.avg_ttft_ms}ms` : '';
@@ -2666,7 +2718,7 @@
             <button type="button" class="icon-btn config-menu-btn" data-config-menu="${escapeHtml(cfg.id)}" aria-haspopup="menu" aria-expanded="false" title="Config actions">⋯</button>
           </div>
           <div class="config-item-tags">
-            ${engPill}${pill}${defPill}${remotePill}${scorePill}${timeTag}
+            ${engPill}${pill}${defPill}${remotePill}${scorePill}${speedTierPill}${timeTag}
           </div>
         `;
         row.onclick = () => selectConfig(cfg.id);
@@ -4245,7 +4297,8 @@
       const cfgItem = state.configs.find((c) => c.config.id === run.config_id);
       const mdl = modelShortName(run.model_reported || (cfgItem && cfgItem.config.model) || '');
       const rtName = runtimeFolderName(run.runtime_dir || (cfgItem && cfgItem.preview && cfgItem.preview.working_dir) || '');
-      el('runDetailTitle').innerHTML = `${escapeHtml(run.config_name || run.config_id)}${engBadge ? ' ' + engBadge : ''}${mdl ? ` · <span style="color:var(--muted);font-weight:500;">${escapeHtml(mdl)}</span>` : ''} <span class="pill">${escapeHtml(run.status)}</span>`;
+      const runSpeedBadge = renderSpeedTierBadge(sum, sum.avg_gen_tps);
+      el('runDetailTitle').innerHTML = `${escapeHtml(run.config_name || run.config_id)}${engBadge ? ' ' + engBadge : ''}${mdl ? ` · <span style="color:var(--muted);font-weight:500;">${escapeHtml(mdl)}</span>` : ''} <span class="pill">${escapeHtml(run.status)}</span>${runSpeedBadge ? ' ' + runSpeedBadge : ''}`;
       el('runDetailMeta').textContent = `${run.suite_name || run.suite_id}${when ? ' · ' + when : ''}${rtName ? ' · ' + rtName : ''} · ctx:${run.context_size || '-'}`;
       el('runDetailFlags').innerHTML = renderFlags(sum.flags);
 
@@ -4265,7 +4318,7 @@
         </div>
         <div class="kpi-box">
           <div class="kpi-label">Speed &amp; Latency</div>
-          <div class="kpi-val">${(sum.speed_score ?? 0).toFixed(1)}</div>
+          <div class="kpi-val" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span>${(sum.speed_score ?? 0).toFixed(1)}</span>${runSpeedBadge}</div>
           <div class="kpi-sub">${(sum.total_wall_sec ?? 0).toFixed(1)}s · ${sum.avg_gen_tps || 0} tg t/s · TTFT ${sum.avg_ttft_ms || 0}ms</div>
         </div>
         <div class="kpi-box">
@@ -4495,6 +4548,7 @@
         tr.className = 'clickable' + (r.run_id === selId ? ' selected-row' : '');
         const dt = r.started_at ? new Date(r.started_at).toLocaleTimeString() : '';
         const engBadge = renderEngineBadge(r.engine, hasMultiEngine);
+        const speedPill = renderSpeedTierBadge(sum, sum.avg_gen_tps);
         const intelMaxSuffix = (sum.max_intelligence || 100) > 100 ? `<span style="color:var(--muted);font-size:10px;">/${sum.max_intelligence}</span>` : '';
         tr.innerHTML = `
           <td class="mono" style="white-space:nowrap;">${escapeHtml(dt)}</td>
@@ -4505,7 +4559,7 @@
           <td class="mono">${((sum.efficiency ?? 1) * 100).toFixed(0)}%</td>
           <td class="mono"><b>${(sum.value_score ?? 0).toFixed(1)}</b>${deltaHtml}</td>
           <td class="mono">${(sum.total_wall_sec ?? 0).toFixed(1)}s</td>
-          <td class="mono">${sum.avg_gen_tps || 0}</td>
+          <td class="mono" style="white-space:nowrap;">${sum.avg_gen_tps || 0}${speedPill ? ' ' + speedPill : ''}</td>
           <td class="mono">${sum.reasoning_overhead_pct || 0}%</td>
           <td>${renderFlags(sum.flags)}</td>
         `;

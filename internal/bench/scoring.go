@@ -321,10 +321,63 @@ func ComputeSummary(tasks []TaskResult) ScoreSummary {
 		AvgTTFTMs:            avgTTFT,
 		AvgPromptTPS:         round1(avgPromptTPS),
 		AvgGenTPS:            round1(avgGenTPS),
+		SpeedTier:            ClassifySpeedTier(round1(avgGenTPS)),
 		TotalReasoningTokens: reasoningSum,
 		TotalContentTokens:   contentSum,
 		ReasoningOverheadPct: round1(overheadPct),
 		Flags:                allFlags,
+	}
+}
+
+// ClassifySpeedTier maps a real measured generation speed (avgGenTPS > 0) to its speed-tier badge.
+// Returns nil when avgGenTPS <= 0 so unmeasured or failed runs never receive synthetic speed badges.
+func ClassifySpeedTier(avgGenTPS float64) *SpeedTierInfo {
+	if avgGenTPS <= 0 || math.IsNaN(avgGenTPS) || math.IsInf(avgGenTPS, 0) {
+		return nil
+	}
+	switch {
+	case avgGenTPS < 5.0:
+		return &SpeedTierInfo{
+			ID:          "too-slow",
+			Label:       "too-slow",
+			Range:       "<5 tok/s",
+			Description: "Below 5 tok/s — too slow for interactive chat or agentic loops.",
+		}
+	case avgGenTPS < 15.0:
+		return &SpeedTierInfo{
+			ID:          "human-reading",
+			Label:       "human-reading",
+			Range:       "5–15 tok/s",
+			Description: "5–15 tok/s — human reading pace; usable for patient background or async tasks.",
+		}
+	case avgGenTPS < 30.0:
+		return &SpeedTierInfo{
+			ID:          "agentic-poor",
+			Label:       "agentic-poor",
+			Range:       "15–30 tok/s",
+			Description: "15–30 tok/s — viable for background/cron agent jobs where you are not waiting live.",
+		}
+	case avgGenTPS < 50.0:
+		return &SpeedTierInfo{
+			ID:          "agentic-medium",
+			Label:       "agentic-medium",
+			Range:       "30–50 tok/s",
+			Description: "30–50 tok/s — minimum sweet spot where live pair-coding and interactive agent workflows feel viable.",
+		}
+	case avgGenTPS < 90.0:
+		return &SpeedTierInfo{
+			ID:          "agentic-fast",
+			Label:       "agentic-fast",
+			Range:       "50–90 tok/s",
+			Description: "50–90 tok/s — comfort zone: snappy, responsive daily-driver agent throughput.",
+		}
+	default:
+		return &SpeedTierInfo{
+			ID:          "agentic-plaid",
+			Label:       "agentic-plaid",
+			Range:       "90+ tok/s",
+			Description: "90+ tok/s — they've gone to plaid! Ultra-fast interactive agent & multi-step task-chain throughput.",
+		}
 	}
 }
 

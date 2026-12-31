@@ -361,6 +361,9 @@ func (m *Manager) loadHistory() error {
 			if rec.Engine == "" {
 				rec.Engine = config.EngineLlamaCpp
 			}
+			if rec.Summary.SpeedTier == nil && rec.Summary.AvgGenTPS > 0 {
+				rec.Summary.SpeedTier = ClassifySpeedTier(rec.Summary.AvgGenTPS)
+			}
 			loaded = append(loaded, rec)
 		}
 	}
