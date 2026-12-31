@@ -3,9 +3,12 @@
 Copy any of these starter files into your active LlamaWatcher Run Configs directory (or create a matching starter directly from `+ New` in the dashboard):
 
 - `_app.yaml` — Global server defaults (`host: 127.0.0.1`, `port: 7860`, runtime paths, health intervals).
+- `hello-world-qwen25-0.5b.yaml` — Universal **"Hello World"** starter (~491 MB, `Qwen2.5-0.5B-Instruct Q4_K_M`, 4K context) that runs on virtually any PC (CPU-only or GPU) to verify your engine and open browser chat in seconds.
 - `gemma-4-e2b.yaml` — Lightweight single-GPU `llama.cpp` config for Gemma 4 E2B.
+- `qwen38-27b-dense-baseline.yaml` — Single-slot **32 GB dense 27B** `llama.cpp` baseline (`Qwen3.8-27B UD-Q5_K_M`, `262K` `Q8_0` KV cache).
 - `qwen4-35b-a3b.yaml` — Balanced single-GPU MoE + MTP `llama.cpp` baseline for Qwen4-35B-A3B.
 - `qwen4-35b-a3b-basalt.yaml` — NVIDIA RTX 50-series / Blackwell `Basalt` starter config for Qwen4-35B-A3B `.basalt` packs.
+- `basalt-qwen4-35b-max-cap-512k.yaml` — Single-slot RTX 5090 / Blackwell **Basalt Max Capability** profile (`512K` INT8 near-lossless KV pool, MTP speculative decoding, and anti-loop/tool guardrails).
 - `basalt-moe-qwen4-35b-dual128k.yaml` — Multi-client RTX 5090 / Blackwell `Basalt` config (`2` concurrent slots, `262K` locked `int8` KV pool for `2×128K` non-queueing agent + subagent/user workloads).
 - `basalt-moe-gemma4-26b.yaml` — Verified RTX 5090 / Blackwell `Basalt` MoE config for Gemma 4 26B-A4B NVFP4/FP8 (`.basalt` pack).
 - `qwen4-35b-a3b-windows-desktop.yaml` & `qwen4-35b-a3b-headless-linux.yaml` — Contrasting **Windows Desktop vs. Headless Linux** pair showing how recovering ~1.8 GiB of desktop VRAM unlocks 262K context or a higher quant.
