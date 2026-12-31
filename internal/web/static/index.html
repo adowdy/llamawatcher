@@ -1863,7 +1863,7 @@
               <div class="pane-top">
                 <div>
                   <div class="pane-title">Recommended for Your PC</div>
-                  <div class="status-meta" style="white-space:normal;">Engine-agnostic slots sized to your largest GPU: <strong>Best Intelligence</strong> (≥64K), <strong>High Context</strong> (128K+), <strong>Max Speed</strong> (if applicable), and <strong>Best Subagent</strong> (32K worker) — <code>parallel: 1</code></div>
+                  <div class="status-meta" style="white-space:normal;">Engine-agnostic slots sized to your largest GPU: <strong>Best Intelligence</strong> (≥64K), <strong>High Context</strong> (128K+), <strong>Max Speed</strong>, <strong>Best Subagent</strong> (32K), and <strong>Dual-Model Pair</strong> (when co-resident VRAM fits)</div>
                 </div>
                 <div class="pane-actions">
                   <button id="btnRefreshRecs" type="button" class="small">Refresh</button>
@@ -2598,9 +2598,12 @@
             ep = ` · <a href="${st.endpoint_url}" target="_blank">${st.endpoint_url}</a>`;
           }
         }
-        const engBadge = renderEngineBadge(st.engine);
+        const engBadge = st.is_pair && st.companion_engine
+          ? `${renderEngineBadge(st.engine, true)} + ${renderEngineBadge(st.companion_engine, true)} <span class="pill" style="color:#67e8f9;border-color:rgba(34,211,238,0.45);">pair</span>`
+          : renderEngineBadge(st.engine);
+        const pidText = st.is_pair && st.companion_pid ? `PIDs ${st.pid}+${st.companion_pid}` : `PID ${st.pid}`;
         el('statusMeta').innerHTML =
-          `<b>${escapeHtml(st.active_config_name || st.active_config_id)}</b>${engBadge ? ' ' + engBadge : ''} · PID ${st.pid} · ${formatUptime(st.uptime_seconds)} · ${escapeHtml(st.health_detail || '')}${ep}`;
+          `<b>${escapeHtml(st.active_config_name || st.active_config_id)}</b>${engBadge ? ' ' + engBadge : ''} · ${pidText} · ${formatUptime(st.uptime_seconds)} · ${escapeHtml(st.health_detail || '')}${ep}`;
       } else if (st.last_error) {
         el('statusMeta').textContent = `${st.health_detail || 'Error'}: ${st.last_error}`;
       } else {
@@ -2830,7 +2833,9 @@
         else if (hasErrors) pill = `<span class="pill warn">check</span>`;
         const defPill = cfg.id === state.defaultConfigId ? `<span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.45);">default</span>` : '';
         const remotePill = cfg.allow_remote_run ? `<span class="pill remote" title="Approved for remote Runner tokens">remote</span>` : '';
-        const engPill = renderEngineBadge(cfg.engine, true);
+        const engPill = (cfg.companion && cfg.companion.model)
+          ? `${renderEngineBadge(cfg.engine, true)} <span class="pill" style="color:#67e8f9;border-color:rgba(34,211,238,0.45);" title="Dual-model Pair Mux (${escapeHtml(cfg.engine)} + ${escapeHtml(cfg.companion.engine || cfg.engine)})">pair</span>`
+          : renderEngineBadge(cfg.engine, true);
         const anyBestPerf = getConfigBestPerf(item);
         const bestPerf = (mode === 'perf' || mode === 'smart' || mode === 'speed') ? anyBestPerf : null;
         const speedTierPill = (anyBestPerf && anyBestPerf.avg_gen_tps > 0) ? renderSpeedTierBadge(anyBestPerf, anyBestPerf.avg_gen_tps) : '';
@@ -3066,7 +3071,15 @@
       } else if (preview) {
         state.activeEngine = normalizeEngineId(preview.engine);
       }
-      el('previewCmd').textContent = preview.command_line || '';
+      if (preview && preview.is_pair && preview.companion) {
+        const aliases = (preview.pair_aliases || ['planner', 'subagent']).join(' + ');
+        el('previewCmd').textContent =
+          `# Pair Mux Endpoint: ${preview.endpoint_url || ''} (models: ${aliases})\n` +
+          `[${(preview.pair_aliases && preview.pair_aliases[0]) || 'planner'} · ${preview.engine}] ${preview.command_line || ''}\n` +
+          `[${(preview.pair_aliases && preview.pair_aliases[1]) || 'subagent'} · ${preview.companion.engine}] ${preview.companion.command_line || ''}`;
+      } else {
+        el('previewCmd').textContent = preview.command_line || '';
+      }
       const envEntries = Object.entries(preview.env || {});
       if (envEntries.length > 0) {
         el('previewEnv').style.display = 'block';
@@ -5613,7 +5626,7 @@ tasks:
       const mem = cur.memory || {};
       const pct = mem.usable_vram_mib > 0 ? Math.min(100, Math.round((mem.total_est_vram_mib / mem.usable_vram_mib) * 100)) : 0;
       const tightCls = pct >= 92 ? ' tight' : '';
-      const slotLabel = cur.slot_title || (cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot === 'subagent' ? 'Slot 4 · Best Subagent (32K)' : cur.slot);
+      const slotLabel = cur.slot_title || (cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot === 'subagent' ? 'Slot 4 · Best Subagent (32K)' : cur.slot === 'pair' ? 'Slot 5 · Dual-Model Pair' : cur.slot);
       const vb = cur.verified_benchmark;
       let verifiedHtml = '';
       if (vb && vb.avg_gen_tps > 0) {
@@ -5644,12 +5657,27 @@ tasks:
           </div>
         `;
       }
-      const btnText = cur.already_downloaded
-        ? 'Create Config (Local Ready ✓)'
-        : (cur.engine === 'strata' && cur.quant?.strata_family ? 'Create Config (Strata Auto-Pack)' : `Download (${formatBytes(cur.quant?.total_size_bytes || 0)}) & Create Config`);
+      const pairComp = cur.pair_companion || null;
+      const plannerLocal = pairComp ? !!cur.local_model_path : !!cur.already_downloaded;
+      const subLocal = pairComp ? !!pairComp.already_downloaded : true;
+      let missingPairBytes = 0;
+      if (pairComp) {
+        if (!plannerLocal && !(cur.engine === 'strata' && cur.quant?.strata_family)) missingPairBytes += (cur.quant?.total_size_bytes || 0);
+        if (!subLocal && !(pairComp.engine === 'strata' && pairComp.quant?.strata_family)) missingPairBytes += (pairComp.quant?.total_size_bytes || 0);
+      }
+      const btnText = pairComp
+        ? (cur.already_downloaded
+            ? 'Create Pair Config (Both Ready ✓)'
+            : (missingPairBytes > 0 ? `Download Missing (${formatBytes(missingPairBytes)}) & Create Pair` : 'Create Pair Config'))
+        : (cur.already_downloaded
+            ? 'Create Config (Local Ready ✓)'
+            : (cur.engine === 'strata' && cur.quant?.strata_family ? 'Create Config (Strata Auto-Pack)' : `Download (${formatBytes(cur.quant?.total_size_bytes || 0)}) & Create Config`));
       const offloadBadge = mem.uses_ram_offload ? `<span class="pill" title="Streams overflow/PLE tensors via system RAM">RAM +${(mem.est_ram_mib / 1024).toFixed(1)} GiB</span>` : '';
       const subagentBadge = cur.slot === 'subagent'
         ? `<span class="pill" style="color:#c4b5fd;border-color:rgba(167,139,250,0.45);background:rgba(46,16,101,0.32);">Cloud-Paired · Full GPU 32K</span>`
+        : '';
+      const pairBadge = pairComp
+        ? `<span class="pill" style="color:#67e8f9;border-color:rgba(34,211,238,0.45);background:rgba(8,51,68,0.35);">Pair Mux · planner + subagent</span>`
         : '';
       const estBadge = cur.estimated_note
         ? `<span class="pill warn" title="${escapeHtml(cur.estimated_note)}">Estimated · Unverified</span>`
@@ -5657,24 +5685,44 @@ tasks:
       const estNoteHtml = cur.estimated_note
         ? `<div class="status-meta" style="white-space:normal;line-height:1.4;color:#fcd34d;">${escapeHtml(cur.estimated_note)}</div>`
         : '';
+      const pairDetailHtml = pairComp ? `
+        <div style="display:flex;flex-direction:column;gap:4px;padding:7px 9px;border:1px solid var(--border);border-radius:6px;background:rgba(15,23,42,0.55);font-size:11.5px;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="pill" style="color:#93c5fd;">planner</span>
+            <strong>${escapeHtml(cur.model_name)}</strong>
+            ${renderEngineBadge(cur.engine, true)}
+            <span class="pill">${escapeHtml(cur.quant?.id || '')}</span>
+            <span class="pill">${Math.round((cur.context_size || 0) / 1024)}K ctx</span>
+            ${plannerLocal ? '<span class="pill" style="color:#86efac;border-color:rgba(34,197,94,0.45);">In Library ✓</span>' : ''}
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="pill" style="color:#c4b5fd;">subagent</span>
+            <strong>${escapeHtml(pairComp.model_name)}</strong>
+            ${renderEngineBadge(pairComp.engine, true)}
+            <span class="pill">${escapeHtml(pairComp.quant?.id || '')}</span>
+            <span class="pill">${Math.round((pairComp.context_size || 0) / 1024)}K ctx</span>
+            ${subLocal ? '<span class="pill" style="color:#86efac;border-color:rgba(34,197,94,0.45);">In Library ✓</span>' : ''}
+          </div>
+        </div>
+      ` : '';
       return `
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
           <div style="min-width:0;flex:1;">
             <div class="status-meta" style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.04em;color:#7dd3fc;">${escapeHtml(slotLabel)}</div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;">
-              <strong style="font-size:13.5px;">${escapeHtml(cur.model_name)}</strong>
+              <strong style="font-size:13.5px;">${escapeHtml(pairComp ? cur.suggested_config_name : cur.model_name)}</strong>
               ${renderEngineBadge(cur.engine, true)}
-              <span class="pill">${escapeHtml(cur.quant?.id || '')}</span>
-              <span class="pill">${Math.round((cur.context_size || 0) / 1024)}K ctx</span>
-              <span class="pill">kv:${escapeHtml(cur.kv_dtype || '')}</span>
-              <span class="pill">parallel:${cur.parallel || 1}</span>
+              ${pairComp && pairComp.engine !== cur.engine ? renderEngineBadge(pairComp.engine, true) : ''}
+              ${!pairComp ? `<span class="pill">${escapeHtml(cur.quant?.id || '')}</span><span class="pill">${Math.round((cur.context_size || 0) / 1024)}K ctx</span><span class="pill">kv:${escapeHtml(cur.kv_dtype || '')}</span><span class="pill">parallel:${cur.parallel || 1}</span>` : ''}
               ${offloadBadge}
               ${subagentBadge}
+              ${pairBadge}
               ${estBadge}
             </div>
           </div>
           <button type="button" class="small primary" data-rec-create data-model-id="${escapeHtml(cur.model_id)}" data-quant-id="${escapeHtml(cur.quant?.id || '')}" data-engine="${escapeHtml(cur.engine)}" data-variant="${escapeHtml(cur.variant)}" data-already="${cur.already_downloaded ? '1' : '0'}">${btnText}</button>
         </div>
+        ${pairDetailHtml}
         ${altToggleHtml}
         <div class="status-meta" style="white-space:normal;line-height:1.4;">${escapeHtml(cur.variant_intent || cur.summary || '')}</div>
         ${estNoteHtml}
@@ -5748,7 +5796,12 @@ tasks:
       const installed = payload.installed_engines || {};
 
       const recs = res.recommendations || [];
-      const activeEngines = Array.from(new Set(recs.map((r) => r.engine).filter(Boolean)));
+      const activeEnginesSet = new Set();
+      for (const r of recs) {
+        if (r.engine) activeEnginesSet.add(r.engine);
+        if (r.pair_companion?.engine) activeEnginesSet.add(r.pair_companion.engine);
+      }
+      const activeEngines = Array.from(activeEnginesSet);
       const engineBadgesHtml = (activeEngines.length > 0 ? activeEngines : [recEng]).map((e) => renderEngineBadge(e, true)).join(' ');
 
       banner.innerHTML = `

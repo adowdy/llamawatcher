@@ -622,6 +622,17 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 	findChosen := func(solveRes recommend.SolveResponse) *recommend.Recommendation {
 		wantAlt := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantHighIntel32K)
 		wantSubagent := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantSubagent32K)
+		wantPair := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantPair)
+		if wantPair {
+			for i := range solveRes.Recommendations {
+				rec := &solveRes.Recommendations[i]
+				if rec.Slot == recommend.SlotPair && rec.ModelID == body.ModelID &&
+					(body.QuantID == "" || strings.EqualFold(rec.Quant.ID, body.QuantID)) {
+					return rec
+				}
+			}
+			return nil
+		}
 		if wantSubagent {
 			for i := range solveRes.Recommendations {
 				rec := &solveRes.Recommendations[i]
@@ -673,8 +684,12 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 	}
 
 	targetRuntimeDir := ""
+	subagentRuntimeDir := ""
 	if rm := s.runtimeMgr(); rm != nil {
 		targetRuntimeDir = rm.PreferredRuntimeDir(recCopy.Engine)
+		if recCopy.PairCompanion != nil {
+			subagentRuntimeDir = rm.PreferredRuntimeDir(recCopy.PairCompanion.Engine)
+		}
 	}
 	defHost, port, attachKey := s.newConfigNetworkDefaults(body.Port)
 	if port <= 0 {
@@ -685,7 +700,12 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	rawYAML := recommend.RenderRecommendedYAML(recCopy, caps, targetRuntimeDir, port)
+	var rawYAML string
+	if recCopy.PairCompanion != nil {
+		rawYAML = recommend.RenderPairYAML(recCopy, *recCopy.PairCompanion, caps, targetRuntimeDir, subagentRuntimeDir, port)
+	} else {
+		rawYAML = recommend.RenderRecommendedYAML(recCopy, caps, targetRuntimeDir, port)
+	}
 	rawYAML = config.ApplyNetworkAndAuthDefaults(rawYAML, recCopy.Engine, defHost, port, attachKey)
 	configsDir := s.currentConfigsDir()
 	_ = os.MkdirAll(configsDir, 0o755)
@@ -705,29 +725,49 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 	}
 
 	var dlJob any
-	var dlNote string
-	if body.DownloadIfMissing && !recCopy.AlreadyDownloaded {
-		if recCopy.Engine == config.EngineStrata && recCopy.Quant.StrataFamily != "" && recCopy.Quant.StrataModel != "" {
-			dlNote = "Strata automatically downloads and verifies this native pack on first launch."
-		} else if mm := s.modelMgr(); mm != nil && recCopy.Quant.Repo != "" && len(recCopy.Quant.Files) > 0 {
-			files := make([]string, 0, len(recCopy.Quant.Files)+1)
-			for _, f := range recCopy.Quant.Files {
+	var dlJobs []any
+	var dlNotes []string
+	queueDownload := func(target recommend.Recommendation, roleLabel string) {
+		if !body.DownloadIfMissing || target.AlreadyDownloaded {
+			return
+		}
+		if target.Engine == config.EngineStrata && target.Quant.StrataFamily != "" && target.Quant.StrataModel != "" {
+			dlNotes = append(dlNotes, fmt.Sprintf("%s: Strata automatically downloads and verifies this native pack on first launch.", roleLabel))
+			return
+		}
+		if mm := s.modelMgr(); mm != nil && target.Quant.Repo != "" && len(target.Quant.Files) > 0 {
+			files := make([]string, 0, len(target.Quant.Files)+1)
+			for _, f := range target.Quant.Files {
 				files = append(files, f.Path)
 			}
-			if recCopy.IncludeVision && recCopy.MMProj != nil && recCopy.MMProj.Repo == recCopy.Quant.Repo && recCopy.MMProj.File != "" {
-				files = append(files, recCopy.MMProj.File)
+			if target.IncludeVision && target.MMProj != nil && target.MMProj.Repo == target.Quant.Repo && target.MMProj.File != "" {
+				files = append(files, target.MMProj.File)
 			}
 			job, derr := mm.StartDownload(models.DownloadRequest{
-				Repo:  recCopy.Quant.Repo,
+				Repo:  target.Quant.Repo,
 				Files: files,
 			})
 			if derr != nil {
-				dlNote = "Config saved, but download did not start: " + derr.Error()
+				dlNotes = append(dlNotes, fmt.Sprintf("%s download did not start: %v", roleLabel, derr))
 			} else {
-				dlJob = job
+				if dlJob == nil {
+					dlJob = job
+				}
+				dlJobs = append(dlJobs, job)
 			}
 		}
 	}
+
+	if recCopy.PairCompanion != nil {
+		// Re-check planner's individual AlreadyDownloaded flag because pair.AlreadyDownloaded is the AND of both.
+		plannerOnly := recCopy
+		plannerOnly.AlreadyDownloaded = recCopy.LocalModelPath != ""
+		queueDownload(plannerOnly, "Planner")
+		queueDownload(*recCopy.PairCompanion, "Subagent")
+	} else {
+		queueDownload(recCopy, "Model")
+	}
+	dlNote := strings.Join(dlNotes, " ")
 
 	view := s.buildConfigView(appCfg, rc)
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -735,6 +775,7 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 		"preview":        view.Preview,
 		"recommendation": recCopy,
 		"download_job":   dlJob,
+		"download_jobs":  dlJobs,
 		"download_note":  dlNote,
 	})
 }

@@ -50,6 +50,10 @@ type Status struct {
 	LastError        string    `json:"last_error,omitempty"`
 	ExitCode         *int      `json:"exit_code,omitempty"`
 	RestartCount     int       `json:"restart_count"`
+	IsPair           bool      `json:"is_pair,omitempty"`
+	PairAliases      []string  `json:"pair_aliases,omitempty"`
+	CompanionEngine  string    `json:"companion_engine,omitempty"`
+	CompanionPID     int       `json:"companion_pid,omitempty"`
 }
 
 type StreamEvent struct {
@@ -59,15 +63,20 @@ type StreamEvent struct {
 }
 
 type activeProc struct {
-	cmd       *exec.Cmd
-	osHandle  *osProcessHandle
-	cancel    context.CancelFunc
-	done      chan struct{}
-	stopReq   bool
-	cfg       config.RunConfig
-	preview   config.CommandPreview
-	tempFiles []string
-	startedAt time.Time
+	cmd                *exec.Cmd
+	osHandle           *osProcessHandle
+	companionCmd       *exec.Cmd
+	companionOSHandle  *osProcessHandle
+	pairMux            *pairMuxServer
+	plannerHealthURL   string
+	companionHealthURL string
+	cancel             context.CancelFunc
+	done               chan struct{}
+	stopReq            bool
+	cfg                config.RunConfig
+	preview            config.CommandPreview
+	tempFiles          []string
+	startedAt          time.Time
 }
 
 type Manager struct {
@@ -219,6 +228,9 @@ func (m *Manager) IsRunning() bool {
 }
 
 func (m *Manager) startInternal(appCfg config.AppConfig, rc config.RunConfig, restartCount int) error {
+	if rc.IsPair() {
+		return m.startPairInternal(appCfg, rc, restartCount)
+	}
 	preview := config.BuildCommand(appCfg, rc)
 	if len(preview.LaunchErrors) > 0 {
 		msg := preview.LaunchErrors[0]
@@ -393,10 +405,18 @@ func (m *Manager) Stop() error {
 	}
 
 	m.notifyStatus(st)
-	m.appendLog("watcher", fmt.Sprintf("Stopping [%s] (PID %d)...", proc.cfg.ID, proc.cmd.Process.Pid))
+	if proc.pairMux != nil {
+		m.appendLog("watcher", fmt.Sprintf("Stopping pair [%s] (planner PID %d, subagent PID %d)...", proc.cfg.ID, proc.cmd.Process.Pid, proc.companionCmd.Process.Pid))
+		proc.pairMux.Close()
+	} else {
+		m.appendLog("watcher", fmt.Sprintf("Stopping [%s] (PID %d)...", proc.cfg.ID, proc.cmd.Process.Pid))
+	}
 
 	proc.cancel()
 	proc.osHandle.terminateGracefully()
+	if proc.companionOSHandle != nil {
+		proc.companionOSHandle.terminateGracefully()
+	}
 
 	select {
 	case <-proc.done:
@@ -404,6 +424,9 @@ func (m *Manager) Stop() error {
 	case <-time.After(5 * time.Second):
 		m.appendLog("watcher", "Graceful stop timed out; forcing termination")
 		proc.osHandle.forceKill()
+		if proc.companionOSHandle != nil {
+			proc.companionOSHandle.forceKill()
+		}
 		select {
 		case <-proc.done:
 			return nil
@@ -421,11 +444,19 @@ func (m *Manager) Shutdown() {
 }
 
 func (m *Manager) readStream(stream string, r io.Reader) {
+	m.readStreamWithPrefix(stream, "", r)
+}
+
+func (m *Manager) readStreamWithPrefix(stream, prefix string, r io.Reader) {
 	scanner := bufio.NewScanner(r)
 	buf := make([]byte, 0, 64*1024)
 	scanner.Buffer(buf, 1024*1024)
 	for scanner.Scan() {
-		m.appendLog(stream, scanner.Text())
+		if prefix != "" {
+			m.appendLog(stream, prefix+scanner.Text())
+		} else {
+			m.appendLog(stream, scanner.Text())
+		}
 	}
 }
 
