@@ -1454,7 +1454,7 @@ func TestUnifiedRecommendationsUIHasNoEngineTabs(t *testing.T) {
 		t.Fatalf("expected 32K subagent config created, got: %s", subRec.Body.String())
 	}
 
-	// Verify creating Slot 5 (shared_pair) on RTX 5090 creates ONE Shared-Weights P2 config with subagent_profile!
+	// Verify creating Slot 5 (Concurrent 2 / shared_pair) on RTX 5090 creates ONE parallel: 2 config with subagent_profile!
 	sharedRec := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/recommendations/create-config", map[string]any{
 		"model_id":            "basalt-muse-glimmer-1.5-30b",
 		"quant_id":            "NVFP4",
@@ -1467,23 +1467,7 @@ func TestUnifiedRecommendationsUIHasNoEngineTabs(t *testing.T) {
 		t.Fatalf("POST /api/recommendations/create-config (shared_pair) status=%d body=%s", sharedRec.Code, sharedRec.Body.String())
 	}
 	if !strings.Contains(sharedRec.Body.String(), `"shared_weights":true`) || !strings.Contains(sharedRec.Body.String(), `"subagent_profile":`) {
-		t.Fatalf("expected shared_weights pair config with subagent_profile, got: %s", sharedRec.Body.String())
-	}
-
-	// Verify creating Slot 6 (pair) on RTX 5090 creates ONE managed Pair RunConfig YAML with companion: block!
-	pairRec := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/recommendations/create-config", map[string]any{
-		"model_id":            "basalt-muse-glimmer-1.5-30b",
-		"quant_id":            "NVFP4",
-		"engine":              "basalt",
-		"variant":             "pair",
-		"preset":              "win-32gb-5090",
-		"download_if_missing": false,
-	})
-	if pairRec.Code != http.StatusCreated {
-		t.Fatalf("POST /api/recommendations/create-config (pair) status=%d body=%s", pairRec.Code, pairRec.Body.String())
-	}
-	if !strings.Contains(pairRec.Body.String(), `"is_pair":true`) || !strings.Contains(pairRec.Body.String(), `"companion":`) {
-		t.Fatalf("expected pair config with companion preview, got: %s", pairRec.Body.String())
+		t.Fatalf("expected shared_weights Concurrent 2 config with subagent_profile, got: %s", sharedRec.Body.String())
 	}
 }
 
@@ -1591,19 +1575,22 @@ func TestMultiFolderModelLibraryAndStarterInLibraryAPIs(t *testing.T) {
 	if err := json.Unmarshal(recRes.Body.Bytes(), &recPayload); err != nil {
 		t.Fatalf("decode /api/recommendations: %v", err)
 	}
-	checkedPair := false
+	checkedShared := false
 	for _, r := range recPayload.Result.Recommendations {
-		if r.Slot == "intelligence" || r.Slot == "pair" {
+		if r.Slot == "pair" {
+			t.Fatalf("unexpected removed pair slot in win-32gb-5090 recommendations: %+v", r)
+		}
+		if r.Slot == "intelligence" || r.Slot == "shared_pair" {
 			if !r.AlreadyDownloaded || r.LocalModelPath != glimmerPath {
 				t.Fatalf("expected slot %s already_downloaded=true with path %q, got %+v", r.Slot, glimmerPath, r)
 			}
-			if r.Slot == "pair" {
-				checkedPair = true
+			if r.Slot == "shared_pair" {
+				checkedShared = true
 			}
 		}
 	}
-	if !checkedPair {
-		t.Fatal("expected pair slot in win-32gb-5090 recommendations")
+	if !checkedShared {
+		t.Fatal("expected shared_pair (Concurrent 2) slot in win-32gb-5090 recommendations")
 	}
 
 	// 6. UI contains multi-folder Settings input, In Library indicator, and Parallel 2 possible badge elements.

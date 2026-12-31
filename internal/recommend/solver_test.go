@@ -90,21 +90,23 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 		}
 	}
 
-	// 1. RTX 5090 (32 GB / 32 GB) settles on Basalt for Slots 1, 2, 4 + Slot 5 Dual-Model Pair
-	//    (Basalt Glimmer 30B Planner + verified llama.cpp Gemma 4 E4B 32K Co-Resident Subagent)!
+	// 1. RTX 5090 (32 GB / 32 GB) settles on Basalt for Slots 1, 2, 4 + Slot 5 Concurrent 2 (no Dual-Model Pair slot).
 	caps5090 := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: "win-32gb-5090"})
 	res5090 := Solve(cat, caps5090, SolveOptions{})
 	if res5090.SelectedEngine != config.EngineBasalt {
 		t.Fatalf("5090 SelectedEngine = %q, want basalt", res5090.SelectedEngine)
 	}
 	if len(res5090.Recommendations) < 4 {
-		t.Fatalf("5090 expected >=4 slots (Slots 1, 2, 4 + Slot 5 Pair), got %d", len(res5090.Recommendations))
+		t.Fatalf("5090 expected >=4 slots (Slots 1, 2, 4 + Slot 5 Concurrent 2), got %d", len(res5090.Recommendations))
 	}
-	var sub5090, shared5090, pair5090 *Recommendation
+	var sub5090, shared5090 *Recommendation
 	for i := range res5090.Recommendations {
 		r := &res5090.Recommendations[i]
-		if r.Slot != SlotPair && r.Engine != config.EngineBasalt {
-			t.Fatalf("5090 expected Basalt across all standalone & shared-weights slots, got %q for %s (%s)", r.Engine, r.ModelID, r.Slot)
+		if r.Slot == SlotPair {
+			t.Fatalf("5090 must NOT emit removed SlotPair Dual-Model Pair recommendation, got %+v", r)
+		}
+		if r.Engine != config.EngineBasalt {
+			t.Fatalf("5090 expected Basalt across all slots, got %q for %s (%s)", r.Engine, r.ModelID, r.Slot)
 		}
 		if strings.Contains(r.ModelID, "flash-next") {
 			t.Fatalf("32/32 RTX 5090 must not recommend RAM-thrashing 120B flash-next")
@@ -115,9 +117,6 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 		if r.Slot == SlotSharedPair {
 			shared5090 = r
 		}
-		if r.Slot == SlotPair {
-			pair5090 = r
-		}
 	}
 	if res5090.Recommendations[0].ModelID != "basalt-muse-glimmer-1.5-30b" || res5090.Recommendations[1].ModelID != "basalt-qwen4-35b-a3b" {
 		t.Fatalf("5090 slots = [%s, %s], want [basalt-muse-glimmer-1.5-30b, basalt-qwen4-35b-a3b]",
@@ -126,53 +125,42 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	if sub5090 == nil || sub5090.ContextSize != FloorMinContext || sub5090.ModelID != "basalt-qwen4-35b-a3b" {
 		t.Fatalf("5090 Slot 4 expected full-GPU Basalt Qwen4-35B 32K subagent, got %+v", sub5090)
 	}
-	if shared5090 == nil || shared5090.ModelID != "basalt-muse-glimmer-1.5-30b" || shared5090.Parallel != 2 || shared5090.PerSlotContext != 131072 {
-		t.Fatalf("5090 Slot 5 expected Shared-Weights Basalt Glimmer 2x128K P2, got %+v", shared5090)
+	if shared5090 == nil || shared5090.ModelID != "basalt-muse-glimmer-1.5-30b" || shared5090.Parallel != 2 || shared5090.PerSlotContext < 131072 {
+		t.Fatalf("5090 Slot 5 expected Concurrent 2 Basalt Glimmer >=2x128K P2, got %+v", shared5090)
+	}
+	if !strings.Contains(shared5090.SlotTitle, "Concurrent 2") {
+		t.Fatalf("5090 Slot 5 expected Concurrent 2 title, got %q", shared5090.SlotTitle)
 	}
 	sharedRC, serr := config.ParseRunConfigYAML(shared5090.YAML, shared5090.SuggestedConfigID)
 	if serr != nil || !sharedRC.IsSharedPair() || sharedRC.SubagentProfile.ReasoningEffort != "low" {
-		t.Fatalf("5090 Slot 5 Shared-Weights YAML invalid: err=%v rc=%+v\n%s", serr, sharedRC, shared5090.YAML)
-	}
-	if pair5090 == nil || pair5090.PairCompanion == nil {
-		t.Fatalf("5090 expected Slot 6 Dual-Model Pair, got %+v", res5090.Recommendations)
-	}
-	if baseModelKey(pair5090.PairCompanion.ModelID) == baseModelKey(pair5090.ModelID) || pair5090.Memory.TotalEstVRAMMiB > caps5090.Headroom.UsableVRAMMiB {
-		t.Fatalf("5090 Slot 6 expected DISTINCT companion model within usable VRAM, got planner=%s companion=%s combined=%d usable=%d",
-			pair5090.ModelID, pair5090.PairCompanion.ModelID, pair5090.Memory.TotalEstVRAMMiB, caps5090.Headroom.UsableVRAMMiB)
+		t.Fatalf("5090 Slot 5 Concurrent 2 YAML invalid: err=%v rc=%+v\n%s", serr, sharedRC, shared5090.YAML)
 	}
 	if !sub5090.Parallel2Possible || sub5090.Parallel != 1 || sub5090.Parallel2Note == "" {
 		t.Fatalf("5090 Slot 4 expected Parallel2Possible=true with Parallel=1 baseline, got possible=%v parallel=%d note=%q",
 			sub5090.Parallel2Possible, sub5090.Parallel, sub5090.Parallel2Note)
 	}
-	pairRC, perr := config.ParseRunConfigYAML(pair5090.YAML, pair5090.SuggestedConfigID)
-	if perr != nil || !pairRC.IsPair() {
-		t.Fatalf("5090 Slot 6 YAML did not parse as a valid pair config: err=%v\n%s", perr, pair5090.YAML)
-	}
 
 	// 2. 24 GB VRAM + 64 GB RAM (Headless Linux): hypothetical Strata Qwen3.8-Flash-Next IQ3_XXS wins Slot 1 (Tier 5)
-	//    with explicit EstimatedNote, full-GPU Strata Qwen4 Subagent (Slot 4), AND Slot 5 Pair!
+	//    with explicit EstimatedNote and full-GPU Strata Qwen4 Subagent (Slot 4), without Dual-Model Pair slot.
 	caps24x64 := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: "linux-24gb-headless"})
 	res24x64 := Solve(cat, caps24x64, SolveOptions{})
-	if len(res24x64.Recommendations) < 4 {
-		t.Fatalf("24GB+64RAM expected >=4 slots (incl. Slot 5 Pair), got %d", len(res24x64.Recommendations))
+	if len(res24x64.Recommendations) < 3 {
+		t.Fatalf("24GB+64RAM expected >=3 slots, got %d", len(res24x64.Recommendations))
 	}
 	if res24x64.Recommendations[0].ModelID != "strata-qwen38-flash-next" || res24x64.Recommendations[0].EstimatedNote == "" {
 		t.Fatalf("24/64 Slot 1 expected hypothetical strata-qwen38-flash-next with EstimatedNote, got %+v", res24x64.Recommendations[0])
 	}
-	var sub24x64, pair24x64 *Recommendation
+	var sub24x64 *Recommendation
 	for i := range res24x64.Recommendations {
+		if res24x64.Recommendations[i].Slot == SlotPair {
+			t.Fatalf("24/64 must NOT emit removed SlotPair recommendation, got %+v", res24x64.Recommendations[i])
+		}
 		if res24x64.Recommendations[i].Slot == SlotSubagent {
 			sub24x64 = &res24x64.Recommendations[i]
-		}
-		if res24x64.Recommendations[i].Slot == SlotPair {
-			pair24x64 = &res24x64.Recommendations[i]
 		}
 	}
 	if sub24x64 == nil || sub24x64.ContextSize != FloorMinContext || sub24x64.ModelID != "strata-qwen4-35b-a3b" {
 		t.Fatalf("24/64 Slot 4 expected full-GPU Strata Qwen4 32K subagent, got %+v", sub24x64)
-	}
-	if pair24x64 == nil || pair24x64.PairCompanion == nil || pair24x64.PairCompanion.ModelID != "llamacpp-muse-glimmer-1.5-30b" {
-		t.Fatalf("24/64 expected Slot 5 Dual-Model Pair with coding-reliable Glimmer 30B GSQ-RCO subagent, got %+v", pair24x64)
 	}
 
 	// Verify 8 GB tight Slot 1 does NOT falsely suggest parallel: 2.
@@ -297,7 +285,7 @@ func TestSolveDetectsWeightsAcrossExtraModelsDirsIncludingPair(t *testing.T) {
 		ExtraModelsDirs: []string{extraDir},
 	})
 
-	var foundSlot1, foundShared, foundPair bool
+	var foundSlot1, foundShared bool
 	for _, r := range res.Recommendations {
 		if r.Slot == SlotIntelligence {
 			foundSlot1 = true
@@ -308,21 +296,15 @@ func TestSolveDetectsWeightsAcrossExtraModelsDirsIncludingPair(t *testing.T) {
 		if r.Slot == SlotSharedPair {
 			foundShared = true
 			if !r.AlreadyDownloaded || r.LocalModelPath != glimmerPath {
-				t.Fatalf("expected Slot 5 Shared-Weights Glimmer detected in ExtraModelsDirs (%q), got downloaded=%v path=%q", glimmerPath, r.AlreadyDownloaded, r.LocalModelPath)
+				t.Fatalf("expected Slot 5 Concurrent 2 Glimmer detected in ExtraModelsDirs (%q), got downloaded=%v path=%q", glimmerPath, r.AlreadyDownloaded, r.LocalModelPath)
 			}
 		}
 		if r.Slot == SlotPair {
-			foundPair = true
-			if !r.AlreadyDownloaded || r.LocalModelPath != glimmerPath {
-				t.Fatalf("expected Slot 6 Pair Planner detected in ExtraModelsDirs (%q), got downloaded=%v path=%q", glimmerPath, r.AlreadyDownloaded, r.LocalModelPath)
-			}
-			if r.PairCompanion == nil || !r.PairCompanion.AlreadyDownloaded || r.PairCompanion.LocalModelPath == "" {
-				t.Fatalf("expected Slot 6 Pair Subagent detected in ExtraModelsDirs, got %+v", r.PairCompanion)
-			}
+			t.Fatalf("unexpected removed SlotPair in 5090 recommendations: %+v", r)
 		}
 	}
-	if !foundSlot1 || !foundShared || !foundPair {
-		t.Fatalf("expected Slot 1, Slot 5 SharedPair, and Slot 6 Pair in 5090 recommendations, got s1=%v shared=%v pair=%v", foundSlot1, foundShared, foundPair)
+	if !foundSlot1 || !foundShared {
+		t.Fatalf("expected Slot 1 and Slot 5 Concurrent 2 in 5090 recommendations, got s1=%v shared=%v", foundSlot1, foundShared)
 	}
 }
 

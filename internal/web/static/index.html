@@ -1967,7 +1967,7 @@
               <div class="pane-top">
                 <div>
                   <div class="pane-title">Recommended for Your PC</div>
-                  <div class="status-meta" style="white-space:normal;">Engine-agnostic slots sized to your largest GPU: <strong>Best Intelligence</strong> (≥64K), <strong>High Context</strong> (128K+), <strong>Max Speed</strong>, <strong>Best Subagent</strong> (32K), and <strong>Dual-Model Pair</strong> (when co-resident VRAM fits)</div>
+                  <div class="status-meta" style="white-space:normal;">Engine-agnostic slots sized to your largest GPU: <strong>Best Intelligence</strong> (≥64K), <strong>High Context</strong> (128K+), <strong>Max Speed</strong>, <strong>Best Subagent</strong> (32K), and <strong>Concurrent 2</strong> (2×128K+)</div>
                 </div>
                 <div class="pane-actions">
                   <button id="btnRefreshRecs" type="button" class="small">Refresh</button>
@@ -6103,7 +6103,7 @@ tasks:
       const mem = cur.memory || {};
       const pct = mem.usable_vram_mib > 0 ? Math.min(100, Math.round((mem.total_est_vram_mib / mem.usable_vram_mib) * 100)) : 0;
       const tightCls = pct >= 92 ? ' tight' : '';
-      const slotLabel = cur.slot_title || (cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot === 'subagent' ? 'Slot 4 · Best Subagent (32K)' : cur.slot === 'shared_pair' ? 'Slot 5 · Shared-Weights Orchestration (parallel: 2)' : cur.slot === 'pair' ? 'Slot 6 · Dual-Model Pair (Two Different Models)' : cur.slot);
+      const slotLabel = cur.slot_title || (cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot === 'subagent' ? 'Slot 4 · Best Subagent (32K)' : cur.slot === 'shared_pair' ? 'Slot 5 · Concurrent 2 (parallel: 2)' : cur.slot);
       const vb = cur.verified_benchmark;
       let verifiedHtml = '';
       if (vb && vb.avg_gen_tps > 0) {

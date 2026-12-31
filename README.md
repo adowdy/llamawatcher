@@ -34,7 +34,7 @@ No terminal required: download the app, double-click, follow the 4-step **Guided
 ## Key Features
 
 - **Unified First-Time Setup Wizard**: Account creation, optional API key generation, multi-folder workspace paths, universal **Hello World** starter (`Qwen2.5 0.5B`), live `/health` status, browser chat link, and hardware-aware model sizing in one modal flow.
-- **Hardware-Aware Recommendations (Engine-Agnostic)**: Automatically detects your largest GPU, system RAM, and Windows/Linux desktop headroom to pick the best engine (`llama.cpp`, `Basalt`, or `Strata`) and fill curated slots — **Best Intelligence** (≥64K), **High Context** (128K+), **Max Speed**, **Best Subagent** (32K), **Shared-Weights `parallel: 2` Dual-Profile**, and **Dual-Model Pairs** — with staggered startup to prevent RAM spikes on 32 GB hosts (see [`docs/hardware-sizing-guide.md`](docs/hardware-sizing-guide.md)).
+- **Hardware-Aware Recommendations (Engine-Agnostic)**: Automatically detects your largest GPU, system RAM, and Windows/Linux desktop headroom to pick the best engine (`llama.cpp`, `Basalt`, or `Strata`) and fill curated slots — **Best Intelligence** (≥64K), **High Context** (128K+), **Max Speed**, **Best Subagent** (32K), and **Concurrent 2** (`2×128K+`, `parallel: 2`) (see [`docs/hardware-sizing-guide.md`](docs/hardware-sizing-guide.md)).
 - **Multi-Folder Runtimes & Models Libraries**: Keep `llama.cpp` / `Basalt` / `Strata` binaries and model weights across multiple drives (`C:\`, `D:\`, `E:\`, NAS mounts). Configs, Engine Manager, Recommended picks, and Quick Smoke-Test starters scan every configured folder equally and show **`✓ In Library`** instead of re-downloading.
 - **Easy-to-Edit YAML Run Configs & Live CLI Preview**: Any engine flag works out of the box with live `--help` schema validation, hover tooltips, portable shorthand filenames, and **Copy AI Context** / **Paste & Test** agent tuning loops.
 - **Measured-Only Speed-Tier Badges**: Run real benchmarks to earn honest speed tags (`xslow`, `slow`, `medium`, `med-high`, `fast` [50–90 tok/s], and CSS tartan **`xfast`** [90+ tok/s]).
@@ -96,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -DefaultConfig qwen
 
 ## Config Format & Example Library
 
-Each `configs/<id>.yaml` file defines one runnable configuration (files prefixed with `_`, like `_app.yaml`, hold global defaults). Browse ready-to-use examples in [`configs/examples/`](configs/examples/README.md) — from the universal [`hello-world-qwen25-0.5b.yaml`](configs/examples/hello-world-qwen25-0.5b.yaml) starter to calibrated 8 GB–32 GB tier configs, `Shared-Weights parallel: 2` Dual-Profile setups, and `Dual-Model Pairs`.
+Each `configs/<id>.yaml` file defines one runnable configuration (files prefixed with `_`, like `_app.yaml`, hold global defaults). Browse ready-to-use examples in [`configs/examples/`](configs/examples/README.md) — from the universal [`hello-world-qwen25-0.5b.yaml`](configs/examples/hello-world-qwen25-0.5b.yaml) starter to calibrated 8 GB–32 GB tier configs and `Concurrent 2` (`parallel: 2`) setups.
 
 ```yaml
 engine: llama.cpp
