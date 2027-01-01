@@ -37,6 +37,19 @@ func SetEnabled(enabled bool, configsDir string) error {
 
 // SetEnabledWithHome adds or removes the HKCU Run startup entry preserving optional --home and --configs overrides.
 func SetEnabledWithHome(enabled bool, configsDir, homeDir string) error {
+	if !enabled {
+		return SetEnabledForExe(false, "", configsDir, homeDir)
+	}
+	exePath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("resolve executable path: %w", err)
+	}
+	return SetEnabledForExe(true, exePath, configsDir, homeDir)
+}
+
+// SetEnabledForExe adds or removes the HKCU Run startup entry pointing explicitly at exePath.
+// Used by the self-updater so Windows login autostart always tracks the newly installed binary.
+func SetEnabledForExe(enabled bool, exePath, configsDir, homeDir string) error {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
 	if err != nil {
 		return fmt.Errorf("open Windows Run key: %w", err)
@@ -51,9 +64,9 @@ func SetEnabledWithHome(enabled bool, configsDir, homeDir string) error {
 		return err
 	}
 
-	exePath, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("resolve executable path: %w", err)
+	exePath = strings.TrimSpace(exePath)
+	if exePath == "" {
+		return fmt.Errorf("executable path is empty")
 	}
 	exePath, err = filepath.Abs(exePath)
 	if err != nil {

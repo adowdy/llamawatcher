@@ -50,6 +50,7 @@ func main() {
 	noBrowserFlag := flag.Bool("no-browser", false, "Do not automatically open the web dashboard in the default browser on launch")
 	resetPwdFlag := flag.Bool("reset-password", false, "Clear stored admin password so first-run setup can be completed on http://127.0.0.1")
 	waitPidFlag := flag.Int("wait-pid", 0, "Internal: wait for this process to exit before starting (used by the self-updater relaunch)")
+	updatedFromFlag := flag.String("updated-from", "", "Internal: previous executable path before self-update relocation")
 	flag.Parse()
 
 	if *waitPidFlag > 0 {
@@ -208,6 +209,18 @@ func main() {
 			log.Printf("refresh Start with Windows command: %v", err)
 		}
 	}
+	if canon := updater.CanonicalExePath(); canon != "" {
+		if exe, err := os.Executable(); err == nil {
+			if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+				exe = resolved
+			}
+			if updater.SamePath(exe, canon) {
+				if err := updater.EnsureStartMenuShortcut(exe); err != nil {
+					log.Printf("refresh Start Menu shortcut: %v", err)
+				}
+			}
+		}
+	}
 
 	webSrv := web.NewServer(configsDir, appCfg, mgr, benchMgr, settingsStore)
 	webSrv.SetStateStore(stateStore)
@@ -340,7 +353,7 @@ func main() {
 
 	if version.IsRelease() {
 		log.Printf("LlamaWatcher build %s", version.String())
-		if updSvc := startSelfUpdater(updCtx, settingsStore, mgr, secretStore, shutdown); updSvc != nil {
+		if updSvc := startSelfUpdater(updCtx, settingsStore, mgr, secretStore, *configsFlag, *homeFlag, *updatedFromFlag, shutdown); updSvc != nil {
 			webSrv.SetUpdater(updSvc)
 		}
 	}
