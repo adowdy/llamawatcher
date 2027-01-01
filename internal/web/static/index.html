@@ -454,7 +454,6 @@
     .pill.engine-llamacpp { color: #f472b6; border-color: rgba(244, 114, 182, 0.45); background: rgba(236, 72, 153, 0.15); }
     .pill.engine-default { color: var(--muted); border-color: var(--border); background: var(--panel-2); }
     .pill.score { color: #fde047; border-color: rgba(253, 224, 71, 0.45); background: rgba(234, 179, 8, 0.14); }
-    .pill.remote { color: #2dd4bf; border-color: rgba(45, 212, 191, 0.45); background: rgba(20, 184, 166, 0.14); }
     .pill.speed-too-slow, .pill.speed-xslow { color: #fca5a5; border-color: rgba(239, 68, 68, 0.55); background: rgba(127, 29, 29, 0.45); }
     .pill.speed-human-reading, .pill.speed-slow { color: #fdba74; border-color: rgba(249, 115, 22, 0.5); background: rgba(154, 52, 18, 0.35); }
     .pill.speed-agentic-poor, .pill.speed-medium { color: #fde68a; border-color: rgba(245, 158, 11, 0.5); background: rgba(146, 64, 14, 0.32); }
@@ -1986,6 +1985,14 @@
                   <div id="modelsRootMeta" class="asset-path"></div>
                 </div>
                 <div class="pane-actions">
+                  <select id="localModelsSort" class="ui-select" aria-label="Sort local models" title="Sort local models" style="padding:4px 8px;font-size:12px;">
+                    <option value="recent">Sort: Recent</option>
+                    <option value="params_desc">Sort: Params (Largest)</option>
+                    <option value="params_asc">Sort: Params (Smallest)</option>
+                    <option value="size_desc">Sort: File Size (Largest)</option>
+                    <option value="size_asc">Sort: File Size (Smallest)</option>
+                    <option value="name_asc">Sort: Name (A–Z)</option>
+                  </select>
                   <button id="btnOpenModelsDirFromTab" type="button" class="small">Open Folder</button>
                   <button id="btnRefreshModels" type="button" class="small">Refresh</button>
                 </div>
@@ -2720,6 +2727,7 @@ server:
       extraModelsDirs: [],
       starterModels: [],
       localModels: [],
+      localModelsSort: ['recent', 'params_desc', 'params_asc', 'size_desc', 'size_asc', 'name_asc'].includes(localStorage.getItem('lw_local_models_sort')) ? localStorage.getItem('lw_local_models_sort') : 'recent',
       modelDlJob: null,
       modelPollTimer: null,
       powerPollTimer: null,
@@ -3119,7 +3127,6 @@ server:
         if (isActive) pill = `<span class="pill running">active</span>`;
         else if (hasErrors) pill = `<span class="pill warn">check</span>`;
         const defPill = cfg.id === state.defaultConfigId ? `<span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.45);">default</span>` : '';
-        const remotePill = cfg.allow_remote_run ? `<span class="pill remote" title="Approved for remote Runner tokens">remote</span>` : '';
         const engPill = (cfg.companion && cfg.companion.model)
           ? `${renderEngineBadge(cfg.engine, true)} <span class="pill" style="color:#67e8f9;border-color:rgba(34,211,238,0.45);" title="Dual-model Pair Mux (${escapeHtml(cfg.engine)} + ${escapeHtml(cfg.companion.engine || cfg.engine)})">pair</span>`
           : renderEngineBadge(cfg.engine, true);
@@ -3150,7 +3157,7 @@ server:
             <button type="button" class="icon-btn config-menu-btn" data-config-menu="${escapeHtml(cfg.id)}" aria-haspopup="menu" aria-expanded="false" title="Config actions">⋯</button>
           </div>
           <div class="config-item-tags">
-            ${engPill}${pill}${defPill}${remotePill}${scorePill}${speedTierPill}${timeTag}
+            ${engPill}${pill}${defPill}${scorePill}${speedTierPill}${timeTag}
           </div>
         `;
         row.onclick = () => selectConfig(cfg.id);
@@ -5997,10 +6004,73 @@ tasks:
       }
     }
 
+    const LOCAL_MODEL_SORTS = ['recent', 'params_desc', 'params_asc', 'size_desc', 'size_asc', 'name_asc'];
+
+    function normalizeLocalModelsSort(mode) {
+      return LOCAL_MODEL_SORTS.includes(mode) ? mode : 'recent';
+    }
+
+    function formatParamsB(val) {
+      const n = Number(val || 0);
+      if (!(n > 0)) return '';
+      if (n < 0.5) {
+        return `${Math.round(n * 1000)}M`;
+      }
+      const rounded = Math.round(n * 10) / 10;
+      return Number.isInteger(rounded) ? `${rounded}B` : `${rounded.toFixed(1)}B`;
+    }
+
+    function getSortedLocalModels(items) {
+      const list = [...(items || [])];
+      const mode = normalizeLocalModelsSort(state.localModelsSort);
+      const cmpName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
+      if (mode === 'params_desc') {
+        return list.sort((a, b) => {
+          const ap = Number(a.params_b || 0);
+          const bp = Number(b.params_b || 0);
+          if ((ap > 0) !== (bp > 0)) return ap > 0 ? -1 : 1;
+          if (ap !== bp) return bp - ap;
+          const sz = Number(b.size_bytes || 0) - Number(a.size_bytes || 0);
+          return sz !== 0 ? sz : cmpName(a, b);
+        });
+      }
+      if (mode === 'params_asc') {
+        return list.sort((a, b) => {
+          const ap = Number(a.params_b || 0);
+          const bp = Number(b.params_b || 0);
+          if ((ap > 0) !== (bp > 0)) return ap > 0 ? -1 : 1;
+          if (ap !== bp) return ap - bp;
+          const sz = Number(a.size_bytes || 0) - Number(b.size_bytes || 0);
+          return sz !== 0 ? sz : cmpName(a, b);
+        });
+      }
+      if (mode === 'size_desc') {
+        return list.sort((a, b) => {
+          const sz = Number(b.size_bytes || 0) - Number(a.size_bytes || 0);
+          return sz !== 0 ? sz : cmpName(a, b);
+        });
+      }
+      if (mode === 'size_asc') {
+        return list.sort((a, b) => {
+          const sz = Number(a.size_bytes || 0) - Number(b.size_bytes || 0);
+          return sz !== 0 ? sz : cmpName(a, b);
+        });
+      }
+      if (mode === 'name_asc') {
+        return list.sort(cmpName);
+      }
+      return list.sort((a, b) => {
+        const am = parseTimestampMs(a.modified_at);
+        const bm = parseTimestampMs(b.modified_at);
+        if (am !== bm) return bm - am;
+        return cmpName(a, b);
+      });
+    }
+
     function renderLocalModels() {
       const list = el('localModelsList');
       if (!list) return;
-      const items = state.localModels || [];
+      const items = getSortedLocalModels(state.localModels || []);
       if (items.length === 0) {
         list.innerHTML = '<div class="status-meta">No local .gguf, .basalt, or .strata files found in your Models directory yet.</div>';
         return;
@@ -6010,6 +6080,7 @@ tasks:
         const row = document.createElement('div');
         row.className = 'asset-row';
         const engLabel = runtimeEngineLabel(m.engine || 'llama.cpp');
+        const paramPill = m.params_b > 0 ? `<span class="pill" title="Total parameters">${escapeHtml(formatParamsB(m.params_b))}</span>` : '';
         const quantPill = m.quant ? `<span class="pill">${escapeHtml(m.quant)}</span>` : '';
         const shardPill = m.shard_count > 1 ? `<span class="pill">${m.shard_count} shards</span>` : '';
         const mmPill = m.paired_mmproj ? `<span class="pill">+mmproj</span>` : '';
@@ -6021,7 +6092,7 @@ tasks:
             <div class="asset-title-row">
               <span>${escapeHtml(m.name)}</span>
               <span class="pill engine-badge">${escapeHtml(engLabel)}</span>
-              ${quantPill}${shardPill}${mmPill}${libPill}
+              ${paramPill}${quantPill}${shardPill}${mmPill}${libPill}
               <span class="status-meta">${formatBytes(m.size_bytes)}</span>
             </div>
             <div class="asset-path" title="${escapeHtml(m.path)}">${escapeHtml(elideMiddlePath(m.path, 54))}</div>
@@ -6532,6 +6603,14 @@ tasks:
           state.modelDlJob = res.job || null;
           renderModelDownloadJob();
         } catch (e) { showToast(e.message, true); }
+      };
+    }
+    if (el('localModelsSort')) {
+      el('localModelsSort').value = normalizeLocalModelsSort(state.localModelsSort);
+      el('localModelsSort').onchange = () => {
+        state.localModelsSort = normalizeLocalModelsSort(el('localModelsSort').value);
+        try { localStorage.setItem('lw_local_models_sort', state.localModelsSort); } catch (_) {}
+        renderLocalModels();
       };
     }
     if (el('btnRefreshModels')) el('btnRefreshModels').onclick = loadModelsState;

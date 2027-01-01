@@ -222,3 +222,34 @@ func TestMultiFolderModelLibraryListFindAndSafeDelete(t *testing.T) {
 		t.Fatalf("expected %q removed, err=%v", eModel, err)
 	}
 }
+
+func TestDetectParamsB(t *testing.T) {
+	tests := []struct {
+		name string
+		want float64
+	}{
+		{"Qwen4-35B-A3B-NVFP4.basalt", 35},
+		{"Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", 35},
+		{"Qwen4-A3B-35B.gguf", 35},
+		{"Gemma-4-26B-A4B-it-NVFP4-F8.basalt", 26},
+		{"gemma-4-E2B-it-Q4_K_M.gguf", 2},
+		{"gemma-4-E4B-it-UD-Q4_K_XL.gguf", 4},
+		{"Muse-Glimmer-1.5-30B-NVFP4.basalt", 30},
+		{"Qwen3.8-27B-UD-Q5_K_M.gguf", 27},
+		{"gemma-4-12b-it-UD-Q4_K_XL.gguf", 12},
+		{"Qwen3.5-9B-UD-Q4_K_XL.gguf", 9},
+		{"Qwen2.5-0.5B-Instruct-Q4_K_M.gguf", 0.5},
+		{"Phi-4-mini-3.8B-Q4_K_M.gguf", 3.8},
+		{"Mixtral-8x7B-Instruct-v0.1.Q4_K_M.gguf", 56},
+		{"SmolLM2-360M-Instruct-Q8_0.gguf", 0.36},
+		{"only-active-A3B-Q4_K_M.gguf", 0},
+		{"unknown-model-BF16.gguf", 0},
+		{"dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf", 30},
+	}
+	for _, tc := range tests {
+		got := DetectParamsB(tc.name)
+		if got != tc.want {
+			t.Errorf("DetectParamsB(%q) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -38,6 +38,7 @@ type LocalModel struct {
 	Name         string    `json:"name"`
 	Engine       string    `json:"engine"` // llama.cpp | basalt | strata
 	Quant        string    `json:"quant,omitempty"`
+	ParamsB      float64   `json:"params_b,omitempty"`
 	SizeBytes    int64     `json:"size_bytes"`
 	ShardCount   int       `json:"shard_count"`
 	ShardPaths   []string  `json:"shard_paths,omitempty"`
