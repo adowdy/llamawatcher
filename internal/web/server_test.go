@@ -1684,7 +1684,7 @@ func TestModelWeightDirectoryWorkflowEndToEnd(t *testing.T) {
 		t.Fatalf("PUT initial settings = %d %s", rec.Code, rec.Body.String())
 	}
 	prevBefore := doJSONReq(t, h, http.MethodPost, "/api/configs/preview", map[string]string{"raw_yaml": cfgYAML})
-	if prevBefore.Code != http.StatusOK || !strings.Contains(prevBefore.Body.String(), "not found") {
+	if prevBefore.Code != http.StatusOK || !strings.Contains(prevBefore.Body.String(), "model file not found") {
 		t.Fatalf("expected missing model warning before adding extraDir, got %d %s", prevBefore.Code, prevBefore.Body.String())
 	}
 
@@ -1696,14 +1696,14 @@ func TestModelWeightDirectoryWorkflowEndToEnd(t *testing.T) {
 		t.Fatalf("PUT add extraDir = %d %s", rec.Code, rec.Body.String())
 	}
 	prevAfter := doJSONReq(t, h, http.MethodPost, "/api/configs/preview", map[string]string{"raw_yaml": cfgYAML})
-	if prevAfter.Code != http.StatusOK || strings.Contains(prevAfter.Body.String(), "not found") {
+	if prevAfter.Code != http.StatusOK || strings.Contains(prevAfter.Body.String(), "model file not found") {
 		t.Fatalf("expected model resolved after adding extraDir, got %d %s", prevAfter.Code, prevAfter.Body.String())
 	}
 	if !strings.Contains(prevAfter.Body.String(), "added-dir-model.gguf") {
 		t.Fatalf("expected resolved added-dir-model.gguf path in preview: %s", prevAfter.Body.String())
 	}
 	cfgsRec := doJSONReq(t, h, http.MethodGet, "/api/configs", nil)
-	if cfgsRec.Code != http.StatusOK || strings.Contains(cfgsRec.Body.String(), "not found") {
+	if cfgsRec.Code != http.StatusOK || strings.Contains(cfgsRec.Body.String(), "model file not found") {
 		t.Fatalf("expected GET /api/configs to resolve shorthand model in extraDir, got %d %s", cfgsRec.Code, cfgsRec.Body.String())
 	}
 	mdlRec := doJSONReq(t, h, http.MethodGet, "/api/models", nil)
@@ -1734,7 +1734,7 @@ func TestModelWeightDirectoryWorkflowEndToEnd(t *testing.T) {
 	}
 	// Still resolves cleanly across both folders after star swap!
 	prevStar := doJSONReq(t, h, http.MethodPost, "/api/configs/preview", map[string]string{"raw_yaml": cfgYAML})
-	if prevStar.Code != http.StatusOK || strings.Contains(prevStar.Body.String(), "not found") {
+	if prevStar.Code != http.StatusOK || strings.Contains(prevStar.Body.String(), "model file not found") {
 		t.Fatalf("expected model still resolved after starring extraDir, got %d %s", prevStar.Code, prevStar.Body.String())
 	}
 }
