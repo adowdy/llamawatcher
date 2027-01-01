@@ -1195,8 +1195,64 @@
     .drawer-backdrop { display: none; }
     .telemetry-shell { flex-shrink: 0; }
     .form-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .input-action-row { display: flex; gap: 8px; min-width: 0; }
+    .input-action-row { display: flex; gap: 8px; min-width: 0; align-items: center; }
     .input-action-row input { flex: 1; min-width: 0; }
+    .dir-list-row { display: flex; gap: 6px; min-width: 0; align-items: center; }
+    .dir-list-row input {
+      flex: 1;
+      min-width: 0;
+      background: #080c15;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      outline: none;
+    }
+    .dir-list-row input:focus { border-color: var(--accent); }
+    .dir-list-row input.dir-input-dirty {
+      border-color: rgba(56, 189, 248, 0.8);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.28);
+    }
+    .dir-list-row.is-default-row input:not(.dir-input-dirty) {
+      border-color: rgba(250, 204, 21, 0.42);
+    }
+    .dir-star-btn {
+      min-width: 90px;
+      height: 32px;
+      padding: 0 9px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #0b1220;
+      color: var(--muted);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    }
+    .dir-star-btn:hover:not(:disabled) {
+      color: #fde047;
+      border-color: rgba(250, 204, 21, 0.65);
+      background: rgba(234, 179, 8, 0.12);
+    }
+    .dir-star-btn.is-default {
+      color: #facc15;
+      border-color: rgba(250, 204, 21, 0.72);
+      background: rgba(234, 179, 8, 0.16);
+      cursor: default;
+    }
+    .dir-star-btn:disabled:not(.is-default) {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
 
     @media (max-width: 900px) {
       .mobile-only { display: inline-flex; }
@@ -1655,13 +1711,6 @@
               </div>
             </div>
             <div class="form-field">
-              <label for="setModelsDir">Primary Models Directory (new downloads go here)</label>
-              <div class="input-action-row">
-                <input id="setModelsDir" type="text" style="font-family:var(--mono);" />
-                <button id="btnOpenModelsDir" type="button" class="small">Open</button>
-              </div>
-            </div>
-            <div class="form-field">
               <label for="setSuitesDir">Custom Suites Directory (YAML benchmarks)</label>
               <div class="input-action-row">
                 <input id="setSuitesDir" type="text" style="font-family:var(--mono);" />
@@ -1681,15 +1730,14 @@
             </div>
           </div>
           <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:10px;display:flex;flex-direction:column;gap:8px;">
-            <div>
-              <label for="setNewExtraModelDir" style="font-size:12px;color:var(--muted);display:block;margin-bottom:2px;">Additional Model Library Folders (scanned for existing weights across drives)</label>
-              <div class="status-meta" style="white-space:normal;">Recommended configs and quick smoke-test models check every configured folder so existing local weights are detected as <strong>✓ In Library</strong> instead of re-downloading.</div>
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div>
+                <div style="font-size:13px;font-weight:600;color:var(--text);">Model Weight Directories</div>
+                <div class="status-meta" style="white-space:normal;">The starred (★) folder is the default for new downloads and configs. Every listed folder is searched equally by Run Configs, Local Models, and Recommended picks (<code>✓ In Library</code>).</div>
+              </div>
+              <button id="btnAddModelWeightDir" type="button" class="small primary" title="Add a new model weight directory row">+ Add Directory</button>
             </div>
-            <div id="extraModelsDirsList" style="display:flex;flex-direction:column;gap:6px;"></div>
-            <div class="input-action-row">
-              <input id="setNewExtraModelDir" type="text" placeholder="e.g. E:\weights or /mnt/models" style="font-family:var(--mono);" />
-              <button id="btnAddExtraModelDir" type="button" class="small primary">Add Folder</button>
-            </div>
+            <div id="modelWeightDirsList" style="display:flex;flex-direction:column;gap:6px;"></div>
           </div>
         </div>
 
@@ -5282,10 +5330,10 @@ tasks:
         renderExtraRuntimesDirsList();
         if (el('setBasaltRuntimeDir')) el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
         if (el('setStrataRuntimeDir')) el('setStrataRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.strata) || '';
-        el('setModelsDir').value = s.models_dir || '';
         state.modelsDir = s.models_dir || '';
         state.extraModelsDirs = Array.isArray(s.extra_models_dirs) ? s.extra_models_dirs.slice() : [];
-        renderExtraModelsDirsList();
+        syncModelWeightDraftsFromState();
+        renderModelWeightDirsList();
         el('setSuitesDir').value = s.suites_dir || '';
         if (el('setDefaultEngineHost')) el('setDefaultEngineHost').value = s.default_engine_host || '';
         if (el('setDefaultEnginePort')) el('setDefaultEnginePort').value = s.default_engine_port ? String(s.default_engine_port) : '';
@@ -5403,68 +5451,245 @@ tasks:
       });
     }
 
-    function renderExtraModelsDirsList() {
-      const container = el('extraModelsDirsList');
+    // Reusable editable directory-list helper (supports ★ default selection, editable paths with
+    // explicit Save confirmation, Open folder, and Remove). Designed so Run Configs, Engines, and
+    // Custom Suites can adopt the exact same component.
+    function renderEditableDirectoryList(containerId, opts) {
+      const container = el(containerId);
       if (!container) return;
-      const dirs = state.extraModelsDirs || [];
-      if (dirs.length === 0) {
-        container.innerHTML = '<div class="status-meta">No additional model folders configured yet.</div>';
+      const items = opts.items || [];
+      container.innerHTML = '';
+      if (items.length === 0) {
+        container.innerHTML = `<div class="status-meta">${escapeHtml(opts.emptyText || 'No directories configured yet.')}</div>`;
         return;
       }
-      container.innerHTML = '';
-      for (const dir of dirs) {
+
+      items.forEach((item, idx) => {
         const row = document.createElement('div');
-        row.className = 'input-action-row';
-        row.innerHTML = `
-          <input type="text" value="${escapeHtml(dir)}" readonly style="font-family:var(--mono);opacity:0.92;" title="${escapeHtml(dir)}" />
-          <button type="button" class="small" data-open-extra>Open</button>
-          <button type="button" class="small danger" data-remove-extra>Remove</button>
-        `;
-        row.querySelector('[data-open-extra]').onclick = () => openWorkspaceFolder('extra_model', dir);
-        row.querySelector('[data-remove-extra]').onclick = async () => {
-          const next = (state.extraModelsDirs || []).filter((d) => d.toLowerCase() !== dir.toLowerCase());
-          await persistExtraModelsDirs(next);
+        row.className = 'dir-list-row' + (item.isDefault ? ' is-default-row' : '');
+
+        const starBtn = document.createElement('button');
+        starBtn.type = 'button';
+        starBtn.className = 'dir-star-btn' + (item.isDefault ? ' is-default' : '');
+        starBtn.setAttribute('data-dir-star', '');
+        starBtn.textContent = item.isDefault ? '★ Default' : (item.isNew ? '☆ Unsaved' : '☆ Set Default');
+        starBtn.title = item.isNew
+          ? 'Save this directory first to make it default'
+          : (item.isDefault ? 'Current default directory (used for new downloads & configs)' : 'Click to move ★ Default here (used for new downloads & configs)');
+        starBtn.disabled = !!item.isNew || !!item.isDefault;
+        starBtn.onclick = () => {
+          if (item.isNew || item.isDefault) return;
+          if (input.value.trim() !== String(item.savedPath || '').trim()) {
+            showToast('Save your edit to this directory path first before making it Default.', true);
+            return;
+          }
+          if (opts.onSetDefault) {
+            opts.onSetDefault(idx, item);
+          }
         };
+
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.value = item.draftPath ?? item.savedPath ?? '';
+        input.placeholder = opts.placeholder || 'e.g. E:\\weights or /mnt/models';
+        input.setAttribute('data-dir-input', '');
+        input.title = input.value;
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'small';
+        saveBtn.setAttribute('data-dir-save', '');
+        saveBtn.textContent = 'Save';
+
+        const syncDirtyUI = () => {
+          const curVal = input.value.trim();
+          const dirty = item.isNew ? curVal.length > 0 : curVal !== String(item.savedPath || '').trim();
+          input.classList.toggle('dir-input-dirty', dirty);
+          input.title = input.value;
+          saveBtn.disabled = !dirty;
+          saveBtn.classList.toggle('primary', dirty);
+          saveBtn.title = dirty ? 'Save directory change' : 'No unsaved changes';
+        };
+        input.addEventListener('input', () => {
+          item.draftPath = input.value;
+          syncDirtyUI();
+        });
+        input.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' && !saveBtn.disabled) {
+            ev.preventDefault();
+            saveBtn.click();
+          }
+        });
+        syncDirtyUI();
+
+        saveBtn.onclick = () => {
+          if (opts.onSave) opts.onSave(idx, item, input.value.trim());
+        };
+
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'small';
+        openBtn.setAttribute('data-dir-open', '');
+        openBtn.textContent = 'Open';
+        openBtn.disabled = !!item.isNew;
+        openBtn.title = item.isNew ? 'Save this directory first to open it' : 'Open folder in file explorer';
+        openBtn.onclick = () => {
+          if (!item.isNew && opts.onOpen) opts.onOpen(idx, item);
+        };
+
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'small danger';
+        rmBtn.setAttribute('data-dir-remove', '');
+        rmBtn.textContent = 'Remove';
+        rmBtn.title = item.isNew ? 'Discard unsaved row' : 'Remove directory from list';
+        rmBtn.onclick = () => {
+          if (opts.onRemove) opts.onRemove(idx, item);
+        };
+
+        row.appendChild(starBtn);
+        row.appendChild(input);
+        row.appendChild(saveBtn);
+        row.appendChild(openBtn);
+        row.appendChild(rmBtn);
         container.appendChild(row);
+      });
+    }
+
+    function syncModelWeightDraftsFromState() {
+      const items = [];
+      if (state.modelsDir) {
+        items.push({ savedPath: state.modelsDir, draftPath: state.modelsDir, isDefault: true, isNew: false });
+      }
+      for (const extra of (state.extraModelsDirs || [])) {
+        items.push({ savedPath: extra, draftPath: extra, isDefault: false, isNew: false });
+      }
+      state.modelWeightDirRows = items;
+    }
+
+    async function persistModelWeightDirs(primaryDir, extraDirs, toastMsg = 'Model weight directories updated') {
+      try {
+        const cleanPrimary = String(primaryDir || '').trim();
+        if (!cleanPrimary) {
+          showToast('At least one default model weight directory is required.', true);
+          return false;
+        }
+        const seen = new Set([cleanPrimary.toLowerCase()]);
+        const cleanExtras = [];
+        for (const raw of (extraDirs || [])) {
+          const val = String(raw || '').trim();
+          if (!val) continue;
+          const key = val.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          cleanExtras.push(val);
+        }
+        const data = await api('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({
+            models_dir: cleanPrimary,
+            extra_models_dirs: cleanExtras,
+          }),
+        });
+        const s = data.settings || {};
+        state.modelsDir = s.models_dir || cleanPrimary;
+        state.extraModelsDirs = Array.isArray(s.extra_models_dirs) ? s.extra_models_dirs.slice() : [];
+        syncModelWeightDraftsFromState();
+        renderModelWeightDirsList();
+        await loadConfigs(false);
+        await loadModelsState();
+        if (recUiState.data) await loadRecommendations(true);
+        showToast(toastMsg);
+        return true;
+      } catch (e) {
+        showToast(e.message, true);
+        return false;
       }
     }
 
-    async function persistExtraModelsDirs(nextDirs) {
-      try {
-        const data = await api('/api/settings', {
-          method: 'PUT',
-          body: JSON.stringify({ extra_models_dirs: nextDirs }),
-        });
-        const s = data.settings || {};
-        state.modelsDir = s.models_dir || state.modelsDir;
-        state.extraModelsDirs = Array.isArray(s.extra_models_dirs) ? s.extra_models_dirs.slice() : [];
-        renderExtraModelsDirsList();
-        await loadModelsState();
-        if (recUiState.data) loadRecommendations(true);
-        showToast('Model library folders updated');
-      } catch (e) { showToast(e.message, true); }
+    function renderModelWeightDirsList() {
+      if (!Array.isArray(state.modelWeightDirRows)) {
+        syncModelWeightDraftsFromState();
+      }
+      renderEditableDirectoryList('modelWeightDirsList', {
+        items: state.modelWeightDirRows,
+        placeholder: 'e.g. E:\\weights or /mnt/models',
+        emptyText: 'No model weight directories configured. Click + Add Directory to add one.',
+        onSetDefault: async (_idx, item) => {
+          const allSaved = state.modelWeightDirRows.filter((r) => !r.isNew).map((r) => r.savedPath);
+          const nextPrimary = item.savedPath;
+          const nextExtras = allSaved.filter((p) => p.toLowerCase() !== nextPrimary.toLowerCase());
+          await persistModelWeightDirs(nextPrimary, nextExtras, `Default model directory set to ${nextPrimary}`);
+        },
+        onSave: async (idx, item, nextPath) => {
+          if (!nextPath) {
+            showToast('Directory path cannot be empty.', true);
+            return;
+          }
+          const dup = state.modelWeightDirRows.some((r, rIdx) => rIdx !== idx && !r.isNew && String(r.savedPath).toLowerCase() === nextPath.toLowerCase());
+          if (dup) {
+            showToast('That directory is already in the list.', true);
+            return;
+          }
+          const msg = item.isNew
+            ? `Add model weight directory?\n\n${nextPath}`
+            : `Update model weight directory?\n\nFrom: ${item.savedPath}\nTo:   ${nextPath}`;
+          if (!confirm(msg)) return;
+          const savedRows = state.modelWeightDirRows.filter((r) => !r.isNew);
+          if (item.isNew) {
+            const primary = savedRows.find((r) => r.isDefault)?.savedPath || nextPath;
+            const extras = savedRows.filter((r) => !r.isDefault).map((r) => r.savedPath);
+            if (primary.toLowerCase() !== nextPath.toLowerCase()) extras.push(nextPath);
+            await persistModelWeightDirs(primary, extras, `Added model directory ${nextPath}`);
+          } else {
+            const nextPrimary = item.isDefault
+              ? nextPath
+              : (savedRows.find((r) => r.isDefault)?.savedPath || state.modelsDir);
+            const nextExtras = savedRows
+              .filter((r) => !r.isDefault)
+              .map((r) => (r === item ? nextPath : r.savedPath));
+            await persistModelWeightDirs(nextPrimary, nextExtras, `Saved model directory ${nextPath}`);
+          }
+        },
+        onOpen: (_idx, item) => {
+          if (item.isDefault) {
+            openWorkspaceFolder('models');
+          } else {
+            openWorkspaceFolder('extra_model', item.savedPath);
+          }
+        },
+        onRemove: async (idx, item) => {
+          if (item.isNew) {
+            state.modelWeightDirRows.splice(idx, 1);
+            renderModelWeightDirsList();
+            return;
+          }
+          const savedRows = state.modelWeightDirRows.filter((r) => !r.isNew);
+          if (savedRows.length <= 1) {
+            showToast('You must keep at least one model weight directory.', true);
+            return;
+          }
+          if (!confirm(`Remove model weight directory from Settings?\n\n${item.savedPath}\n\n(Files on disk are not deleted.)`)) return;
+          const remaining = savedRows.filter((r) => r !== item);
+          const nextPrimary = item.isDefault
+            ? remaining[0].savedPath
+            : (remaining.find((r) => r.isDefault)?.savedPath || remaining[0].savedPath);
+          const nextExtras = remaining
+            .filter((r) => r.savedPath.toLowerCase() !== nextPrimary.toLowerCase())
+            .map((r) => r.savedPath);
+          await persistModelWeightDirs(nextPrimary, nextExtras, `Removed model directory ${item.savedPath}`);
+        },
+      });
     }
 
-    if (el('btnAddExtraModelDir')) {
-      el('btnAddExtraModelDir').onclick = async () => {
-        const input = el('setNewExtraModelDir');
-        const val = (input?.value || '').trim();
-        if (!val) return;
-        const next = (state.extraModelsDirs || []).slice();
-        if (!next.some((d) => d.toLowerCase() === val.toLowerCase())) {
-          next.push(val);
-        }
-        input.value = '';
-        await persistExtraModelsDirs(next);
+    if (el('btnAddModelWeightDir')) {
+      el('btnAddModelWeightDir').onclick = () => {
+        if (!Array.isArray(state.modelWeightDirRows)) syncModelWeightDraftsFromState();
+        state.modelWeightDirRows.push({ savedPath: '', draftPath: '', isDefault: false, isNew: true });
+        renderModelWeightDirsList();
+        const inputs = el('modelWeightDirsList')?.querySelectorAll('input[data-dir-input]');
+        if (inputs && inputs.length > 0) inputs[inputs.length - 1].focus();
       };
-    }
-    if (el('setNewExtraModelDir')) {
-      el('setNewExtraModelDir').addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') {
-          ev.preventDefault();
-          el('btnAddExtraModelDir')?.click();
-        }
-      });
     }
 
     async function saveWorkspaceSettings(resetPaths = false) {
@@ -5475,18 +5700,12 @@ tasks:
           extraRtDirs.push(pendingExtraRt);
           if (el('setNewExtraRuntimeDir')) el('setNewExtraRuntimeDir').value = '';
         }
-        const pendingExtra = (el('setNewExtraModelDir')?.value || '').trim();
-        const extraDirs = (state.extraModelsDirs || []).slice();
-        if (!resetPaths && pendingExtra && !extraDirs.some((d) => d.toLowerCase() === pendingExtra.toLowerCase())) {
-          extraDirs.push(pendingExtra);
-          if (el('setNewExtraModelDir')) el('setNewExtraModelDir').value = '';
-        }
         const payload = resetPaths ? { reset_paths: true } : {
           configs_dir: el('setConfigsDir').value.trim(),
           runtimes_dir: el('setRuntimesDir').value.trim(),
           extra_runtimes_dirs: extraRtDirs,
-          models_dir: el('setModelsDir').value.trim(),
-          extra_models_dirs: extraDirs,
+          models_dir: state.modelsDir || '',
+          extra_models_dirs: state.extraModelsDirs || [],
           suites_dir: el('setSuitesDir').value.trim(),
         };
         const data = await api('/api/settings', {
@@ -5501,10 +5720,10 @@ tasks:
         renderExtraRuntimesDirsList();
         if (el('setBasaltRuntimeDir')) el('setBasaltRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.basalt) || '';
         if (el('setStrataRuntimeDir')) el('setStrataRuntimeDir').value = (s.engine_runtime_dirs && s.engine_runtime_dirs.strata) || '';
-        el('setModelsDir').value = s.models_dir || '';
         state.modelsDir = s.models_dir || '';
         state.extraModelsDirs = Array.isArray(s.extra_models_dirs) ? s.extra_models_dirs.slice() : [];
-        renderExtraModelsDirsList();
+        syncModelWeightDraftsFromState();
+        renderModelWeightDirsList();
         el('setSuitesDir').value = s.suites_dir || '';
         state.runtimeSchemas = {};
         await loadConfigs(false);
@@ -5530,7 +5749,7 @@ tasks:
     el('btnOpenRuntimesDir').onclick = () => openWorkspaceFolder('runtimes');
     if (el('btnOpenBasaltDir')) el('btnOpenBasaltDir').onclick = () => openWorkspaceFolder('basalt');
     if (el('btnOpenStrataDir')) el('btnOpenStrataDir').onclick = () => openWorkspaceFolder('strata');
-    el('btnOpenModelsDir').onclick = () => openWorkspaceFolder('models');
+    if (el('btnOpenModelsDir')) el('btnOpenModelsDir').onclick = () => openWorkspaceFolder('models');
     el('btnOpenSuitesDir').onclick = () => openWorkspaceFolder('suites');
 
     function formatBytes(bytes) {
