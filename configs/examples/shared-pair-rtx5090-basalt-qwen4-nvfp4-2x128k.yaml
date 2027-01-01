@@ -1,15 +1,16 @@
-# Verified RTX 5090 Shared-Weights Orchestration — Ultra-Fast MoE (Basalt max-running: 2 · 2x128K Pool)
+# Verified RTX 5090 Concurrent 2 — Ultra-Fast MoE (Basalt max-running: 2 · 2x128K Pool)
 # Loads Qwen4-35B-A3B NVFP4 ONCE in VRAM (~20.8 GiB peak) with a 256K dynamic KV pool (2x128K concurrent),
-# exposing BOTH 'planner' (reasoning_effort: medium) and 'subagent' (reasoning_effort: none) on 0.0.0.0:8082!
+# serving a single direct OpenAI model on 0.0.0.0:8082 with no Pair Mux proxy overhead.
+# Hermes pairing: set delegation.max_concurrent_children: 2 and delegation.reasoning_effort: none
+# (main agent keeps its own reasoning_effort, e.g. medium).
 #
 # Measured live on RTX 5090 (GPU 0, Windows desktop, 2026-12-31):
 #   - Peak GPU 0 VRAM: 21,276 MiB (20.8 GiB)
 #   - 10K-context Planner + 2 Subtasks overlap: 2.60s total (28,077 tok/s prompt, 388–754 tok/s decode!)
-#   - Coding JSON Subtasks ('subagent', reasoning_effort=none): 3/3 (100%) in 1.94s total (0.30–0.96s each at 720–827 tok/s!)
-name: "Shared Pair: Qwen4-35B-A3B NVFP4 (Basalt · 2x128K P2)"
-description: "Verified RTX 5090 Shared-Weights MoE: 1x Basalt Qwen4-35B-A3B NVFP4 (20.8 GiB) serving 'planner' (medium) + 'subagent' (none, 720–827 t/s, 3/3 JSON in 1.94s) across 2x128K."
+#   - Coding JSON Subtasks (reasoning_effort=none): 3/3 (100%) in 1.94s total (0.30–0.96s each at 720–827 tok/s!)
+name: "Concurrent 2: Qwen4-35B-A3B NVFP4 (Basalt · 2x128K)"
+description: "Verified RTX 5090 Concurrent 2 MoE: 1x Basalt Qwen4-35B-A3B NVFP4 (20.8 GiB) serving 2x128K concurrent sessions directly for Hermes delegation (720–827 t/s, 3/3 JSON in 1.94s)."
 engine: basalt
-pair_alias: planner
 priority: below_normal
 auto_restart: false
 env:
@@ -18,11 +19,6 @@ env:
 host: 0.0.0.0
 port: 8082
 model: C:\weights\Qwen4-35B-A3B-NVFP4.basalt
-
-subagent_profile:
-  alias: subagent
-  planner_reasoning_effort: medium
-  reasoning_effort: none
 
 args:
   gpu: 0
@@ -37,7 +33,7 @@ args:
   vision: dynamic
   checkpoint-pool-mib: 512
   prompt-cache: 2
-  ram-reserve-mib: 1024
+  ram-reserve-mib: 512
   fit-max-tokens: true
   force-call-on-reopen: true
   thinking-loop-tokens: 64

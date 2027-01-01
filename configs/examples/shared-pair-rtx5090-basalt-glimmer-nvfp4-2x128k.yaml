@@ -1,17 +1,18 @@
-# Verified RTX 5090 Shared-Weights Orchestration (Basalt max-running: 2 · 2x128K Pool · Built-In :8082 Pair Mux)
+# Verified RTX 5090 Concurrent 2 (Basalt max-running: 2 · 2x128K Pool)
 # Loads Muse-Glimmer-1.5-30B NVFP4 ONCE in VRAM (~18.7 GiB peak) with a 256K dynamic KV pool (2x128K concurrent),
-# exposing BOTH 'planner' (reasoning_effort: medium) and 'subagent' (reasoning_effort: low) on 0.0.0.0:8082!
+# serving a single direct OpenAI model on 0.0.0.0:8082 with no Pair Mux proxy overhead.
+# Hermes pairing: set delegation.max_concurrent_children: 2 and delegation.reasoning_effort: low
+# (main agent keeps its own reasoning_effort, e.g. medium).
 #
 # Measured live on RTX 5090 (GPU 0, Windows desktop, 2026-12-31) vs. Dual-Model Pairs:
 #   - Peak GPU 0 VRAM: 19,132 MiB (18.7 GiB — saves 9.9 GiB vs Dual-30B Pair and 3.4 GiB vs Glimmer+E4B Pair!)
-#   - Solo coding JSON subtask ('subagent', effort=low): 1.36s (486.1 tok/s, 5/5 valid Go JSON)
+#   - Solo coding JSON subtask (effort=low): 1.36s (486.1 tok/s, 5/5 valid Go JSON)
 #   - 10K-context Planner + 2 Coding Subtasks overlap: 3.64s total (2.9x faster than Dual-30B Pair, 2.1x faster than Glimmer+E4B!)
 #   - 2x Parallel Subagent Fan-Out Burst: 2.43s total (329 + 306 = 635 tok/s aggregate DFlash-2 continuous batching — 3.6x faster!)
 #   - Coding JSON Reliability: 5/5 (100%)
-name: "Shared Pair: Glimmer-1.5-30B NVFP4 (Basalt · 2x128K P2)"
-description: "Verified RTX 5090 Shared-Weights P2 winner: 1x Basalt NVFP4 (18.7 GiB) serving 'planner' (medium) + 'subagent' (low) concurrently across a 256K dynamic pool (3.64s overlap, 2.43s 2x burst, 5/5 JSON)."
+name: "Concurrent 2: Glimmer-1.5-30B NVFP4 (Basalt · 2x128K)"
+description: "Verified RTX 5090 Concurrent 2 winner: 1x Basalt NVFP4 (18.7 GiB) serving 2x128K concurrent sessions directly for Hermes delegation (3.64s overlap, 2.43s 2x burst, 5/5 JSON)."
 engine: basalt
-pair_alias: planner
 priority: below_normal
 auto_restart: false
 env:
@@ -21,11 +22,6 @@ host: 0.0.0.0
 port: 8082
 model: E:\weights\Muse-Glimmer-1.5-30B-NVFP4.basalt
 
-subagent_profile:
-  alias: subagent
-  planner_reasoning_effort: medium
-  reasoning_effort: low
-
 args:
   gpu: 0
   max-context: 262144
@@ -34,7 +30,7 @@ args:
   kv: int8
   checkpoint-pool-mib: 512
   prompt-cache: 2
-  ram-reserve-mib: 1024
+  ram-reserve-mib: 512
   fit-max-tokens: true
   health-loading: "503"
   api-key-file: ${secret_file:engine_api_key}

@@ -1,16 +1,17 @@
-# Verified 16 GB Tier Shared-Weights Orchestration (llama.cpp parallel: 2 · 2x64K = 128K · Built-In :8082 Pair Mux)
+# Verified 16 GB Tier Concurrent 2 (llama.cpp parallel: 2 · 2x64K = 128K)
 # Unlocks true concurrent Planner + Coding Subagent orchestration even on 12–16 GB gaming GPUs where
-# loading two separate 30B/12B models cannot fit!
+# loading two separate 30B/12B models cannot fit! Serves one direct OpenAI model on 0.0.0.0:8082.
+# Hermes pairing: set delegation.max_concurrent_children: 2 and delegation.reasoning_effort: low
+# (main agent keeps its own reasoning_effort, e.g. medium).
 #
 # Measured live on RTX 5090 (16 GB target footprint, 2026-12-31):
 #   - Peak GPU 0 VRAM: 11,616 MiB (11.3 GiB — clean fit on 16 GB Windows desktop!)
 #   - 10K-context Planner + 2 Subtasks overlap: 10.56s (ties a 29 GiB 2-model pair in 11.3 GiB!)
 #   - 2x Parallel Subagent Fan-Out Burst: 5.26s (101 + 104 = 205 tok/s continuous batching — 1.7x faster than a 29 GiB 2-model pair!)
 #   - Coding JSON Reliability: 5/5 (100%)
-name: "Shared Pair: Glimmer-1.5-30B IQ3_XXS (16GB · 2x64K P2)"
-description: "Verified 16 GB Shared-Weights P2: 1x llama.cpp Glimmer GSQ-RCO IQ3_XXS (11.3 GiB) serving 'planner' (medium) + 'subagent' (low) across 2x64K slots (5.26s 2x burst, 5/5 JSON)."
+name: "Concurrent 2: Glimmer-1.5-30B IQ3_XXS (16GB · 2x64K)"
+description: "Verified 16 GB Concurrent 2: 1x llama.cpp Glimmer GSQ-RCO IQ3_XXS (11.3 GiB) serving 2x64K concurrent sessions directly for Hermes delegation (5.26s 2x burst, 5/5 JSON)."
 engine: llama.cpp
-pair_alias: planner
 priority: below_normal
 auto_restart: false
 env:
@@ -19,11 +20,6 @@ env:
 host: 0.0.0.0
 port: 8082
 model: E:\weights\Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf
-
-subagent_profile:
-  alias: subagent
-  planner_reasoning_effort: medium
-  reasoning_effort: low
 
 args:
   ctx-size: 131072

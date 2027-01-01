@@ -558,9 +558,9 @@ func pickBestSharedPair(pool []CatalogModel, caps SystemCapabilities, opts Solve
 	rec.Slot = SlotSharedPair
 	rec.SlotTitle = fmt.Sprintf("Slot 5 · Concurrent 2 (2×%dK · parallel: 2)", perSlot/1024)
 	rec.Variant = VariantSharedPair
-	rec.VariantLabel = fmt.Sprintf("Concurrent 2 · 2×%dK (medium planner + %s subagent)", perSlot/1024, subEffort)
-	rec.VariantIntent = fmt.Sprintf("Loads %s ONCE in VRAM with parallel: 2 (2×%dK slots) behind the local router: 'planner' uses thinking: medium while 'subagent' uses thinking: %s for fast concurrent workloads.",
-		shortModelLabel(rec.ModelName), perSlot/1024, subEffort)
+	rec.VariantLabel = fmt.Sprintf("Concurrent 2 · 2×%dK (single model · harness-delegated)", perSlot/1024)
+	rec.VariantIntent = fmt.Sprintf("Loads %s ONCE in VRAM with 2 concurrent %dK slots (%dK pool) directly on host:port — pair with harness-level delegation (e.g. Hermes delegation.max_concurrent_children: 2, reasoning_effort: %s).",
+		shortModelLabel(rec.ModelName), perSlot/1024, rec.ContextSize/1024, subEffort)
 	rec.Parallel = 2
 	rec.SubagentEffort = subEffort
 	rec.PerSlotContext = perSlot
@@ -572,9 +572,9 @@ func pickBestSharedPair(pool []CatalogModel, caps SystemCapabilities, opts Solve
 	rec.Memory.Summary = fmt.Sprintf("Single-model %.1f / %.1f GiB usable VRAM (2×%dK slots = %dK pool, %.1f GiB headroom)",
 		float64(rec.Memory.TotalEstVRAMMiB)/1024.0, float64(rec.Memory.UsableVRAMMiB)/1024.0,
 		perSlot/1024, rec.ContextSize/1024, float64(rec.Memory.VRAMHeadroomMiB)/1024.0)
-	rec.FitRationale = fmt.Sprintf("Concurrent 2 (%s, parallel: 2, 2×%dK = %dK total): reuses one weight set for both 'planner' (thinking: medium) and 'subagent' (thinking: %s) in %.1f / %.1f GiB VRAM.",
-		rec.Engine, perSlot/1024, rec.ContextSize/1024, subEffort,
-		float64(rec.Memory.TotalEstVRAMMiB)/1024.0, float64(rec.Memory.UsableVRAMMiB)/1024.0)
+	rec.FitRationale = fmt.Sprintf("Concurrent 2 (%s, 2×%dK = %dK pool): single direct model in %.1f / %.1f GiB VRAM for harness-level orchestration (recommended subagent reasoning_effort: %s).",
+		rec.Engine, perSlot/1024, rec.ContextSize/1024,
+		float64(rec.Memory.TotalEstVRAMMiB)/1024.0, float64(rec.Memory.UsableVRAMMiB)/1024.0, subEffort)
 	rec.YAML = RenderSharedPairYAML(rec, caps, opts.RuntimeDir, port)
 	return rec, true
 }
@@ -1423,9 +1423,8 @@ func RenderRecommendedYAML(rec Recommendation, caps SystemCapabilities, runtimeD
 	return b.String()
 }
 
-// RenderSharedPairYAML generates a single-engine parallel: 2 Shared-Weights Dual-Profile RunConfig YAML
-// that serves both 'planner' (thinking: medium) and 'subagent' (thinking: low/none) behind Pair Mux
-// while loading model weights only once in VRAM.
+// RenderSharedPairYAML generates a single-engine Concurrent 2 RunConfig YAML exposing one model
+// directly on host:port with 2 concurrent slots for harness-level orchestration (e.g. Hermes).
 func RenderSharedPairYAML(rec Recommendation, caps SystemCapabilities, runtimeDir string, port int) string {
 	if port <= 0 {
 		port = 8082
@@ -1440,15 +1439,15 @@ func RenderSharedPairYAML(rec Recommendation, caps SystemCapabilities, runtimeDi
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Auto-sized Concurrent 2 (parallel: 2) by LlamaWatcher for %s (%s)\n", caps.VRAMTierLabel, caps.Headroom.OSProfile)
+	fmt.Fprintf(&b, "# Auto-sized Concurrent 2 by LlamaWatcher for %s (%s)\n", caps.VRAMTierLabel, caps.Headroom.OSProfile)
 	fmt.Fprintf(&b, "# %s\n", rec.FitRationale)
-	fmt.Fprintf(&b, "# Single weight set in VRAM with 2x%dK slots (%dK total) behind built-in Pair Mux (GET /v1/models lists 'planner' and 'subagent').\n",
+	fmt.Fprintf(&b, "# Exposes a single direct OpenAI model on host:port with 2x%dK concurrent slots (%dK total pool).\n",
 		perSlotK, rec.ContextSize/1024)
+	fmt.Fprintf(&b, "# Hermes pairing: set delegation.max_concurrent_children: 2 and delegation.reasoning_effort: %s\n", subEffort)
 
 	if rec.Engine != config.EngineLlamaCpp {
 		fmt.Fprintf(&b, "engine: %s\n", rec.Engine)
 	}
-	b.WriteString("pair_alias: planner\n")
 	fmt.Fprintf(&b, "name: %s\n", yamlScalar(rec.SuggestedConfigName))
 	fmt.Fprintf(&b, "description: %s\n", yamlScalar(fmt.Sprintf("%s — %s", rec.VariantLabel, rec.Memory.Summary)))
 
@@ -1489,11 +1488,6 @@ func RenderSharedPairYAML(rec Recommendation, caps SystemCapabilities, runtimeDi
 	} else if modelVal != "" {
 		fmt.Fprintf(&b, "model: %s\n", yamlScalar(modelVal))
 	}
-
-	b.WriteString("\nsubagent_profile:\n")
-	b.WriteString("  alias: subagent\n")
-	b.WriteString("  planner_reasoning_effort: medium\n")
-	fmt.Fprintf(&b, "  reasoning_effort: %s\n", subEffort)
 
 	recForArgs := rec
 	recForArgs.Parallel = 2
