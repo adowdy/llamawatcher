@@ -1685,6 +1685,21 @@
         <div class="bench-card">
           <div class="pane-top">
             <div>
+              <div class="pane-title">Account &amp; Security <span id="tlsStatusBadge" class="badge" style="margin-left:6px;vertical-align:middle;">HTTP</span></div>
+              <div class="status-meta">Manage your LlamaWatcher admin password, HTTPS/TLS transport, and active browser session</div>
+            </div>
+            <div class="pane-actions">
+              <button id="btnHttpsGuideSettings" type="button" class="small">HTTPS / TLS Guide</button>
+              <button id="btnRunWizard" type="button" class="small">Run Setup Wizard</button>
+              <button id="btnAccount" type="button" class="small">Change Password</button>
+              <button id="btnLogout" type="button" class="danger small">Sign Out</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="bench-card">
+          <div class="pane-top">
+            <div>
               <div class="pane-title">Workspace Directories</div>
               <div id="settingsPathMeta" class="status-meta" style="white-space:normal;">The starred (★) folder in each section is the default for new items. Click <strong>Save &amp; Apply</strong> to commit changes.</div>
             </div>
@@ -1916,21 +1931,6 @@
           <div class="form-field">
             <label for="routerRoutesText">Alias → Config ID Mappings (one per line: <code>alias = config-id</code>)</label>
             <textarea id="routerRoutesText" rows="4" style="width:100%;font-family:var(--mono);font-size:12px;" placeholder="fast = gemma-4-e2b&#10;deep-coder = qwen4-35b-a3b"></textarea>
-          </div>
-        </div>
-
-        <div class="bench-card">
-          <div class="pane-top">
-            <div>
-              <div class="pane-title">Account &amp; Security <span id="tlsStatusBadge" class="badge" style="margin-left:6px;vertical-align:middle;">HTTP</span></div>
-              <div class="status-meta">Manage your LlamaWatcher admin password, HTTPS/TLS transport, and active browser session</div>
-            </div>
-            <div class="pane-actions">
-              <button id="btnHttpsGuideSettings" type="button" class="small">HTTPS / TLS Guide</button>
-              <button id="btnRunWizard" type="button" class="small">Run Setup Wizard</button>
-              <button id="btnAccount" type="button" class="small">Change Password</button>
-              <button id="btnLogout" type="button" class="danger small">Sign Out</button>
-            </div>
           </div>
         </div>
       </div>
