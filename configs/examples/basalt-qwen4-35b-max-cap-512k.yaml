@@ -1,6 +1,6 @@
 # RTX 5090 / Blackwell Basalt max-capability single-slot profile (512K INT8 KV + MTP + anti-loop guardrails).
 # Requires a 32 GB Blackwell GPU (e.g. RTX 5090) and Basalt v0.8+.
-# Set host: 127.0.0.1 and remove api-key-file if running local-only without LAN auth.
+# Uncomment api-key-file below when serving on LAN (0.0.0.0), or set host: 127.0.0.1 for local-only.
 engine: basalt
 name: Qwen4-35B-A3B (Basalt Max Capability · 512K)
 description: Single-slot NVFP4 profile tuned for max capability — 512K near-lossless INT8 KV pool, MTP speculative decoding, and anti-loop/tool guardrails.
@@ -22,7 +22,7 @@ args:
   gpu: 0
   max-context: 524288
   kv-pool: 524288
-  max-running: 1
+  # max-running: 2
   kv: int8
   drafter: mtp
   force-call-on-reopen: true
@@ -38,4 +38,4 @@ args:
   fit-max-tokens: true
   health-loading: "503"
   cors-origin: "*"
-  api-key-file: ${secret_file:engine_api_key}
+  # api-key-file: ${secret_file:engine_api_key}

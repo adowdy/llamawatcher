@@ -36,6 +36,8 @@ args:
   penalty-last-n: 512
   spec: auto
   # config: basalt_config.json
+  # max-running: 2
+  # api-key-file: ${secret_file:engine_api_key}
 
 # Optional raw CLI tokens appended verbatim at the end
 extra_args: []

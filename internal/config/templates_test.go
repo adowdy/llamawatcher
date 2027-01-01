@@ -116,3 +116,66 @@ func TestExampleBasaltQwenConfigParsesAndBuilds(t *testing.T) {
 		t.Fatalf("expected Basalt MoE flags in %q", preview.CommandLine)
 	}
 }
+
+func TestAllEngineTemplatesHaveCommentedConcurrencyAndAPIKey(t *testing.T) {
+	tpls := ListTemplatesForEngine("*")
+	if len(tpls) < 12 {
+		t.Fatalf("expected >= 12 templates across all engines, got %d", len(tpls))
+	}
+	for _, tpl := range tpls {
+		raw, err := RenderTemplateYAMLForEngine(tpl.Engine, tpl.ID, tpl.DefaultName, "/models")
+		if err != nil {
+			t.Fatalf("RenderTemplateYAMLForEngine(%s, %s): %v", tpl.Engine, tpl.ID, err)
+		}
+		rc, err := ParseRunConfigYAML(raw, tpl.SuggestedID)
+		if err != nil {
+			t.Fatalf("ParseRunConfigYAML(%s/%s): %v\n%s", tpl.Engine, tpl.ID, err, raw)
+		}
+		wantConcLine := "  # parallel: 2"
+		wantKeyLine := "  # api-key-file: ${secret_file:engine_api_key}"
+		activeConcKey := "parallel"
+		activeKeyName := "api-key-file"
+		if NormalizeEngine(tpl.Engine) == EngineBasalt {
+			wantConcLine = "  # max-running: 2"
+			activeConcKey = "max-running"
+		} else if NormalizeEngine(tpl.Engine) == EngineStrata {
+			wantKeyLine = "  # api-key: ${secret:engine_api_key}"
+			activeKeyName = "api-key"
+		}
+
+		if !strings.Contains(raw, wantConcLine) {
+			t.Fatalf("template %s/%s missing %q:\n%s", tpl.Engine, tpl.ID, wantConcLine, raw)
+		}
+		if !strings.Contains(raw, wantKeyLine) {
+			t.Fatalf("template %s/%s missing %q:\n%s", tpl.Engine, tpl.ID, wantKeyLine, raw)
+		}
+		for _, forbidden := range []string{"parallel", "max-running", "api-key", "api-key-file"} {
+			if _, ok := rc.Args[forbidden]; ok {
+				t.Fatalf("template %s/%s should not activate %q by default:\n%s", tpl.Engine, tpl.ID, forbidden, raw)
+			}
+		}
+
+		// Uncommenting both lines must parse cleanly with zero YAML duplicate-key errors.
+		uncommented := strings.Replace(raw, wantConcLine, "  "+strings.TrimPrefix(wantConcLine, "  # "), 1)
+		uncommented = strings.Replace(uncommented, wantKeyLine, "  "+strings.TrimPrefix(wantKeyLine, "  # "), 1)
+		rcUn, err := ParseRunConfigYAML(uncommented, tpl.SuggestedID+"-uncommented")
+		if err != nil {
+			t.Fatalf("uncommented template %s/%s failed to parse: %v\n%s", tpl.Engine, tpl.ID, err, uncommented)
+		}
+		if rcUn.Args[activeConcKey] != 2 {
+			t.Fatalf("uncommented template %s/%s expected %s=2, got %#v", tpl.Engine, tpl.ID, activeConcKey, rcUn.Args[activeConcKey])
+		}
+		if _, ok := rcUn.Args[activeKeyName]; !ok {
+			t.Fatalf("uncommented template %s/%s missing active %s", tpl.Engine, tpl.ID, activeKeyName)
+		}
+
+		// ApplyNetworkAndAuthDefaults(..., true) must uncomment the API key in place with no duplicate comment line.
+		patched := ApplyNetworkAndAuthDefaults(raw, tpl.Engine, "0.0.0.0", 8082, true)
+		if strings.Contains(patched, wantKeyLine) {
+			t.Fatalf("ApplyNetworkAndAuthDefaults left duplicate commented key line in %s/%s:\n%s", tpl.Engine, tpl.ID, patched)
+		}
+		if !strings.Contains(patched, "  "+strings.TrimPrefix(wantKeyLine, "  # ")) {
+			t.Fatalf("ApplyNetworkAndAuthDefaults did not activate key line in %s/%s:\n%s", tpl.Engine, tpl.ID, patched)
+		}
+	}
+}

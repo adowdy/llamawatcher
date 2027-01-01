@@ -44,4 +44,4 @@ args:
   penalty-last-n: 512         # Lookback window wider than default 64 tokens to span across tool turns
   health-loading: "503"
   cors-origin: "*"
-  api-key-file: ${secret_file:engine_api_key}
+  # api-key-file: ${secret_file:engine_api_key}

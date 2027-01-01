@@ -28,7 +28,7 @@ args:
   main-gpu: 0
   n-gpu-layers: 999
   ctx-size: 131072            # 128K context leaves generous Windows desktop/browser margin
-  parallel: 1                 # Single-slot baseline for pi/opencode task chains
+  # parallel: 2                 # Single-slot baseline for pi/opencode task chains
   cache-type-k: q8_0
   cache-type-v: q8_0
   flash-attn: "on"
@@ -42,3 +42,4 @@ args:
   min-p: 0
   override-tensor:
     - "per_layer_token_embd=CPU"
+  # api-key-file: ${secret_file:engine_api_key}

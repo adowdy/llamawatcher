@@ -142,6 +142,9 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 		t.Fatalf("5090 Slot 4 expected Parallel2Possible=true with Parallel=1 baseline, got possible=%v parallel=%d note=%q",
 			sub5090.Parallel2Possible, sub5090.Parallel, sub5090.Parallel2Note)
 	}
+	if !strings.Contains(sub5090.Parallel2Note, "Concurrent 2 ready") || strings.Contains(sub5090.Parallel2Note, "Parallel 2 fits") {
+		t.Fatalf("5090 Slot 4 expected 'Concurrent 2 ready' wording, got %q", sub5090.Parallel2Note)
+	}
 
 	// 2. 24 GB VRAM + 64 GB RAM (Headless Linux): hypothetical Strata Qwen3.8-Flash-Next IQ3_XXS wins Slot 1 (Tier 5)
 	//    with explicit EstimatedNote and full-GPU Strata Qwen4 Subagent (Slot 4), without Dual-Model Pair slot.
@@ -308,6 +311,75 @@ func TestSolveDetectsWeightsAcrossExtraModelsDirsIncludingPair(t *testing.T) {
 	}
 	if !foundSlot1 || !foundShared {
 		t.Fatalf("expected Slot 1 and Slot 5 Concurrent 2 in 5090 recommendations, got s1=%v shared=%v", foundSlot1, foundShared)
+	}
+}
+
+func TestRecommendedYAMLCommentedConcurrencyAndAPIKey(t *testing.T) {
+	cat, err := LoadEmbeddedCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps5090 := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: "win-32gb-5090"})
+	res := Solve(cat, caps5090, SolveOptions{})
+	if len(res.Recommendations) == 0 {
+		t.Fatal("expected recommendations for win-32gb-5090")
+	}
+
+	var singleSlot, sharedPair *Recommendation
+	for i := range res.Recommendations {
+		r := &res.Recommendations[i]
+		if r.Slot == SlotIntelligence && singleSlot == nil {
+			singleSlot = r
+		}
+		if r.Slot == SlotSharedPair && sharedPair == nil {
+			sharedPair = r
+		}
+	}
+	if singleSlot == nil || sharedPair == nil {
+		t.Fatalf("expected single-slot and shared_pair recs, got single=%v shared=%v", singleSlot != nil, sharedPair != nil)
+	}
+
+	// Single-slot recommended YAML has commented concurrency + commented API key line.
+	wantSingleConc := "  # parallel: 2"
+	wantSingleKey := "  # api-key-file: ${secret_file:engine_api_key}"
+	if singleSlot.Engine == config.EngineBasalt {
+		wantSingleConc = "  # max-running: 2"
+	} else if singleSlot.Engine == config.EngineStrata {
+		wantSingleKey = "  # api-key: ${secret:engine_api_key}"
+	}
+	if !strings.Contains(singleSlot.YAML, wantSingleConc) || !strings.Contains(singleSlot.YAML, wantSingleKey) {
+		t.Fatalf("single-slot YAML missing %q or %q:\n%s", wantSingleConc, wantSingleKey, singleSlot.YAML)
+	}
+	// Uncommenting both must parse cleanly without duplicate keys.
+	unSingle := strings.Replace(singleSlot.YAML, wantSingleConc, "  "+strings.TrimPrefix(wantSingleConc, "  # "), 1)
+	unSingle = strings.Replace(unSingle, wantSingleKey, "  "+strings.TrimPrefix(wantSingleKey, "  # "), 1)
+	if _, err := config.ParseRunConfigYAML(unSingle, singleSlot.SuggestedConfigID+"-un"); err != nil {
+		t.Fatalf("uncommented single-slot YAML failed to parse: %v\n%s", err, unSingle)
+	}
+
+	// Shared-pair (Concurrent 2) YAML has ACTIVE concurrency=2 and commented API key line.
+	wantSharedKey := "  # api-key-file: ${secret_file:engine_api_key}"
+	if sharedPair.Engine == config.EngineStrata {
+		wantSharedKey = "  # api-key: ${secret:engine_api_key}"
+	}
+	if !strings.Contains(sharedPair.YAML, wantSharedKey) {
+		t.Fatalf("Concurrent 2 YAML missing %q:\n%s", wantSharedKey, sharedPair.YAML)
+	}
+	patchedShared := config.ApplyNetworkAndAuthDefaults(sharedPair.YAML, sharedPair.Engine, "0.0.0.0", 8082, true)
+	if strings.Contains(patchedShared, wantSharedKey) {
+		t.Fatalf("ApplyNetworkAndAuthDefaults left duplicate commented key in Concurrent 2 YAML:\n%s", patchedShared)
+	}
+
+	// RenderPairYAML also emits commented concurrency + commented API key in top-level args and commented concurrency in companion args.
+	pairYAML := RenderPairYAML(*singleSlot, *singleSlot, caps5090, "", "", 8082)
+	if !strings.Contains(pairYAML, wantSingleConc) || !strings.Contains(pairYAML, wantSingleKey) {
+		t.Fatalf("RenderPairYAML missing %q or %q:\n%s", wantSingleConc, wantSingleKey, pairYAML)
+	}
+	if !strings.Contains(pairYAML, "  "+wantSingleConc) {
+		t.Fatalf("RenderPairYAML companion.args missing indented %q:\n%s", "  "+wantSingleConc, pairYAML)
+	}
+	if _, err := config.ParseRunConfigYAML(pairYAML, "pair-consistency-test"); err != nil {
+		t.Fatalf("RenderPairYAML output failed to parse: %v\n%s", err, pairYAML)
 	}
 }
 

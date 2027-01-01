@@ -2148,7 +2148,7 @@
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
         <div>
           <h2>Hardware Sizing Guide &amp; Default Constraints</h2>
-          <div class="status-meta" style="margin-top:4px;white-space:normal;">Out-of-the-box picks assume <code>parallel: 1</code>, 64K minimum agentic context (32K floor on 8 GB), single largest GPU targeting, and Windows desktop + browser headroom reserve.</div>
+          <div class="status-meta" style="margin-top:4px;white-space:normal;">Out-of-the-box picks default to 1 slot (with a commented-out <code>parallel: 2</code> / <code>max-running: 2</code> line ready to uncomment for Concurrent 2), 64K minimum agentic context (32K floor on 8 GB), single largest GPU targeting, and Windows desktop + browser headroom reserve.</div>
         </div>
         <button id="btnCloseHardwareGuideModal" type="button" class="small">Close</button>
       </div>
@@ -4220,7 +4220,7 @@ server:
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
             <div style="min-width:0;flex:1;">
               <div><strong>Hardware-sized pick (${escapeHtml(gpuLabel)}):</strong> ${escapeHtml(top.model_name)} ${renderEngineBadge(top.engine, true)} <span class="pill">${escapeHtml(top.quant.id)}</span> <span class="pill">${Math.round(top.context_size / 1024)}K</span> ${verifiedPill}</div>
-              <div class="status-meta" style="margin-top:2px;white-space:normal;">${escapeHtml(top.memory.summary)} · <code>parallel: 1</code>${top.already_downloaded ? ' · local weights ready ✓' : ''}</div>
+              <div class="status-meta" style="margin-top:2px;white-space:normal;">${escapeHtml(top.memory.summary)} · <code>1 slot</code>${top.already_downloaded ? ' · local weights ready ✓' : ''}</div>
             </div>
             <button id="btnUseNewCfgRec" type="button" class="small primary">${top.already_downloaded ? 'Create Hardware-Sized Config' : 'Download &amp; Create'}</button>
           </div>
@@ -6319,7 +6319,7 @@ tasks:
       const mem = cur.memory || {};
       const pct = mem.usable_vram_mib > 0 ? Math.min(100, Math.round((mem.total_est_vram_mib / mem.usable_vram_mib) * 100)) : 0;
       const tightCls = pct >= 92 ? ' tight' : '';
-      const slotLabel = cur.slot_title || (cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot === 'subagent' ? 'Slot 4 · Best Subagent (32K)' : cur.slot === 'shared_pair' ? 'Slot 5 · Concurrent 2 (parallel: 2)' : cur.slot);
+      const slotLabel = cur.slot_title || (cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot === 'subagent' ? 'Slot 4 · Best Subagent (32K)' : cur.slot === 'shared_pair' ? 'Slot 5 · Concurrent 2' : cur.slot);
       const vb = cur.verified_benchmark;
       let verifiedHtml = '';
       if (vb && vb.avg_gen_tps > 0) {
@@ -6365,8 +6365,8 @@ tasks:
             : (missingPairBytes > 0 ? `Download Missing (${formatBytes(missingPairBytes)}) & Create Pair` : 'Create Pair Config'))
         : isSharedPair
           ? (cur.already_downloaded
-              ? 'Create Shared-Pair Config'
-              : `Download (${formatBytes(cur.quant?.total_size_bytes || 0)}) & Create Shared Pair`)
+              ? 'Create Concurrent 2 Config'
+              : `Download (${formatBytes(cur.quant?.total_size_bytes || 0)}) & Create Concurrent 2`)
           : (cur.already_downloaded
               ? 'Create Config'
               : (cur.engine === 'strata' && cur.quant?.strata_family ? 'Create Config (Strata Auto-Pack)' : `Download (${formatBytes(cur.quant?.total_size_bytes || 0)}) & Create Config`));
@@ -6390,7 +6390,7 @@ tasks:
         ? `<span class="pill warn" title="${escapeHtml(cur.estimated_note)}">Estimated · Unverified</span>`
         : '';
       const p2Badge = cur.parallel2_possible
-        ? `<span class="pill" style="color:#93c5fd;border-color:rgba(96,165,250,0.45);background:rgba(30,58,138,0.28);" title="${escapeHtml(cur.parallel2_note || 'Parallel 2 fits in VRAM')}">Parallel 2 possible</span>`
+        ? `<span class="pill" style="color:#93c5fd;border-color:rgba(96,165,250,0.45);background:rgba(30,58,138,0.28);" title="${escapeHtml(cur.parallel2_note || 'Concurrent 2 fits in VRAM — uncomment parallel: 2 / max-running: 2 in YAML to enable')}">Concurrent 2 ready</span>`
         : '';
       const estNoteHtml = cur.estimated_note
         ? `<div class="status-meta" style="white-space:normal;line-height:1.4;color:#fcd34d;">${escapeHtml(cur.estimated_note)}</div>`
@@ -6426,7 +6426,7 @@ tasks:
               <strong style="font-size:13.5px;">${escapeHtml(pairComp ? cur.suggested_config_name : cur.model_name)}</strong>
               ${renderEngineBadge(cur.engine, true)}
               ${pairComp && pairComp.engine !== cur.engine ? renderEngineBadge(pairComp.engine, true) : ''}
-              ${!pairComp ? `<span class="pill">${escapeHtml(cur.quant?.id || '')}</span><span class="pill">${Math.round((cur.context_size || 0) / 1024)}K ctx</span><span class="pill">kv:${escapeHtml(cur.kv_dtype || '')}</span><span class="pill">parallel:${cur.parallel || 1}</span>` : ''}
+              ${!pairComp ? `<span class="pill">${escapeHtml(cur.quant?.id || '')}</span><span class="pill">${Math.round((cur.context_size || 0) / 1024)}K ctx</span><span class="pill">kv:${escapeHtml(cur.kv_dtype || '')}</span>${isSharedPair ? '' : ((cur.parallel || 1) >= 2 ? `<span class="pill concurrent">Concurrent ${cur.parallel}</span>` : '<span class="pill">1 slot</span>')}` : ''}
               ${offloadBadge}
               ${subagentBadge}
               ${sharedPairBadge}

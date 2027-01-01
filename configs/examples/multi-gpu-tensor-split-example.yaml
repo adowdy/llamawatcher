@@ -32,7 +32,7 @@ args:
   tensor-split: "22,13"       # Proportional VRAM weights matching usable GiB per card (adjust for your GPUs!)
   n-gpu-layers: 999
   ctx-size: 131072
-  parallel: 1
+  # parallel: 2
   cache-type-k: q8_0
   cache-type-v: q8_0
   flash-attn: "on"
@@ -44,3 +44,4 @@ args:
     - "per_layer_token_embd=CPU"
     # Advanced: pin specific MoE expert layers to GPU 1 or CPU if balancing asymmetric cards:
     # - "blk\\.(3[0-9])\\.ffn_.*_exps\\.weight=CUDA1"
+  # api-key-file: ${secret_file:engine_api_key}

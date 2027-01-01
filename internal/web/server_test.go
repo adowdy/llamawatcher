@@ -1175,8 +1175,8 @@ func TestRecommendationsEndpointAndCreateConfig(t *testing.T) {
 	if cRec.Code != http.StatusCreated {
 		t.Fatalf("POST /api/recommendations/create-config status=%d body=%s", cRec.Code, cRec.Body.String())
 	}
-	if !strings.Contains(cRec.Body.String(), `"engine":"basalt"`) || !strings.Contains(cRec.Body.String(), `"max-running":1`) {
-		t.Fatalf("unexpected created recommended config payload: %s", cRec.Body.String())
+	if !strings.Contains(cRec.Body.String(), `"engine":"basalt"`) || !strings.Contains(cRec.Body.String(), `# max-running: 2`) || strings.Contains(cRec.Body.String(), `"max-running":1`) {
+		t.Fatalf("unexpected created recommended config payload (expected commented max-running: 2): %s", cRec.Body.String())
 	}
 
 	// 3. Observer token can read /api/recommendations (200) but cannot create-config (403).
@@ -1310,6 +1310,55 @@ func TestExampleConfigsParseCleanly(t *testing.T) {
 			t.Fatalf("expected example config %q to load cleanly from configs/examples", id)
 		}
 	}
+
+	// Every committed example run config must carry commented-out engine-appropriate API key and
+	// either active 2 or commented-out 2 concurrency (never active 1 or active api-key).
+	entries, err := os.ReadDir(exDir)
+	if err != nil {
+		t.Fatalf("ReadDir(%s): %v", exDir, err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || strings.HasPrefix(name, "_") || !strings.HasSuffix(strings.ToLower(name), ".yaml") {
+			continue
+		}
+		full := filepath.Join(exDir, name)
+		rawBytes, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", full, err)
+		}
+		raw := string(rawBytes)
+		id := strings.TrimSuffix(name, filepath.Ext(name))
+		rc, err := config.LoadRunConfigFile(full, id)
+		if err != nil {
+			t.Fatalf("LoadRunConfigFile(%s): %v", name, err)
+		}
+
+		wantKeyComment := "# api-key-file: ${secret_file:engine_api_key}"
+		concKey := "parallel"
+		switch rc.Engine {
+		case config.EngineStrata:
+			wantKeyComment = "# api-key: ${secret:engine_api_key}"
+		case config.EngineBasalt:
+			concKey = "max-running"
+		}
+		if !strings.Contains(raw, wantKeyComment) {
+			t.Errorf("example %s missing commented key line %q", name, wantKeyComment)
+		}
+		for _, activeKey := range []string{"api-key", "api-key-file"} {
+			if _, ok := rc.Args[activeKey]; ok {
+				t.Errorf("example %s must keep %q commented out by default", name, activeKey)
+			}
+		}
+
+		if v, hasConc := rc.Args[concKey]; hasConc {
+			if v != 2 {
+				t.Errorf("example %s has active %s=%#v (expected 2 for Concurrent 2 or commented # %s: 2)", name, concKey, v, concKey)
+			}
+		} else if !strings.Contains(raw, "# "+concKey+": 2") {
+			t.Errorf("example %s missing commented %q line", name, "# "+concKey+": 2")
+		}
+	}
 }
 
 func TestDefaultHostPortAndAutoEngineAPIKeyOnGeneratedConfigs(t *testing.T) {
@@ -1349,10 +1398,20 @@ func TestDefaultHostPortAndAutoEngineAPIKeyOnGeneratedConfigs(t *testing.T) {
 	if recBasalt.Code != http.StatusCreated {
 		t.Fatalf("recommended basalt create = %d %s", recBasalt.Code, recBasalt.Body.String())
 	}
-	if !strings.Contains(recBasalt.Body.String(), `"host":"0.0.0.0"`) ||
-		!strings.Contains(recBasalt.Body.String(), `"port":8082`) ||
-		!strings.Contains(recBasalt.Body.String(), `${secret_file:engine_api_key}`) {
-		t.Fatalf("expected 0.0.0.0:8082 + secret_file:engine_api_key on Basalt config, got: %s", recBasalt.Body.String())
+	var basaltCreate struct {
+		Config struct {
+			Host    string `json:"host"`
+			Port    int    `json:"port"`
+			RawYAML string `json:"raw_yaml"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal(recBasalt.Body.Bytes(), &basaltCreate); err != nil {
+		t.Fatalf("decode basalt create: %v", err)
+	}
+	if basaltCreate.Config.Host != "0.0.0.0" || basaltCreate.Config.Port != 8082 ||
+		!strings.Contains(basaltCreate.Config.RawYAML, "  api-key-file: ${secret_file:engine_api_key}") ||
+		strings.Contains(basaltCreate.Config.RawYAML, "# api-key-file:") {
+		t.Fatalf("expected 0.0.0.0:8082 + active secret_file:engine_api_key (no duplicate comment) on Basalt config, got:\n%s", basaltCreate.Config.RawYAML)
 	}
 
 	// 2. Recommended Strata config should bind 0.0.0.0:8082 and wire api-key: ${secret:engine_api_key}.
@@ -1365,10 +1424,20 @@ func TestDefaultHostPortAndAutoEngineAPIKeyOnGeneratedConfigs(t *testing.T) {
 	if recStrata.Code != http.StatusCreated {
 		t.Fatalf("recommended strata create = %d %s", recStrata.Code, recStrata.Body.String())
 	}
-	if !strings.Contains(recStrata.Body.String(), `"host":"0.0.0.0"`) ||
-		!strings.Contains(recStrata.Body.String(), `"port":8082`) ||
-		!strings.Contains(recStrata.Body.String(), `${secret:engine_api_key}`) {
-		t.Fatalf("expected 0.0.0.0:8082 + secret:engine_api_key on Strata config, got: %s", recStrata.Body.String())
+	var strataCreate struct {
+		Config struct {
+			Host    string `json:"host"`
+			Port    int    `json:"port"`
+			RawYAML string `json:"raw_yaml"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal(recStrata.Body.Bytes(), &strataCreate); err != nil {
+		t.Fatalf("decode strata create: %v", err)
+	}
+	if strataCreate.Config.Host != "0.0.0.0" || strataCreate.Config.Port != 8082 ||
+		!strings.Contains(strataCreate.Config.RawYAML, "  api-key: ${secret:engine_api_key}") ||
+		strings.Contains(strataCreate.Config.RawYAML, "# api-key:") {
+		t.Fatalf("expected 0.0.0.0:8082 + active secret:engine_api_key (no duplicate comment) on Strata config, got:\n%s", strataCreate.Config.RawYAML)
 	}
 
 	// 3. Template-created llama.cpp config should also inherit 0.0.0.0:8082 and api-key-file.
@@ -1380,10 +1449,20 @@ func TestDefaultHostPortAndAutoEngineAPIKeyOnGeneratedConfigs(t *testing.T) {
 	if tplRec.Code != http.StatusCreated {
 		t.Fatalf("template create = %d %s", tplRec.Code, tplRec.Body.String())
 	}
-	if !strings.Contains(tplRec.Body.String(), `"host":"0.0.0.0"`) ||
-		!strings.Contains(tplRec.Body.String(), `"port":8082`) ||
-		!strings.Contains(tplRec.Body.String(), `${secret_file:engine_api_key}`) {
-		t.Fatalf("expected 0.0.0.0:8082 + secret_file:engine_api_key on llama.cpp template config, got: %s", tplRec.Body.String())
+	var tplCreate struct {
+		Config struct {
+			Host    string `json:"host"`
+			Port    int    `json:"port"`
+			RawYAML string `json:"raw_yaml"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal(tplRec.Body.Bytes(), &tplCreate); err != nil {
+		t.Fatalf("decode template create: %v", err)
+	}
+	if tplCreate.Config.Host != "0.0.0.0" || tplCreate.Config.Port != 8082 ||
+		!strings.Contains(tplCreate.Config.RawYAML, "  api-key-file: ${secret_file:engine_api_key}") ||
+		strings.Contains(tplCreate.Config.RawYAML, "# api-key-file:") {
+		t.Fatalf("expected 0.0.0.0:8082 + active secret_file:engine_api_key (no duplicate comment) on llama.cpp template config, got:\n%s", tplCreate.Config.RawYAML)
 	}
 }
 
@@ -1598,9 +1677,9 @@ func TestMultiFolderModelLibraryAndStarterInLibraryAPIs(t *testing.T) {
 		t.Fatal("expected shared_pair (Concurrent 2) slot in win-32gb-5090 recommendations")
 	}
 
-	// 6. UI contains unified editable directory lists (no per-row Save), ★ Default switcher, In Library indicator, and Parallel 2 possible badge elements.
+	// 6. UI contains unified editable directory lists (no per-row Save), ★ Default switcher, In Library indicator, and Concurrent 2 ready badge elements.
 	idx := doJSONReq(t, h, http.MethodGet, "/", nil).Body.String()
-	for _, needle := range []string{"configDirsList", "engineDirsList", "modelWeightDirsList", "customTestDirsList", "btnAddConfigDir", "btnAddEngineDir", "btnAddModelWeightDir", "btnAddCustomTestDir", "Custom Tests Directories", "dir-star-btn", "in-library-pill", "wizStarterInLibrary", "data-starter-slot", "Parallel 2 possible", "wizStep1", "wizExtraRuntimesList", "wizEngineApiKey", "speed-xfast"} {
+	for _, needle := range []string{"configDirsList", "engineDirsList", "modelWeightDirsList", "customTestDirsList", "btnAddConfigDir", "btnAddEngineDir", "btnAddModelWeightDir", "btnAddCustomTestDir", "Custom Tests Directories", "dir-star-btn", "in-library-pill", "wizStarterInLibrary", "data-starter-slot", "Concurrent 2 ready", "Create Concurrent 2 Config", "wizStep1", "wizExtraRuntimesList", "wizEngineApiKey", "speed-xfast"} {
 		if !strings.Contains(idx, needle) {
 			t.Fatalf("expected %q in index.html", needle)
 		}
@@ -1801,6 +1880,9 @@ func TestExtraRuntimesDirsAndHelloWorldWizardEndpoint(t *testing.T) {
 	}
 	if len(hwResp.Preview.LaunchErrors) != 0 {
 		t.Fatalf("expected zero launch errors for hello-world config, got %v", hwResp.Preview.LaunchErrors)
+	}
+	if !strings.Contains(hwResp.Config.RawYAML, "  # parallel: 2") || !strings.Contains(hwResp.Config.RawYAML, "  # api-key-file: ${secret_file:engine_api_key}") {
+		t.Fatalf("expected commented parallel: 2 and api-key-file in hello-world.yaml:\n%s", hwResp.Config.RawYAML)
 	}
 
 	// 4. Loopback /api/auth/status exposes setup_defaults ONLY during setup_required on loopback.

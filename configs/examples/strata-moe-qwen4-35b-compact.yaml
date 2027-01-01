@@ -31,7 +31,7 @@ args:
   family: qwen4-35b-a3b
   model: compact              # Options: compact (12-16+ GB), balanced (24 GB), ultra (32 GB)
   context: 64k                # Raise to 128k on 24-32 GB GPUs
-  parallel: 1
+  # parallel: 2
   vision: off
   tune: skip                  # Skip 20-minute interactive sweep; start serving immediately
   gpu: 0

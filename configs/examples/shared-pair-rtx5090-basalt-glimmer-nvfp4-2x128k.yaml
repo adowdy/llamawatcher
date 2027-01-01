@@ -33,4 +33,4 @@ args:
   ram-reserve-mib: 512
   fit-max-tokens: true
   health-loading: "503"
-  api-key-file: ${secret_file:engine_api_key}
+  # api-key-file: ${secret_file:engine_api_key}

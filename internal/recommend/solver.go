@@ -166,7 +166,7 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 		slot1.Slot = SlotIntelligence
 		slot1.SlotTitle = "Slot 1 · Best Intelligence"
 		if slot1.ContextSize >= BaselineMinContext {
-			slot1.VariantIntent = "Best overall intelligence and speed balance at ≥64K harness context (parallel: 1)."
+			slot1.VariantIntent = "Best overall intelligence and speed balance at ≥64K harness context (1 slot)."
 		}
 		usedModelIDs[slot1.ModelID] = true
 		usedBaseModels[baseModelKey(slot1.ModelID)] = true
@@ -204,7 +204,7 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 	if ok2 {
 		slot2.Slot = SlotContext
 		slot2.SlotTitle = fmt.Sprintf("Slot 2 · High Context (%dK)", slot2.ContextSize/1024)
-		slot2.VariantIntent = fmt.Sprintf("Maximizes practical intelligence at %dK context for long multi-step coding and agentic chains (parallel: 1).", slot2.ContextSize/1024)
+		slot2.VariantIntent = fmt.Sprintf("Maximizes practical intelligence at %dK context for long multi-step coding and agentic chains (1 slot).", slot2.ContextSize/1024)
 		usedModelIDs[slot2.ModelID] = true
 		usedBaseModels[baseModelKey(slot2.ModelID)] = true
 		slot2.YAML = RenderRecommendedYAML(slot2, caps, opts.RuntimeDir, port)
@@ -219,7 +219,7 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 	if ok3 && isMeaningfullyFasterSpeedSlot(slot3, resp.Recommendations, cat, caps) {
 		slot3.Slot = SlotSpeed
 		slot3.SlotTitle = "Slot 3 · Max Speed"
-		slot3.VariantIntent = "Sacrifices the least intelligence for noticeably faster prefill and decode throughput (parallel: 1)."
+		slot3.VariantIntent = "Sacrifices the least intelligence for noticeably faster prefill and decode throughput (1 slot)."
 		slot3.YAML = RenderRecommendedYAML(slot3, caps, opts.RuntimeDir, port)
 		resp.Recommendations = append(resp.Recommendations, slot3)
 	} else if ok2 && ok1 && estimateSpeedMetric(slot2, cat, caps) >= estimateSpeedMetric(slot1, cat, caps)*1.20 {
@@ -227,7 +227,7 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 		// label it transparently instead of padding with a slower/weaker 3rd card.
 		lastIdx := len(resp.Recommendations) - 1
 		resp.Recommendations[lastIdx].SlotTitle = fmt.Sprintf("Slot 2 · High Context (%dK) & Max Speed", slot2.ContextSize/1024)
-		resp.Recommendations[lastIdx].VariantIntent = fmt.Sprintf("Combines %dK context with peak MoE prefill/decode speed at minimal intelligence sacrifice (parallel: 1).", slot2.ContextSize/1024)
+		resp.Recommendations[lastIdx].VariantIntent = fmt.Sprintf("Combines %dK context with peak MoE prefill/decode speed at minimal intelligence sacrifice (1 slot).", slot2.ContextSize/1024)
 	}
 
 	// Slot 4: Best Subagent (Standalone / Cloud-Paired, 32K scoped context).
@@ -395,7 +395,7 @@ func pickBestSubagent(pool []CatalogModel, caps SystemCapabilities, opts SolveOp
 	sub.SlotTitle = "Slot 4 · Best Subagent (32K · Cloud-Paired)"
 	sub.Variant = VariantSubagent32K
 	sub.VariantLabel = "32K Standalone Subagent Worker"
-	sub.VariantIntent = "Uses your full GPU as a fast, coding-reliable 32K subtask completer for a frontier cloud planner (file scans, structured edits, unit tests; parallel: 1 baseline)."
+	sub.VariantIntent = "Uses your full GPU as a fast, coding-reliable 32K subtask completer for a frontier cloud planner (file scans, structured edits, unit tests; 1-slot baseline)."
 	sub.SuggestedConfigID = config.SlugifyID(fmt.Sprintf("%s-%s-%s-subagent-32k", sub.Engine, sub.ModelName, sub.Quant.ID))
 	sub.SuggestedConfigName = fmt.Sprintf("%s (%s · Subagent 32K)", sub.ModelName, sub.Quant.ID)
 	sub.FitRationale = fmt.Sprintf("Full-GPU 32K scoped subagent (%s, %s KV): maximizes coding/tool-calling reliability and decode speed when directed by a frontier cloud planner.", sub.Engine, sub.KVDtype)
@@ -556,7 +556,7 @@ func pickBestSharedPair(pool []CatalogModel, caps SystemCapabilities, opts Solve
 	subEffort := recommendedSubagentEffort(CatalogModel{ID: rec.ModelID})
 
 	rec.Slot = SlotSharedPair
-	rec.SlotTitle = fmt.Sprintf("Slot 5 · Concurrent 2 (2×%dK · parallel: 2)", perSlot/1024)
+	rec.SlotTitle = fmt.Sprintf("Slot 5 · Concurrent 2 (2×%dK)", perSlot/1024)
 	rec.Variant = VariantSharedPair
 	rec.VariantLabel = fmt.Sprintf("Concurrent 2 · 2×%dK (single model · harness-delegated)", perSlot/1024)
 	rec.VariantIntent = fmt.Sprintf("Loads %s ONCE in VRAM with 2 concurrent %dK slots (%dK pool) directly on host:port — pair with harness-level delegation (e.g. Hermes delegation.max_concurrent_children: 2, reasoning_effort: %s).",
@@ -809,11 +809,11 @@ func evaluateParallel2Note(m CatalogModel, rec Recommendation, caps SystemCapabi
 		estGiB := float64(rec.Memory.TotalEstVRAMMiB+extraKV) / 1024.0
 		switch rec.Engine {
 		case config.EngineBasalt:
-			return true, fmt.Sprintf("Parallel 2 fits: enough VRAM to raise max-running: 2 (shared dynamic KV pool, ~%.1f GiB est.). Left at 1 by default to keep baseline sizing predictable.", estGiB)
+			return true, fmt.Sprintf("Concurrent 2 ready: enough VRAM to uncomment max-running: 2 (shared dynamic KV pool, ~%.1f GiB est.). Left commented by default to keep baseline sizing predictable.", estGiB)
 		case config.EngineStrata:
-			return true, fmt.Sprintf("Parallel 2 fits: enough VRAM to raise parallel: 2 (~%.1f GiB est.). Left at 1 by default to avoid context-partitioning confusion.", estGiB)
+			return true, fmt.Sprintf("Concurrent 2 ready: enough VRAM to uncomment parallel: 2 (~%.1f GiB est.). Left commented by default to avoid context-partitioning confusion.", estGiB)
 		default:
-			return true, fmt.Sprintf("Parallel 2 fits: enough VRAM to set parallel: 2 with ctx-size: %dK (2×%dK slots, ~%.1f GiB est.), or keep %dK split into 2×%dK. Left at parallel: 1 by default to avoid context-partitioning confusion.",
+			return true, fmt.Sprintf("Concurrent 2 ready: enough VRAM to uncomment parallel: 2 with ctx-size: %dK (2×%dK slots, ~%.1f GiB est.), or keep %dK split into 2×%dK. Left commented by default to avoid context-partitioning confusion.",
 				ctxK*2, ctxK, estGiB, ctxK, ctxK/2)
 		}
 	}
@@ -822,11 +822,11 @@ func evaluateParallel2Note(m CatalogModel, rec Recommendation, caps SystemCapabi
 		halfK := ctxK / 2
 		switch rec.Engine {
 		case config.EngineBasalt:
-			return true, fmt.Sprintf("Parallel 2 fits inside your %dK shared KV pool (max-running: 2 shares context dynamically, e.g. 2×%dK concurrent). Left at 1 by default.", ctxK, halfK)
+			return true, fmt.Sprintf("Concurrent 2 ready inside your %dK shared KV pool (uncomment max-running: 2 for 2×%dK concurrent sessions). Left commented by default.", ctxK, halfK)
 		case config.EngineStrata:
-			return true, fmt.Sprintf("Parallel 2 fits inside your %dK context budget (parallel: 2 splits into ~2×%dK slots). Left at 1 by default to avoid context-partitioning confusion.", ctxK, halfK)
+			return true, fmt.Sprintf("Concurrent 2 ready inside your %dK context budget (uncomment parallel: 2 for ~2×%dK slots). Left commented by default to avoid context-partitioning confusion.", ctxK, halfK)
 		default:
-			return true, fmt.Sprintf("Parallel 2 fits via split context: setting parallel: 2 at %dK partitions KV into 2×%dK slots with no extra VRAM. Left at parallel: 1 by default to avoid context-partitioning confusion.", ctxK, halfK)
+			return true, fmt.Sprintf("Concurrent 2 ready via split context: uncomment parallel: 2 at %dK to partition KV into 2×%dK slots with no extra VRAM. Left commented by default to avoid context-partitioning confusion.", ctxK, halfK)
 		}
 	}
 	return false, ""
@@ -852,7 +852,7 @@ func evaluatePairParallel2Note(pair, sub Recommendation, cat *Catalog, caps Syst
 		newGiB := float64(pair.Memory.TotalEstVRAMMiB+extraSubKV) / 1024.0
 		usableGiB := float64(usableVRAM) / 1024.0
 		subCtxK := sub.ContextSize / 1024
-		return true, fmt.Sprintf("Subagent parallel: 2 fits (+%.1f GiB KV -> %.1f / %.1f GiB combined, e.g. ctx-size: %dK for 2×%dK concurrent subtasks). Left at parallel: 1 by default to avoid context-partitioning confusion.",
+		return true, fmt.Sprintf("Subagent Concurrent 2 ready (+%.1f GiB KV -> %.1f / %.1f GiB combined, e.g. ctx-size: %dK for 2×%dK concurrent subtasks). Left at 1 slot by default to avoid context-partitioning confusion.",
 			float64(extraSubKV)/1024.0, newGiB, usableGiB, subCtxK*2, subCtxK)
 	}
 	return false, ""
@@ -1064,14 +1064,14 @@ func evaluateCandidate(m CatalogModel, q QuantOption, caps SystemCapabilities, o
 
 	variant := VariantBaseline64K
 	variantLabel := fmt.Sprintf("%dK Agentic Baseline", chosenCtx/1024)
-	variantIntent := "Balanced single-slot (parallel: 1) config sized for pi/opencode task chains with Windows desktop headroom reserved."
+	variantIntent := "Balanced single-slot (1 slot) config sized for pi/opencode task chains with Windows desktop headroom reserved."
 	if chosenCtx < BaselineMinContext {
 		variant = VariantFloor32K
 		variantLabel = "32K Floor (Tight VRAM)"
 		variantIntent = "8 GB floor balance: maximizes usable model intelligence while holding a 32K minimum context window."
 	} else if chosenCtx >= 131072 {
 		variantLabel = fmt.Sprintf("%dK Extended Context", chosenCtx/1024)
-		variantIntent = "High-VRAM headroom allows Q4-sweet-spot weights alongside an expansive 128K–256K context window (parallel: 1)."
+		variantIntent = "High-VRAM headroom allows Q4-sweet-spot weights alongside an expansive 128K–256K context window (1 slot)."
 	}
 
 	localModelPath, localMMProjPath := findLocalWeights(opts.ModelsDir, opts.ExtraModelsDirs, q, activeMMProj)
@@ -1080,7 +1080,7 @@ func evaluateCandidate(m CatalogModel, q QuantOption, caps SystemCapabilities, o
 	cfgName := fmt.Sprintf("%s (%s · %dK)", m.Name, q.ID, chosenCtx/1024)
 
 	rationale := fmt.Sprintf(
-		"Selected %s (%s) for %s (%s): fits %.1f GiB inside %.1f GiB usable VRAM (after %.1f GiB OS/desktop reserve) with %dK context (%s KV, parallel: 1).",
+		"Selected %s (%s) for %s (%s): fits %.1f GiB inside %.1f GiB usable VRAM (after %.1f GiB OS/desktop reserve) with %dK context (%s KV, 1 slot).",
 		m.Name, q.ID, caps.VRAMTierLabel, m.Engine,
 		float64(chosenMem.TotalEstVRAMMiB)/1024.0, float64(chosenMem.UsableVRAMMiB)/1024.0,
 		float64(caps.Headroom.VRAMReserveMiB)/1024.0, chosenCtx/1024, chosenKV,
@@ -1349,7 +1349,7 @@ func RenderRecommendedYAML(rec Recommendation, caps SystemCapabilities, runtimeD
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Auto-sized by LlamaWatcher for %s (%s)\n", caps.VRAMTierLabel, caps.Headroom.OSProfile)
 	fmt.Fprintf(&b, "# %s\n", rec.FitRationale)
-	fmt.Fprintf(&b, "# Defaults: parallel=1 baseline, %.1f GiB OS/desktop VRAM reserve. Use 'Copy AI Context' to optimize further.\n",
+	fmt.Fprintf(&b, "# Defaults: 1-slot baseline (uncomment parallel/max-running below for Concurrent 2), %.1f GiB OS/desktop VRAM reserve. Use 'Copy AI Context' to optimize further.\n",
 		float64(caps.Headroom.VRAMReserveMiB)/1024.0)
 	if strings.TrimSpace(rec.Parallel2Note) != "" {
 		fmt.Fprintf(&b, "# Optional: %s\n", rec.Parallel2Note)
@@ -1419,6 +1419,16 @@ func RenderRecommendedYAML(rec Recommendation, caps SystemCapabilities, runtimeD
 	sort.Strings(argKeys)
 	for _, k := range argKeys {
 		writeYAMLArg(&b, k, args[k])
+	}
+	if _, hasPar := args["parallel"]; !hasPar {
+		if _, hasMR := args["max-running"]; !hasMR {
+			b.WriteString(commentedConcurrencyArgLine(rec.Engine, "  "))
+		}
+	}
+	if _, hasKey := args["api-key"]; !hasKey {
+		if _, hasKeyFile := args["api-key-file"]; !hasKeyFile {
+			b.WriteString(commentedAPIKeyArgLine(rec.Engine))
+		}
 	}
 	return b.String()
 }
@@ -1506,6 +1516,11 @@ func RenderSharedPairYAML(rec Recommendation, caps SystemCapabilities, runtimeDi
 	for _, k := range argKeys {
 		writeYAMLArg(&b, k, args[k])
 	}
+	if _, hasKey := args["api-key"]; !hasKey {
+		if _, hasKeyFile := args["api-key-file"]; !hasKeyFile {
+			b.WriteString(commentedAPIKeyArgLine(rec.Engine))
+		}
+	}
 	return b.String()
 }
 
@@ -1583,6 +1598,16 @@ func RenderPairYAML(pair, sub Recommendation, caps SystemCapabilities, plannerRu
 	for _, k := range pKeys {
 		writeYAMLArg(&b, k, pArgs[k])
 	}
+	if _, hasPar := pArgs["parallel"]; !hasPar {
+		if _, hasMR := pArgs["max-running"]; !hasMR {
+			b.WriteString(commentedConcurrencyArgLine(pair.Engine, "  "))
+		}
+	}
+	if _, hasKey := pArgs["api-key"]; !hasKey {
+		if _, hasKeyFile := pArgs["api-key-file"]; !hasKeyFile {
+			b.WriteString(commentedAPIKeyArgLine(pair.Engine))
+		}
+	}
 
 	b.WriteString("\ncompanion:\n")
 	fmt.Fprintf(&b, "  name: %s\n", yamlScalar(fmt.Sprintf("%s (%s · 32K Subagent)", shortModelLabel(sub.ModelName), sub.Quant.ID)))
@@ -1602,6 +1627,11 @@ func RenderPairYAML(pair, sub Recommendation, caps SystemCapabilities, plannerRu
 	sort.Strings(sKeys)
 	for _, k := range sKeys {
 		writeYAMLArgIndent(&b, "    ", k, sArgs[k])
+	}
+	if _, hasPar := sArgs["parallel"]; !hasPar {
+		if _, hasMR := sArgs["max-running"]; !hasMR {
+			b.WriteString(commentedConcurrencyArgLine(sub.Engine, "    "))
+		}
 	}
 	return b.String()
 }
@@ -1625,14 +1655,18 @@ func buildEngineArgs(rec Recommendation, caps SystemCapabilities) map[string]any
 	case config.EngineBasalt:
 		args["gpu"] = 0 // Pinned via CUDA_VISIBLE_DEVICES to the largest GPU
 		args["max-context"] = rec.ContextSize
-		args["max-running"] = rec.Parallel
+		if rec.Parallel > 1 {
+			args["max-running"] = rec.Parallel
+		}
 		args["kv"] = rec.KVDtype
 		if rec.IncludeVision {
 			args["vision"] = "dynamic"
 		}
 	case config.EngineStrata:
 		args["context"] = fmt.Sprintf("%dk", rec.ContextSize/1024)
-		args["parallel"] = rec.Parallel
+		if rec.Parallel > 1 {
+			args["parallel"] = rec.Parallel
+		}
 		args["kv"] = rec.KVDtype
 		args["tune"] = "skip"
 		args["vram-reserve-mib"] = caps.Headroom.VRAMReserveMiB
@@ -1650,7 +1684,9 @@ func buildEngineArgs(rec Recommendation, caps SystemCapabilities) map[string]any
 		}
 	default: // llama.cpp
 		args["ctx-size"] = rec.ContextSize
-		args["parallel"] = rec.Parallel
+		if rec.Parallel > 1 {
+			args["parallel"] = rec.Parallel
+		}
 		args["jinja"] = true
 		args["threads"] = caps.RecommendedThreads
 		if caps.TargetGPU != nil && caps.TargetGPU.TotalVRAMMiB >= 6*1024 {
@@ -1673,6 +1709,20 @@ func buildEngineArgs(rec Recommendation, caps SystemCapabilities) map[string]any
 		}
 	}
 	return args
+}
+
+func commentedConcurrencyArgLine(engine, indent string) string {
+	if config.NormalizeEngine(engine) == config.EngineBasalt {
+		return indent + "# max-running: 2\n"
+	}
+	return indent + "# parallel: 2\n"
+}
+
+func commentedAPIKeyArgLine(engine string) string {
+	if config.NormalizeEngine(engine) == config.EngineStrata {
+		return "  # api-key: ${secret:engine_api_key}\n"
+	}
+	return "  # api-key-file: ${secret_file:engine_api_key}\n"
 }
 
 func yamlScalar(v string) string {
