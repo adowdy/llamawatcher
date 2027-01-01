@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/secrets"
@@ -16,23 +17,30 @@ import (
 	"github.com/adowdy/llamawatcher/internal/version"
 )
 
-// startSelfUpdater runs the release-channel update loop for stamped (CI-built) binaries.
-// On an update it swaps the exe, relaunches itself (same flags, same active model),
-// then shuts down; the new process waits for this PID to exit before starting.
-func startSelfUpdater(ctx context.Context, store *settings.Store, mgr *runner.Manager, sec *secrets.Store, shutdown func()) {
+// startSelfUpdater runs the release-channel update check loop for stamped (CI-built) binaries.
+// It checks every 30 seconds in notify-only mode so the dashboard shows an Update button; when
+// triggered, it downloads & verifies the binary, swaps the exe, relaunches itself (same flags,
+// same active model), and shuts down.
+func startSelfUpdater(ctx context.Context, store *settings.Store, mgr *runner.Manager, sec *secrets.Store, shutdown func()) *updater.Service {
 	exe, err := os.Executable()
 	if err != nil {
 		log.Printf("updater disabled: resolve executable: %v", err)
-		return
+		return nil
 	}
 	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
 		exe = resolved
 	}
+	updater.CleanupOld(exe)
 
 	svc := updater.NewService(updater.NewClient(version.Repo), updater.Config{
-		ExePath:       exe,
-		CurrentCommit: version.Commit,
-		CurrentBuilt:  version.BuiltTime(),
+		ExePath:        exe,
+		CurrentVersion: version.Display(),
+		CurrentCommit:  version.Commit,
+		CurrentBuilt:   version.BuiltTime(),
+		Repo:           version.Repo,
+		InitialDelay:   5 * time.Second,
+		CheckEvery:     30 * time.Second,
+		NotifyOnly:     true,
 	}, updater.Hooks{
 		Enabled: func() bool { return store.Load().AutoUpdateEnabled() },
 		Endpoint: func() string {
@@ -61,6 +69,7 @@ func startSelfUpdater(ctx context.Context, store *settings.Store, mgr *runner.Ma
 		},
 	})
 	go svc.Run(ctx)
+	return svc
 }
 
 // relaunchArgs rebuilds the current invocation's flags for the new process: every flag that

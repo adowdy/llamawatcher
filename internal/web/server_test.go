@@ -25,6 +25,7 @@ import (
 	"github.com/adowdy/llamawatcher/internal/runtimes"
 	"github.com/adowdy/llamawatcher/internal/secrets"
 	"github.com/adowdy/llamawatcher/internal/settings"
+	"github.com/adowdy/llamawatcher/internal/updater"
 )
 
 func newTestServer(t *testing.T) (*Server, string, string) {
@@ -1910,5 +1911,62 @@ func TestExtraRuntimesDirsAndHelloWorldWizardEndpoint(t *testing.T) {
 	authHandler.ServeHTTP(remRec, remReq)
 	if strings.Contains(remRec.Body.String(), `"setup_defaults"`) {
 		t.Fatalf("remote client must NOT receive setup_defaults, got: %s", remRec.Body.String())
+	}
+}
+
+type fakeUpdater struct {
+	st  updater.Status
+	err error
+}
+
+func (f *fakeUpdater) Status() updater.Status                    { return f.st }
+func (f *fakeUpdater) CheckNow(_ context.Context) updater.Status { return f.st }
+func (f *fakeUpdater) StartApply() error                         { return f.err }
+
+func TestUpdaterEndpointsAndUI(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	h := srv.Handler()
+
+	// 1. Unstamped/dev build returns disabled status and rejects apply.
+	stRec := doJSONReq(t, h, http.MethodGet, "/api/updater/status", nil)
+	if stRec.Code != http.StatusOK || !strings.Contains(stRec.Body.String(), `"phase":"disabled"`) {
+		t.Fatalf("GET /api/updater/status (dev) = %d %s", stRec.Code, stRec.Body.String())
+	}
+	devApply := doJSONReq(t, h, http.MethodPost, "/api/updater/apply", nil)
+	if devApply.Code != http.StatusBadRequest {
+		t.Fatalf("POST /api/updater/apply (dev) = %d, want 400", devApply.Code)
+	}
+
+	// 2. With updater attached, status/check/apply return expected codes.
+	fu := &fakeUpdater{st: updater.Status{
+		Enabled:          true,
+		CurrentVersion:   "v0.2.0",
+		CurrentHash:      "aaa1111",
+		UpdateAvailable:  true,
+		AvailableVersion: "v0.2.1",
+		Phase:            "available",
+	}}
+	srv.SetUpdater(fu)
+
+	ckRec := doJSONReq(t, h, http.MethodPost, "/api/updater/check", nil)
+	if ckRec.Code != http.StatusOK || !strings.Contains(ckRec.Body.String(), `"available_version":"v0.2.1"`) {
+		t.Fatalf("POST /api/updater/check = %d %s", ckRec.Code, ckRec.Body.String())
+	}
+	apRec := doJSONReq(t, h, http.MethodPost, "/api/updater/apply", nil)
+	if apRec.Code != http.StatusAccepted {
+		t.Fatalf("POST /api/updater/apply = %d, want 202 (%s)", apRec.Code, apRec.Body.String())
+	}
+	fu.err = fmt.Errorf("update already in progress")
+	apConflict := doJSONReq(t, h, http.MethodPost, "/api/updater/apply", nil)
+	if apConflict.Code != http.StatusConflict {
+		t.Fatalf("POST /api/updater/apply (conflict) = %d, want 409", apConflict.Code)
+	}
+
+	// 3. UI contains update pill, header button, and Settings check/install controls.
+	idx := doJSONReq(t, h, http.MethodGet, "/", nil).Body.String()
+	for _, needle := range []string{"appVersionPill", "btnAppUpdate", "btnCheckUpdates", "btnSettingsAppUpdate", "/api/updater/status"} {
+		if !strings.Contains(idx, needle) {
+			t.Fatalf("expected %q in index.html", needle)
+		}
 	}
 }

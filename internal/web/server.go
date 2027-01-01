@@ -30,6 +30,8 @@ import (
 	"github.com/adowdy/llamawatcher/internal/secrets"
 	"github.com/adowdy/llamawatcher/internal/settings"
 	"github.com/adowdy/llamawatcher/internal/sysinfo"
+	"github.com/adowdy/llamawatcher/internal/updater"
+	"github.com/adowdy/llamawatcher/internal/version"
 )
 
 //go:embed static/*
@@ -56,6 +58,13 @@ type ConfigView struct {
 	BestPerf  *ConfigPerfSummary    `json:"best_perf,omitempty"`
 }
 
+// UpdaterController abstracts the in-app self-updater for HTTP endpoints and tests.
+type UpdaterController interface {
+	Status() updater.Status
+	CheckNow(ctx context.Context) updater.Status
+	StartApply() error
+}
+
 type Server struct {
 	mu                sync.RWMutex
 	configsDir        string
@@ -70,6 +79,7 @@ type Server struct {
 	secretStore       *secrets.Store
 	routerProxy       *router.Proxy
 	powerMgr          *power.Manager
+	updater           UpdaterController
 	onSettingsChanged func()
 	gpuNamesFn        func() []string
 }
@@ -171,6 +181,13 @@ func (s *Server) SetStateStore(store *autostart.StateStore) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stateStore = store
+}
+
+// SetUpdater attaches the in-app self-updater service (release builds only).
+func (s *Server) SetUpdater(u UpdaterController) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.updater = u
 }
 
 func (s *Server) appStateStore() *autostart.StateStore {
@@ -422,6 +439,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/system/power", s.handleGetPowerStatus)
 	mux.HandleFunc("POST /api/system/power", s.handleTriggerPower)
 	mux.HandleFunc("POST /api/system/power/cancel", s.handleCancelPower)
+	mux.HandleFunc("GET /api/updater/status", s.handleUpdaterStatus)
+	mux.HandleFunc("POST /api/updater/check", s.handleUpdaterCheck)
+	mux.HandleFunc("POST /api/updater/apply", s.handleUpdaterApply)
 	mux.HandleFunc("GET /api/gpus", s.handleGPUs)
 	mux.HandleFunc("GET /api/hardware/profile", s.handleHardwareProfile)
 	mux.HandleFunc("GET /api/recommendations", s.handleRecommendations)
@@ -3182,4 +3202,55 @@ func (s *Server) handleDeleteSecret(w http.ResponseWriter, r *http.Request) {
 		"names":              ss.Names(),
 		"has_engine_api_key": hasEngineKey,
 	})
+}
+
+func (s *Server) updaterCtrl() UpdaterController {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.updater
+}
+
+func devUpdaterStatus() updater.Status {
+	return updater.Status{
+		Enabled:        false,
+		CurrentVersion: version.Display(),
+		CurrentHash:    version.Commit,
+		CurrentBuiltAt: version.BuiltAt,
+		Phase:          "disabled",
+	}
+}
+
+func (s *Server) handleUpdaterStatus(w http.ResponseWriter, _ *http.Request) {
+	u := s.updaterCtrl()
+	if u == nil {
+		writeJSON(w, http.StatusOK, devUpdaterStatus())
+		return
+	}
+	writeJSON(w, http.StatusOK, u.Status())
+}
+
+func (s *Server) handleUpdaterCheck(w http.ResponseWriter, r *http.Request) {
+	u := s.updaterCtrl()
+	if u == nil {
+		writeJSON(w, http.StatusOK, devUpdaterStatus())
+		return
+	}
+	writeJSON(w, http.StatusOK, u.CheckNow(r.Context()))
+}
+
+func (s *Server) handleUpdaterApply(w http.ResponseWriter, _ *http.Request) {
+	u := s.updaterCtrl()
+	if u == nil {
+		writeError(w, http.StatusBadRequest, "In-app updates are only available on GitHub release builds")
+		return
+	}
+	if err := u.StartApply(); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "already in progress") {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, u.Status())
 }

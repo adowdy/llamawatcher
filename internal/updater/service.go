@@ -2,10 +2,12 @@ package updater
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -25,37 +27,57 @@ type Hooks struct {
 
 // Config tunes the loop.
 type Config struct {
-	ExePath       string
-	CurrentCommit string
-	CurrentBuilt  time.Time
-	CheckEvery    time.Duration // default 10m
-	IdleEvery     time.Duration // default 15s
+	ExePath        string
+	CurrentVersion string
+	CurrentCommit  string
+	CurrentBuilt   time.Time
+	Repo           string        // optional owner/name used to build release_url
+	InitialDelay   time.Duration // default 30s
+	CheckEvery     time.Duration // default 10m
+	IdleEvery      time.Duration // default 15s
+	NotifyOnly     bool          // when true, detect updates and wait for StartApply()
 	// UnknownIdleMax bounds how long an un-probeable busy/idle state defers an update (default 30m).
 	UnknownIdleMax time.Duration
 }
 
-// Status is a snapshot for logs/diagnostics.
+// Status is a snapshot for the dashboard UI and diagnostics.
 type Status struct {
-	LastCheck   time.Time `json:"last_check"`
-	LastError   string    `json:"last_error,omitempty"`
-	Pending     string    `json:"pending_commit,omitempty"`
-	Applying    bool      `json:"applying"`
-	CurrentHash string    `json:"current_commit"`
+	Enabled          bool      `json:"enabled"`
+	CurrentVersion   string    `json:"current_version"`
+	CurrentHash      string    `json:"current_commit"`
+	CurrentBuiltAt   string    `json:"current_built_at,omitempty"`
+	UpdateAvailable  bool      `json:"update_available"`
+	AvailableVersion string    `json:"available_version,omitempty"`
+	AvailableCommit  string    `json:"available_commit,omitempty"`
+	AvailableBuiltAt string    `json:"available_built_at,omitempty"`
+	AvailableSize    int64     `json:"available_size,omitempty"`
+	ReleaseURL       string    `json:"release_url,omitempty"`
+	ExePath          string    `json:"exe_path,omitempty"`
+	Phase            string    `json:"phase"`
+	LastCheck        time.Time `json:"last_check"`
+	LastError        string    `json:"last_error,omitempty"`
+	Pending          string    `json:"pending_commit,omitempty"`
+	Applying         bool      `json:"applying"`
 }
 
-// Service polls the release channel and applies updates when the server is idle.
+// Service polls the release channel and applies updates automatically or on user trigger.
 type Service struct {
 	client *Client
 	cfg    Config
 	hooks  Hooks
 	hc     *http.Client
 
-	mu     sync.Mutex
-	status Status
+	mu              sync.Mutex
+	status          Status
+	pendingManifest *Manifest
+	pendingAsset    *Asset
 }
 
 // NewService builds the update loop.
 func NewService(client *Client, cfg Config, hooks Hooks) *Service {
+	if cfg.InitialDelay <= 0 {
+		cfg.InitialDelay = 30 * time.Second
+	}
 	if cfg.CheckEvery <= 0 {
 		cfg.CheckEvery = 10 * time.Minute
 	}
@@ -65,10 +87,25 @@ func NewService(client *Client, cfg Config, hooks Hooks) *Service {
 	if cfg.UnknownIdleMax <= 0 {
 		cfg.UnknownIdleMax = 30 * time.Minute
 	}
+	curVer := strings.TrimSpace(cfg.CurrentVersion)
+	if curVer == "" {
+		curVer = short(cfg.CurrentCommit)
+	}
+	curBuiltAt := ""
+	if !cfg.CurrentBuilt.IsZero() {
+		curBuiltAt = cfg.CurrentBuilt.UTC().Format(time.RFC3339)
+	}
 	return &Service{
 		client: client, cfg: cfg, hooks: hooks,
-		hc:     &http.Client{Timeout: 4 * time.Second},
-		status: Status{CurrentHash: cfg.CurrentCommit},
+		hc: &http.Client{Timeout: 4 * time.Second},
+		status: Status{
+			Enabled:        true,
+			CurrentVersion: curVer,
+			CurrentHash:    cfg.CurrentCommit,
+			CurrentBuiltAt: curBuiltAt,
+			ExePath:        cfg.ExePath,
+			Phase:          "idle",
+		},
 	}
 }
 
@@ -76,7 +113,11 @@ func NewService(client *Client, cfg Config, hooks Hooks) *Service {
 func (s *Service) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.status
+	st := s.status
+	if s.hooks.Enabled != nil {
+		st.Enabled = s.hooks.Enabled()
+	}
+	return st
 }
 
 func (s *Service) set(fn func(*Status)) {
@@ -87,11 +128,11 @@ func (s *Service) set(fn func(*Status)) {
 
 // Run blocks until ctx is done, checking for updates on an interval.
 func (s *Service) Run(ctx context.Context) {
-	// Small initial delay so startup (model load, tray) is not competing with a download.
+	// Small initial delay so startup (model load, tray) is not competing with an HTTP probe.
 	select {
 	case <-ctx.Done():
 		return
-	case <-time.After(30 * time.Second):
+	case <-time.After(s.cfg.InitialDelay):
 	}
 	for {
 		if s.hooks.Enabled == nil || s.hooks.Enabled() {
@@ -105,33 +146,194 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-func (s *Service) checkOnce(ctx context.Context) {
+// CheckNow immediately checks the release manifest and returns the updated Status.
+func (s *Service) CheckNow(ctx context.Context) Status {
+	s.mu.Lock()
+	if s.status.Applying {
+		st := s.status
+		s.mu.Unlock()
+		return st
+	}
+	s.status.Phase = "checking"
+	s.status.LastError = ""
+	s.mu.Unlock()
+
 	m, err := s.client.FetchManifest(ctx)
-	s.set(func(st *Status) {
-		st.LastCheck = time.Now()
-		st.LastError = ""
-		if err != nil {
-			st.LastError = err.Error()
-		}
-	})
+	s.mu.Lock()
+	s.status.LastCheck = time.Now()
 	if err != nil {
+		s.status.LastError = err.Error()
+		s.status.Phase = "error"
+		st := s.status
+		s.mu.Unlock()
 		log.Printf("updater: check failed: %v", err)
+		return st
+	}
+	s.recordManifestLocked(m)
+	st := s.status
+	s.mu.Unlock()
+	return st
+}
+
+// StartApply begins downloading, verifying, swapping, and relaunching a detected update.
+func (s *Service) StartApply() error {
+	s.mu.Lock()
+	if s.status.Applying {
+		s.mu.Unlock()
+		return errors.New("update already in progress")
+	}
+	if !s.status.UpdateAvailable || s.pendingAsset == nil {
+		s.mu.Unlock()
+		return errors.New("no update available")
+	}
+	asset := *s.pendingAsset
+	commit := s.status.AvailableCommit
+	s.status.Applying = true
+	s.status.Phase = "downloading"
+	s.status.LastError = ""
+	s.mu.Unlock()
+
+	go s.applyAsset(asset, commit)
+	return nil
+}
+
+func (s *Service) applyAsset(asset Asset, commit string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	newPath := s.cfg.ExePath + ".new"
+	log.Printf("updater: downloading %s", short(commit))
+	if err := s.client.Download(ctx, asset, newPath); err != nil {
+		log.Printf("updater: download failed: %v", err)
+		s.set(func(st *Status) {
+			st.Applying = false
+			st.Phase = "error"
+			st.LastError = err.Error()
+		})
 		return
 	}
+	s.set(func(st *Status) {
+		st.Pending = commit
+		st.Phase = "installing"
+	})
+	log.Printf("updater: installing %s", short(commit))
+	if err := Swap(s.cfg.ExePath, newPath); err != nil {
+		log.Printf("updater: swap failed: %v", err)
+		_ = os.Remove(newPath)
+		s.set(func(st *Status) {
+			st.Applying = false
+			st.Phase = "error"
+			st.LastError = err.Error()
+		})
+		return
+	}
+	s.set(func(st *Status) {
+		st.Phase = "relaunching"
+	})
+	// Give the dashboard's 1s poll a moment to observe "relaunching" before exiting.
+	time.Sleep(300 * time.Millisecond)
+	if s.hooks.Apply != nil {
+		if err := s.hooks.Apply(); err != nil {
+			log.Printf("updater: relaunch failed, rolling back: %v", err)
+			_ = os.Rename(s.cfg.ExePath, newPath)
+			if rbErr := os.Rename(s.cfg.ExePath+".old", s.cfg.ExePath); rbErr != nil {
+				log.Printf("updater: ROLLBACK FAILED: %v (previous binary at %s.old)", rbErr, s.cfg.ExePath)
+			}
+			_ = os.Remove(newPath)
+			s.set(func(st *Status) {
+				st.Applying = false
+				st.Phase = "error"
+				st.LastError = fmt.Sprintf("relaunch: %v", err)
+			})
+		}
+	}
+}
+
+func (s *Service) recordManifestLocked(m Manifest) {
+	s.status.LastError = ""
 	if !IsNewer(m, s.cfg.CurrentCommit, s.cfg.CurrentBuilt) {
-		s.set(func(st *Status) { st.Pending = "" })
+		s.status.UpdateAvailable = false
+		s.status.AvailableVersion = ""
+		s.status.AvailableCommit = ""
+		s.status.AvailableBuiltAt = ""
+		s.status.AvailableSize = 0
+		s.status.ReleaseURL = ""
+		s.status.Pending = ""
+		s.status.Phase = "idle"
+		s.pendingManifest = nil
+		s.pendingAsset = nil
 		return
 	}
 	asset, ok := m.Assets[PlatformKey()]
 	if !ok {
 		log.Printf("updater: manifest %s has no asset for %s", short(m.Commit), PlatformKey())
+		s.status.UpdateAvailable = false
+		s.status.Phase = "idle"
+		s.pendingManifest = nil
+		s.pendingAsset = nil
+		return
+	}
+	availVer := strings.TrimSpace(m.Version)
+	if availVer == "" {
+		availVer = short(m.Commit)
+	}
+	relURL := ""
+	if repo := strings.TrimSpace(s.cfg.Repo); repo != "" {
+		if strings.TrimSpace(m.Version) != "" {
+			relURL = "https://github.com/" + repo + "/releases/tag/" + strings.TrimSpace(m.Version)
+		} else {
+			relURL = "https://github.com/" + repo + "/releases/latest"
+		}
+	}
+	mCopy := m
+	aCopy := asset
+	s.pendingManifest = &mCopy
+	s.pendingAsset = &aCopy
+	s.status.UpdateAvailable = true
+	s.status.AvailableVersion = availVer
+	s.status.AvailableCommit = m.Commit
+	s.status.AvailableBuiltAt = m.BuiltAt
+	s.status.AvailableSize = asset.Size
+	s.status.ReleaseURL = relURL
+	s.status.Phase = "available"
+}
+
+func (s *Service) checkOnce(ctx context.Context) {
+	s.mu.Lock()
+	if s.status.Applying {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+
+	m, err := s.client.FetchManifest(ctx)
+	s.mu.Lock()
+	s.status.LastCheck = time.Now()
+	if err != nil {
+		s.status.LastError = err.Error()
+		if !s.status.UpdateAvailable {
+			s.status.Phase = "error"
+		}
+		s.mu.Unlock()
+		log.Printf("updater: check failed: %v", err)
+		return
+	}
+	s.recordManifestLocked(m)
+	avail := s.status.UpdateAvailable
+	var asset Asset
+	if s.pendingAsset != nil {
+		asset = *s.pendingAsset
+	}
+	s.mu.Unlock()
+
+	if !avail || s.cfg.NotifyOnly {
 		return
 	}
 
 	newPath := s.cfg.ExePath + ".new"
 	log.Printf("updater: update available %s -> %s; downloading", short(s.cfg.CurrentCommit), short(m.Commit))
 	if err := s.client.Download(ctx, asset, newPath); err != nil {
-		s.set(func(st *Status) { st.LastError = err.Error() })
+		s.set(func(st *Status) { st.LastError = err.Error(); st.Phase = "error" })
 		log.Printf("updater: download failed: %v", err)
 		return
 	}
@@ -147,10 +349,10 @@ func (s *Service) checkOnce(ctx context.Context) {
 		return
 	}
 
-	s.set(func(st *Status) { st.Applying = true })
+	s.set(func(st *Status) { st.Applying = true; st.Phase = "installing" })
 	log.Printf("updater: installing %s", short(m.Commit))
 	if err := Swap(s.cfg.ExePath, newPath); err != nil {
-		s.set(func(st *Status) { st.Applying = false; st.LastError = err.Error() })
+		s.set(func(st *Status) { st.Applying = false; st.Phase = "error"; st.LastError = err.Error() })
 		log.Printf("updater: swap failed: %v", err)
 		_ = os.Remove(newPath)
 		return
@@ -163,7 +365,7 @@ func (s *Service) checkOnce(ctx context.Context) {
 				log.Printf("updater: ROLLBACK FAILED: %v (previous binary at %s.old)", rbErr, s.cfg.ExePath)
 			}
 			_ = os.Remove(newPath)
-			s.set(func(st *Status) { st.Applying = false; st.LastError = fmt.Sprintf("relaunch: %v", err) })
+			s.set(func(st *Status) { st.Applying = false; st.Phase = "error"; st.LastError = fmt.Sprintf("relaunch: %v", err) })
 		}
 	}
 }

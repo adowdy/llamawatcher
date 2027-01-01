@@ -340,7 +340,9 @@ func main() {
 
 	if version.IsRelease() {
 		log.Printf("LlamaWatcher build %s", version.String())
-		startSelfUpdater(updCtx, settingsStore, mgr, secretStore, shutdown)
+		if updSvc := startSelfUpdater(updCtx, settingsStore, mgr, secretStore, shutdown); updSvc != nil {
+			webSrv.SetUpdater(updSvc)
+		}
 	}
 
 	sigCh := make(chan os.Signal, 1)
