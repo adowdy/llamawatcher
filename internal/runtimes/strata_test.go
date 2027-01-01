@@ -33,7 +33,7 @@ func TestBuildStrataVariantsWindowsCUDA(t *testing.T) {
 	if recID != "windows-x86_64" || !variants[0].Recommended {
 		t.Fatalf("unexpected recommended variant: recID=%q v=%+v", recID, variants[0])
 	}
-	if variants[0].Engine != config.EngineStrata || variants[0].Backend != "cuda" {
+	if variants[0].Engine != config.EngineStrata || variants[0].Backend != "cuda" || variants[0].Label != "Control + CUDA 13 Auto-Engine (Windows x64)" {
 		t.Fatalf("unexpected variant metadata: %+v", variants[0])
 	}
 }
@@ -46,8 +46,32 @@ func TestStrataProviderFetchCatalog(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode([]map[string]any{
 			{
-				"tag_name":     "v0.2.46",
+				"tag_name":     "v0.2.48",
+				"published_at": "2026-12-30T20:15:00Z",
+				"html_url":     "https://github.com/Niko1221/Strata/releases/tag/v0.2.48",
+				"assets": []map[string]any{
+					{
+						"name":                 "strata-control-0.1.100-linux-x86_64.tar.gz",
+						"browser_download_url": "https://example.test/strata-control-0.1.100-linux-x86_64.tar.gz",
+						"size":                 97380995,
+					},
+				},
+			},
+			{
+				"tag_name":     "v0.2.47",
 				"published_at": "2026-12-29T20:15:00Z",
+				"html_url":     "https://github.com/Niko1221/Strata/releases/tag/v0.2.47",
+				"assets": []map[string]any{
+					{
+						"name":                 "strata-control-0.1.99-linux-x86_64.tar.gz",
+						"browser_download_url": "https://example.test/strata-control-0.1.99-linux-x86_64.tar.gz",
+						"size":                 97380000,
+					},
+				},
+			},
+			{
+				"tag_name":     "v0.2.46",
+				"published_at": "2026-12-28T20:15:00Z",
 				"html_url":     "https://github.com/Niko1221/Strata/releases/tag/v0.2.46",
 				"assets": []map[string]any{
 					{
@@ -76,7 +100,13 @@ func TestStrataProviderFetchCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchCatalog: %v", err)
 	}
-	if cat.Tag != "v0.2.46" || len(cat.Variants) != 1 || cat.Variants[0].Backend != "hip" {
-		t.Fatalf("unexpected catalog: %+v", cat)
+	if cat.Tag != "v0.2.48" || len(cat.Variants) != 3 || cat.RecommendedID != "v0.2.48-linux-x86_64" {
+		t.Fatalf("unexpected multi-release catalog: %+v", cat)
+	}
+	if !cat.Variants[0].Recommended || cat.Variants[1].Recommended || cat.Variants[2].Recommended {
+		t.Fatalf("expected only newest variant recommended, got %+v", cat.Variants)
+	}
+	if cat.Variants[0].Backend != "hip" || cat.Variants[1].ID != "v0.2.47-linux-x86_64" || cat.Variants[2].ID != "v0.2.46-linux-x86_64" {
+		t.Fatalf("unexpected variant IDs/backends: %+v", cat.Variants)
 	}
 }

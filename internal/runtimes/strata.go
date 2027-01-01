@@ -60,45 +60,63 @@ func (p *StrataProvider) FetchCatalog(ctx context.Context, client *http.Client, 
 		return nil, fmt.Errorf("decode github strata releases: %w", err)
 	}
 
-	var chosen *githubRelease
+	var newest *githubRelease
+	var variants []RuntimeVariant
+	const maxReleases = 3
+	matchedReleases := 0
+
 	for i := range releases {
 		rel := &releases[i]
 		if rel.Draft || len(rel.Assets) == 0 {
 			continue
 		}
+		assets := make([]ReleaseAsset, 0, len(rel.Assets))
 		hasControl := false
 		for _, a := range rel.Assets {
 			low := strings.ToLower(a.Name)
 			if strings.HasPrefix(low, "strata-control-") && (strings.HasSuffix(low, ".zip") || strings.HasSuffix(low, ".tar.gz")) {
 				hasControl = true
-				break
 			}
+			assets = append(assets, ReleaseAsset{
+				Name: a.Name,
+				URL:  a.BrowserDownloadURL,
+				Size: a.Size,
+			})
 		}
-		if hasControl {
-			chosen = rel
+		if !hasControl {
+			continue
+		}
+		relVars, _ := BuildStrataVariants(rel.TagName, assets, hw)
+		if len(relVars) == 0 {
+			continue
+		}
+		if newest == nil {
+			newest = rel
+		}
+		for _, v := range relVars {
+			v.ID = rel.TagName + "-" + v.ID
+			v.Recommended = matchedReleases == 0 && v.Recommended
+			variants = append(variants, v)
+		}
+		matchedReleases++
+		if matchedReleases >= maxReleases {
 			break
 		}
 	}
-	if chosen == nil {
+	if newest == nil {
 		return nil, fmt.Errorf("no Strata control release found in latest %d releases", len(releases))
 	}
 
-	assets := make([]ReleaseAsset, 0, len(chosen.Assets))
-	for _, a := range chosen.Assets {
-		assets = append(assets, ReleaseAsset{
-			Name: a.Name,
-			URL:  a.BrowserDownloadURL,
-			Size: a.Size,
-		})
+	recID := ""
+	if len(variants) > 0 {
+		recID = variants[0].ID
 	}
-
-	variants, recID := BuildStrataVariants(chosen.TagName, assets, hw)
 	return &ReleaseCatalog{
 		Engine:        config.EngineStrata,
 		Repo:          strataRepo,
-		Tag:           chosen.TagName,
-		PublishedAt:   chosen.PublishedAt,
-		ReleaseURL:    chosen.HTMLURL,
+		Tag:           newest.TagName,
+		PublishedAt:   newest.PublishedAt,
+		ReleaseURL:    newest.HTMLURL,
 		Hardware:      hw,
 		Variants:      variants,
 		RecommendedID: recID,
@@ -160,8 +178,16 @@ func BuildStrataVariants(tag string, assets []ReleaseAsset, hw HardwareProfile) 
 		if !strings.HasPrefix(low, "strata-control-") || !strings.HasSuffix(low, wantSuffix) {
 			continue
 		}
-		core := strings.TrimSuffix(a.Name, ext)
-		label := fmt.Sprintf("Strata Control (%s · %s)", platformTok, strings.ToUpper(backend))
+		backendLabel := strings.ToUpper(backend)
+		cudaVer := ""
+		if hw.PrimaryVendor == "nvidia" {
+			cudaVer = hw.CUDAVersion
+			if hw.CUDAMajor > 0 {
+				backendLabel = fmt.Sprintf("CUDA %d", hw.CUDAMajor)
+			}
+		}
+		platformPretty := strataPlatformPretty(platformTok)
+		label := fmt.Sprintf("Control + %s Auto-Engine (%s)", backendLabel, platformPretty)
 		installDir := sanitizeInstallDirName("strata-" + tag + "-" + platformTok)
 		variants = append(variants, RuntimeVariant{
 			ID:              platformTok,
@@ -169,14 +195,13 @@ func BuildStrataVariants(tag string, assets []ReleaseAsset, hw HardwareProfile) 
 			Tag:             tag,
 			Label:           label,
 			Backend:         backend,
-			CUDAVersion:     hw.CUDAVersion,
+			CUDAVersion:     cudaVer,
 			Recommended:     true,
 			RecommendReason: reason,
 			InstallDirName:  installDir,
 			PrimaryAsset:    a,
 			TotalSize:       a.Size,
 		})
-		_ = core
 	}
 
 	sort.SliceStable(variants, func(i, j int) bool {
@@ -190,4 +215,19 @@ func BuildStrataVariants(tag string, assets []ReleaseAsset, hw HardwareProfile) 
 		}
 	}
 	return variants, recID
+}
+
+func strataPlatformPretty(platformTok string) string {
+	switch platformTok {
+	case "windows-x86_64":
+		return "Windows x64"
+	case "linux-x86_64":
+		return "Linux x64"
+	case "linux-aarch64":
+		return "Linux ARM64"
+	case "macos-arm64":
+		return "macOS ARM64"
+	default:
+		return platformTok
+	}
 }

@@ -5830,17 +5830,34 @@ tasks:
         const row = document.createElement('div');
         row.className = 'asset-row';
         const engLabel = runtimeEngineLabel(rt.engine || 'llama.cpp');
-        const backendText = rt.backend ? `${rt.backend}${rt.cuda_version ? ' ' + rt.cuda_version : ''}` : (rt.managed ? 'managed' : 'unmanaged');
-        const compPill = (rt.companions || []).length > 0 ? `<span class="pill">+cudart</span>` : '';
-        const tagPill = rt.tag ? `<span class="pill">${escapeHtml(rt.tag)}</span>` : '';
         const isRoot = String(rt.id || '').startsWith('_root');
+        const displayName = rt.tag ? `${engLabel} ${rt.tag}` : (isRoot ? rt.binary_name : rt.id);
+        let variantText = '';
+        if (rt.label) {
+          variantText = String(rt.label).trim();
+        } else if (rt.backend) {
+          variantText = `${String(rt.backend).toUpperCase()}${rt.cuda_version ? ' ' + rt.cuda_version : ''}`;
+          const srcHint = String(rt.variant_id || rt.id || '');
+          const archMatch = srcHint.match(/\b(x64|x86_64|arm64|aarch64)\b/i);
+          if (archMatch) variantText += ` · ${archMatch[1].toLowerCase() === 'x86_64' ? 'x64' : archMatch[1].toLowerCase()}`;
+        }
+        const engPill = `<span class="pill engine-badge">${escapeHtml(engLabel)}</span>`;
+        const verPill = rt.tag ? `<span class="pill">${escapeHtml(rt.tag)}</span>` : '';
+        const variantPill = variantText
+          ? `<span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.4);">${escapeHtml(variantText)}</span>`
+          : '';
+        const unmanagedPill = !rt.managed
+          ? `<span class="pill warn" title="Manually placed folder (no LlamaWatcher manifest). Re-install via Engine Manager above to track version &amp; variant.">unmanaged</span>`
+          : '';
+        const compPill = (rt.companions || []).length > 0 ? `<span class="pill">+cudart</span>` : '';
         row.innerHTML = `
           <div class="asset-info">
             <div class="asset-title-row">
-              <span>${escapeHtml(isRoot ? rt.binary_name : rt.id)}</span>
-              <span class="pill engine-badge">${escapeHtml(engLabel)}</span>
-              ${tagPill}
-              <span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.4);">${escapeHtml(backendText)}</span>
+              <span>${escapeHtml(displayName)}</span>
+              ${engPill}
+              ${verPill}
+              ${variantPill}
+              ${unmanagedPill}
               ${compPill}
               ${rt.size_bytes ? `<span class="status-meta">${formatBytes(rt.size_bytes)}</span>` : ''}
             </div>

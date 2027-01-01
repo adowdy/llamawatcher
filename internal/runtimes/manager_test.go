@@ -514,6 +514,9 @@ func TestBasaltInstallPreservesServeTreeAndBundlesDLLsInBin(t *testing.T) {
 	if len(installed) != 1 || installed[0].Path != job.InstalledPath {
 		t.Fatalf("expected ListInstalled to discover nested bin basalt runtime, got %+v", installed)
 	}
+	if installed[0].Tag != "v0.8.0" || installed[0].VariantID != "v0.8.0-windows-x64" || !strings.Contains(installed[0].Label, "Blackwell") {
+		t.Fatalf("expected version/variant/label persisted in manifest, got %+v", installed[0])
+	}
 }
 
 func TestListInstalledScansExtraRuntimesDirs(t *testing.T) {
