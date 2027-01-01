@@ -14,13 +14,15 @@ import (
 
 // Settings persists user-level workspace paths and startup preferences in AppBaseDir/settings.json.
 type Settings struct {
-	ConfigsDir          string            `json:"configs_dir"`
-	RuntimesDir         string            `json:"runtimes_dir"`
-	ExtraRuntimesDirs   []string          `json:"extra_runtimes_dirs,omitempty"`
-	EngineRuntimeDirs   map[string]string `json:"engine_runtime_dirs,omitempty"`
-	ModelsDir           string            `json:"models_dir"`
-	ExtraModelsDirs     []string          `json:"extra_models_dirs,omitempty"`
-	SuitesDir           string            `json:"suites_dir"`
+	ConfigsDir             string            `json:"configs_dir"`
+	ExtraConfigsDirs       []string          `json:"extra_configs_dirs,omitempty"`
+	RuntimesDir            string            `json:"runtimes_dir"`
+	ExtraRuntimesDirs      []string          `json:"extra_runtimes_dirs,omitempty"`
+	EngineRuntimeDirs      map[string]string `json:"engine_runtime_dirs,omitempty"`
+	ModelsDir              string            `json:"models_dir"`
+	ExtraModelsDirs        []string          `json:"extra_models_dirs,omitempty"`
+	SuitesDir              string            `json:"suites_dir"`
+	ExtraSuitesDirs        []string          `json:"extra_suites_dirs,omitempty"`
 	DefaultConfigID        string            `json:"default_config_id"`
 	AutoStartDefault       bool              `json:"auto_start_default"`
 	DefaultEngineHost      string            `json:"default_engine_host,omitempty"`
@@ -89,6 +91,38 @@ func NormalizeExtraModelsDirs(primaryModelsDir string, extras []string) []string
 // excluding empty paths and duplicates of primaryRuntimesDir.
 func NormalizeExtraRuntimesDirs(primaryRuntimesDir string, extras []string) []string {
 	return NormalizeExtraDirs(primaryRuntimesDir, extras)
+}
+
+// NormalizeExtraConfigsDirs cleans and deduplicates additional run-config folders,
+// excluding empty paths and duplicates of primaryConfigsDir.
+func NormalizeExtraConfigsDirs(primaryConfigsDir string, extras []string) []string {
+	return NormalizeExtraDirs(primaryConfigsDir, extras)
+}
+
+// NormalizeExtraSuitesDirs cleans and deduplicates additional custom test suite folders,
+// excluding empty paths and duplicates of primarySuitesDir.
+func NormalizeExtraSuitesDirs(primarySuitesDir string, extras []string) []string {
+	return NormalizeExtraDirs(primarySuitesDir, extras)
+}
+
+// AllConfigsDirs returns the primary ConfigsDir followed by any deduplicated ExtraConfigsDirs.
+func (s Settings) AllConfigsDirs() []string {
+	var dirs []string
+	if p := strings.TrimSpace(s.ConfigsDir); p != "" {
+		dirs = append(dirs, filepath.Clean(p))
+	}
+	dirs = append(dirs, NormalizeExtraConfigsDirs(s.ConfigsDir, s.ExtraConfigsDirs)...)
+	return dirs
+}
+
+// AllSuitesDirs returns the primary SuitesDir followed by any deduplicated ExtraSuitesDirs.
+func (s Settings) AllSuitesDirs() []string {
+	var dirs []string
+	if p := strings.TrimSpace(s.SuitesDir); p != "" {
+		dirs = append(dirs, filepath.Clean(p))
+	}
+	dirs = append(dirs, NormalizeExtraSuitesDirs(s.SuitesDir, s.ExtraSuitesDirs)...)
+	return dirs
 }
 
 // AllModelsDirs returns the primary ModelsDir followed by any deduplicated ExtraModelsDirs.
@@ -259,9 +293,11 @@ func (s *Store) loadLocked() Settings {
 	if strings.TrimSpace(loaded.ConfigsDir) == "" {
 		loaded.ConfigsDir = def.ConfigsDir
 	}
+	loaded.ExtraConfigsDirs = NormalizeExtraConfigsDirs(loaded.ConfigsDir, loaded.ExtraConfigsDirs)
 	if strings.TrimSpace(loaded.SuitesDir) == "" {
 		loaded.SuitesDir = def.SuitesDir
 	}
+	loaded.ExtraSuitesDirs = NormalizeExtraSuitesDirs(loaded.SuitesDir, loaded.ExtraSuitesDirs)
 	if strings.TrimSpace(loaded.RuntimesDir) == "" {
 		loaded.RuntimesDir = def.RuntimesDir
 	}
@@ -312,9 +348,11 @@ func (s *Store) saveLocked(st *Settings) error {
 	if strings.TrimSpace(st.ConfigsDir) == "" {
 		st.ConfigsDir = def.ConfigsDir
 	}
+	st.ExtraConfigsDirs = NormalizeExtraConfigsDirs(st.ConfigsDir, st.ExtraConfigsDirs)
 	if strings.TrimSpace(st.SuitesDir) == "" {
 		st.SuitesDir = def.SuitesDir
 	}
+	st.ExtraSuitesDirs = NormalizeExtraSuitesDirs(st.SuitesDir, st.ExtraSuitesDirs)
 	if strings.TrimSpace(st.RuntimesDir) == "" {
 		st.RuntimesDir = def.RuntimesDir
 	}
@@ -351,7 +389,9 @@ func (s *Store) ResetDefaults() (Settings, error) {
 	return s.Update(func(st *Settings) {
 		def := DefaultSettings(s.baseDir)
 		st.ConfigsDir = def.ConfigsDir
+		st.ExtraConfigsDirs = nil
 		st.SuitesDir = def.SuitesDir
+		st.ExtraSuitesDirs = nil
 		st.RuntimesDir = def.RuntimesDir
 		st.ExtraRuntimesDirs = nil
 		st.EngineRuntimeDirs = nil

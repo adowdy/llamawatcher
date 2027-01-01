@@ -313,6 +313,41 @@ func LoadAllRunConfigs(configsDir string) ([]RunConfig, error) {
 	return configs, nil
 }
 
+// LoadAllRunConfigsMulti scans all dirs for *.yaml / *.yml run configs (excluding _* files).
+// Earlier directories take precedence on duplicate config IDs; missing extra directories are ignored.
+func LoadAllRunConfigsMulti(dirs []string) ([]RunConfig, error) {
+	if len(dirs) == 0 {
+		return nil, nil
+	}
+	var out []RunConfig
+	seen := map[string]bool{}
+	for idx, rawDir := range dirs {
+		dir := strings.TrimSpace(rawDir)
+		if dir == "" {
+			continue
+		}
+		cfgs, err := LoadAllRunConfigs(dir)
+		if err != nil {
+			if idx == 0 {
+				return nil, err
+			}
+			continue
+		}
+		for _, rc := range cfgs {
+			key := strings.ToLower(rc.ID)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, rc)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return strings.ToLower(out[i].ID) < strings.ToLower(out[j].ID)
+	})
+	return out, nil
+}
+
 // LoadRunConfigFile reads and parses a single run config YAML file.
 func LoadRunConfigFile(path, id string) (RunConfig, error) {
 	data, err := os.ReadFile(path)

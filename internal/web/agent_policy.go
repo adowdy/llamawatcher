@@ -130,7 +130,7 @@ func (s *Server) handleSetRemoteApproval(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	rc, err := config.SetAllowRemoteRunYAML(s.currentConfigsDir(), id, body.AllowRemoteRun)
+	rc, err := config.SetAllowRemoteRunYAML(s.dirForConfigID(id), id, body.AllowRemoteRun)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -219,9 +219,8 @@ func (s *Server) waitForBenchCompletion(r *http.Request, runID string, timeout t
 
 func (s *Server) handleAgentEnv(w http.ResponseWriter, r *http.Request) {
 	p := callerPrincipal(r)
-	configsDir := s.currentConfigsDir()
 	appCfg := s.currentAppCfg()
-	configs, _ := config.LoadAllRunConfigs(configsDir)
+	configs, _ := s.loadAllRunConfigs()
 
 	type configSummary struct {
 		ID             string             `json:"id"`
@@ -288,7 +287,7 @@ func (s *Server) handleAgentEnv(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
 	p := callerPrincipal(r)
-	configs, _ := config.LoadAllRunConfigs(s.currentConfigsDir())
+	configs, _ := s.loadAllRunConfigs()
 	st := s.manager.GetStatus()
 	caps := s.detectCapabilities(r.Context())
 

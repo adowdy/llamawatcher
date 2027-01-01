@@ -306,6 +306,47 @@ func (s *Server) currentConfigsDir() string {
 	return s.configsDir
 }
 
+func (s *Server) allConfigsDirs() []string {
+	primary := s.currentConfigsDir()
+	var dirs []string
+	seen := map[string]bool{}
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		clean := filepath.Clean(trimmed)
+		key := strings.ToLower(clean)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		dirs = append(dirs, clean)
+	}
+	add(primary)
+	if s.settingsStore != nil {
+		for _, extra := range s.settingsStore.Load().ExtraConfigsDirs {
+			add(extra)
+		}
+	}
+	return dirs
+}
+
+func (s *Server) loadAllRunConfigs() ([]config.RunConfig, error) {
+	return config.LoadAllRunConfigsMulti(s.allConfigsDirs())
+}
+
+func (s *Server) dirForConfigID(id string) string {
+	if configs, err := s.loadAllRunConfigs(); err == nil {
+		for _, rc := range configs {
+			if rc.ID == id && strings.TrimSpace(rc.FilePath) != "" {
+				return filepath.Dir(rc.FilePath)
+			}
+		}
+	}
+	return s.currentConfigsDir()
+}
+
 func (s *Server) effectiveAppCfg(base config.AppConfig) config.AppConfig {
 	if s.settingsStore != nil {
 		st := s.settingsStore.Load()
@@ -1048,7 +1089,7 @@ func (s *Server) handleListConfigs(w http.ResponseWriter, r *http.Request) {
 		appCfg = s.currentAppCfg()
 	}
 
-	configs, err := config.LoadAllRunConfigs(configsDir)
+	configs, err := s.loadAllRunConfigs()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1104,7 +1145,7 @@ func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	configsDir := s.currentConfigsDir()
+	configsDir := s.dirForConfigID(id)
 	rc, err := config.SaveRunConfigYAML(configsDir, id, body.RawYAML)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -1367,7 +1408,7 @@ func (s *Server) handleRenameConfig(w http.ResponseWriter, r *http.Request) {
 		newID = oldID
 	}
 
-	renamed, err := config.RenameRunConfig(s.currentConfigsDir(), oldID, newID, body.Name)
+	renamed, err := config.RenameRunConfig(s.dirForConfigID(oldID), oldID, newID, body.Name)
 	if err != nil {
 		switch {
 		case errors.Is(err, os.ErrNotExist):
@@ -1627,7 +1668,7 @@ func (s *Server) handleApplyAndTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cleanedYAML := extractYAMLFromAgentPaste(body.RawYAML)
-	rc, err := config.SaveRunConfigYAML(s.currentConfigsDir(), id, cleanedYAML)
+	rc, err := config.SaveRunConfigYAML(s.dirForConfigID(id), id, cleanedYAML)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1864,7 +1905,7 @@ func (s *Server) handleStreamLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) findConfig(id string) (config.RunConfig, error) {
-	configs, err := config.LoadAllRunConfigs(s.currentConfigsDir())
+	configs, err := s.loadAllRunConfigs()
 	if err != nil {
 		return config.RunConfig{}, err
 	}
@@ -1912,12 +1953,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ResetPaths             bool              `json:"reset_paths"`
 		ConfigsDir             *string           `json:"configs_dir"`
+		ExtraConfigsDirs       *[]string         `json:"extra_configs_dirs"`
 		RuntimesDir            *string           `json:"runtimes_dir"`
 		ExtraRuntimesDirs      *[]string         `json:"extra_runtimes_dirs"`
 		EngineRuntimeDirs      map[string]string `json:"engine_runtime_dirs"`
 		ModelsDir              *string           `json:"models_dir"`
 		ExtraModelsDirs        *[]string         `json:"extra_models_dirs"`
 		SuitesDir              *string           `json:"suites_dir"`
+		ExtraSuitesDirs        *[]string         `json:"extra_suites_dirs"`
 		DefaultConfigID        *string           `json:"default_config_id"`
 		AutoStartDefault       *bool             `json:"auto_start_default"`
 		DefaultEngineHost      *string           `json:"default_engine_host"`
@@ -1943,6 +1986,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				} else {
 					st.ConfigsDir = strings.TrimSpace(*body.ConfigsDir)
 				}
+			}
+			if body.ExtraConfigsDirs != nil {
+				st.ExtraConfigsDirs = settings.NormalizeExtraConfigsDirs(st.ConfigsDir, *body.ExtraConfigsDirs)
 			}
 			if body.RuntimesDir != nil && strings.TrimSpace(*body.RuntimesDir) != "" {
 				st.RuntimesDir = strings.TrimSpace(*body.RuntimesDir)
@@ -1970,6 +2016,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			if body.SuitesDir != nil && strings.TrimSpace(*body.SuitesDir) != "" {
 				st.SuitesDir = strings.TrimSpace(*body.SuitesDir)
+			}
+			if body.ExtraSuitesDirs != nil {
+				st.ExtraSuitesDirs = settings.NormalizeExtraSuitesDirs(st.SuitesDir, *body.ExtraSuitesDirs)
 			}
 			if body.DefaultConfigID != nil {
 				st.DefaultConfigID = strings.TrimSpace(*body.DefaultConfigID)
@@ -2023,8 +2072,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		s.manager.UpdateAppConfig(s.appCfg)
 	}
 	s.mu.Unlock()
-	if s.bench != nil && updated.SuitesDir != "" {
-		_ = s.bench.SetSuitesDir(updated.SuitesDir)
+	if s.bench != nil && (updated.SuitesDir != "" || body.ExtraSuitesDirs != nil || body.ResetPaths) {
+		_ = s.bench.SetAllSuitesDirs(updated.SuitesDir, updated.ExtraSuitesDirs)
 	}
 	s.notifySettingsChanged()
 
@@ -2055,6 +2104,18 @@ func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
 	switch kind {
 	case "configs":
 		target = s.currentConfigsDir()
+	case "extra_config":
+		wantPath := filepath.Clean(strings.TrimSpace(body.ID))
+		for _, extra := range st.ExtraConfigsDirs {
+			if strings.EqualFold(filepath.Clean(extra), wantPath) {
+				target = extra
+				break
+			}
+		}
+		if target == "" {
+			writeError(w, http.StatusBadRequest, "folder is not in configured additional run config folders")
+			return
+		}
 	case "runtimes":
 		target = st.RuntimesDir
 	case "runtime":
@@ -2115,6 +2176,18 @@ func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
 		}
 	case "suites":
 		target = st.SuitesDir
+	case "extra_suite":
+		wantPath := filepath.Clean(strings.TrimSpace(body.ID))
+		for _, extra := range st.ExtraSuitesDirs {
+			if strings.EqualFold(filepath.Clean(extra), wantPath) {
+				target = extra
+				break
+			}
+		}
+		if target == "" {
+			writeError(w, http.StatusBadRequest, "folder is not in configured additional custom tests folders")
+			return
+		}
 	case "basalt":
 		target = st.EngineRuntimeDirs[config.EngineBasalt]
 	case "strata":
@@ -2480,12 +2553,14 @@ func (s *Server) buildSuitesResponse() map[string]any {
 		}
 	}
 	dir := s.bench.SuitesDir()
-	files, _ := bench.ListCustomSuiteFiles(dir)
+	dirs := s.bench.AllSuitesDirs()
+	files, _ := bench.ListCustomSuiteFilesFromDirs(dirs)
 	return map[string]any{
 		"suites":       s.bench.ListSuites(),
 		"warnings":     s.bench.SuiteWarnings(),
 		"custom_files": files,
 		"suites_dir":   dir,
+		"suites_dirs":  dirs,
 	}
 }
 
@@ -2714,7 +2789,7 @@ func (s *Server) handleOnboardingStatus(w http.ResponseWriter, r *http.Request) 
 		st = settings.DefaultSettings(settings.AppBaseDir())
 	}
 	st.ConfigsDir = s.currentConfigsDir()
-	cfgs, _ := config.LoadAllRunConfigs(st.ConfigsDir)
+	cfgs, _ := s.loadAllRunConfigs()
 
 	var installedRuntimes []runtimes.InstalledRuntime
 	var hw runtimes.HardwareProfile

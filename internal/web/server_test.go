@@ -259,8 +259,11 @@ func TestUIAssetsAndMultiEngineWorkflow(t *testing.T) {
 	for _, marker := range []string{
 		"newCfgEnginePicker",
 		"newCfgEngineNote",
-		"setRuntimesDir",
-		"extraRuntimesDirsList",
+		"configDirsList",
+		"engineDirsList",
+		"modelWeightDirsList",
+		"customTestDirsList",
+		"Custom Tests Directories",
 		"/api/engines",
 		"/api/configs/templates?engine=",
 		"${eng}|${exe}",
@@ -1594,12 +1597,52 @@ func TestMultiFolderModelLibraryAndStarterInLibraryAPIs(t *testing.T) {
 		t.Fatal("expected shared_pair (Concurrent 2) slot in win-32gb-5090 recommendations")
 	}
 
-	// 6. UI contains refactored Model Weight Directories list (+, ★, editable Save/Open/Remove), In Library indicator, and Parallel 2 possible badge elements.
+	// 6. UI contains unified editable directory lists (no per-row Save), ★ Default switcher, In Library indicator, and Parallel 2 possible badge elements.
 	idx := doJSONReq(t, h, http.MethodGet, "/", nil).Body.String()
-	for _, needle := range []string{"modelWeightDirsList", "btnAddModelWeightDir", "dir-star-btn", "extraRuntimesDirsList", "btnAddExtraRuntimeDir", "in-library-pill", "wizStarterInLibrary", "data-starter-slot", "Parallel 2 possible", "wizStep1", "wizExtraRuntimesList", "wizEngineApiKey", "speed-xfast"} {
+	for _, needle := range []string{"configDirsList", "engineDirsList", "modelWeightDirsList", "customTestDirsList", "btnAddConfigDir", "btnAddEngineDir", "btnAddModelWeightDir", "btnAddCustomTestDir", "Custom Tests Directories", "dir-star-btn", "in-library-pill", "wizStarterInLibrary", "data-starter-slot", "Parallel 2 possible", "wizStep1", "wizExtraRuntimesList", "wizEngineApiKey", "speed-xfast"} {
 		if !strings.Contains(idx, needle) {
 			t.Fatalf("expected %q in index.html", needle)
 		}
+	}
+}
+
+func TestExtraConfigsAndCustomTestsDirsEndToEnd(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	h := srv.Handler()
+
+	extraConfigs := filepath.Join(base, "configs-extra")
+	extraSuites := filepath.Join(base, "suites-extra")
+	for _, d := range []string{extraConfigs, extraSuites} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := config.SaveRunConfigYAML(extraConfigs, "from-extra-dir", "name: From Extra Dir\nmodel: demo.gguf\n"); err != nil {
+		t.Fatal(err)
+	}
+	suiteYAML := "id: extra-custom-test\nname: Extra Custom Test\ntasks:\n  - id: ping\n    prompt: Say OK\n    checks:\n      contains:\n        - OK\n"
+	if err := os.WriteFile(filepath.Join(extraSuites, "extra-custom-test.yaml"), []byte(suiteYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	putRec := doJSONReq(t, h, http.MethodPut, "/api/settings", map[string]any{
+		"extra_configs_dirs": []string{extraConfigs},
+		"extra_suites_dirs":  []string{extraSuites},
+	})
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings = %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	// Config from extra_configs_dirs appears in GET /api/configs.
+	cfgsRec := doJSONReq(t, h, http.MethodGet, "/api/configs", nil)
+	if cfgsRec.Code != http.StatusOK || !strings.Contains(cfgsRec.Body.String(), "from-extra-dir") {
+		t.Fatalf("expected from-extra-dir in GET /api/configs: %d %s", cfgsRec.Code, cfgsRec.Body.String())
+	}
+
+	// Custom test suite from extra_suites_dirs appears in GET /api/bench/suites.
+	suitesRec := doJSONReq(t, h, http.MethodGet, "/api/bench/suites", nil)
+	if suitesRec.Code != http.StatusOK || !strings.Contains(suitesRec.Body.String(), "extra-custom-test") {
+		t.Fatalf("expected extra-custom-test in GET /api/bench/suites: %d %s", suitesRec.Code, suitesRec.Body.String())
 	}
 }
 

@@ -199,6 +199,9 @@ func main() {
 	suitesDir := userSettings.SuitesDir
 	_ = os.MkdirAll(suitesDir, 0o755)
 	benchMgr := bench.NewManager(benchHistoryPath, suitesDir)
+	if len(userSettings.ExtraSuitesDirs) > 0 {
+		_ = benchMgr.SetExtraSuitesDirs(userSettings.ExtraSuitesDirs)
+	}
 
 	if autostart.Supported() && autostart.IsEnabled() {
 		if err := autostart.SetEnabledWithHome(true, *configsFlag, *homeFlag); err != nil {
@@ -277,7 +280,7 @@ func main() {
 			latestApp = config.MergeExtraRuntimesDirs(latestApp, latestSettings.ExtraRuntimesDirs)
 			mgr.UpdateAppConfig(latestApp)
 		}
-		configs, err := config.LoadAllRunConfigs(dir)
+		configs, err := config.LoadAllRunConfigsMulti(append([]string{dir}, latestSettings.ExtraConfigsDirs...))
 		if err != nil {
 			log.Printf("tray start %q failed loading configs: %v", id, err)
 			return
@@ -309,7 +312,7 @@ func main() {
 
 	targetStartID := resolveStartupConfigID(*startFlag, userSettings, stateStore.Load())
 	if targetStartID != "" {
-		configs, err := config.LoadAllRunConfigs(configsDir)
+		configs, err := config.LoadAllRunConfigsMulti(append([]string{configsDir}, userSettings.ExtraConfigsDirs...))
 		if err != nil {
 			log.Printf("auto-start failed loading configs: %v", err)
 		} else {
