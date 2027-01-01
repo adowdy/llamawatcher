@@ -14,7 +14,7 @@ No terminal required: download the app, double-click, follow the 4-step **Guided
 | :---: | :---: |
 | ![LlamaWatcher Guided First-Time Setup Wizard](docs/screenshots/setup-wizard.png) | ![LlamaWatcher Dashboard and YAML Editor](docs/screenshots/dashboard.png) |
 | **Recommended for Your PC** | **Multi-Folder Workspace Settings** |
-| ![Recommended for Your PC](docs/screenshots/recommended-for-pc.png) | ![Multi-Folder Runtimes and Models Settings](docs/screenshots/settings-multi-folders.png) |
+| ![Recommended for Your PC](docs/screenshots/recommended-for-pc.png) | ![Account & Security and Multi-Folder Workspace Settings](docs/screenshots/settings-multi-folders.png) |
 
 ---
 
