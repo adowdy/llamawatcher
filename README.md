@@ -18,16 +18,27 @@ No terminal required: download the app, double-click, follow the 4-step **Guided
 
 ---
 
-## Quick Start (No Terminal Required — 3 Clicks on Windows)
+## Quick Start
 
-1. **Download** `llamawatcher-windows-amd64.exe` from the [GitHub Releases](https://github.com/adowdy/llamawatcher/releases) page *(or use the rolling [`latest`](https://github.com/adowdy/llamawatcher/releases/tag/latest) build)*.
-2. **Double-click to run.**
-   - *Windows SmartScreen note:* Because LlamaWatcher is an unsigned indie open-source release, Windows may show *"Windows protected your PC"*. Click **More info → Run anyway**. (Verify integrity anytime against `SHA256SUMS.txt` on the Release page.)
-3. **Follow the 4-step visual Setup Wizard** that opens automatically in your browser at `http://127.0.0.1:7860`:
-   - **Step 1 — Account & Folders:** Create your local admin password, optionally generate an `engine_api_key` (for LAN/agent tools), and confirm or add extra **Runtimes** and **Models** folders across drives.
+### Windows (No Terminal, No Go, No Git Required)
+
+1. **Download** `llamawatcher-windows-amd64.exe` from the [GitHub Releases](https://github.com/adowdy/llamawatcher/releases) page *(or grab the rolling [`latest`](https://github.com/adowdy/llamawatcher/releases/tag/latest) build)*.
+2. **Double-click to launch.**
+   - *Windows SmartScreen note:* Because LlamaWatcher is an unsigned indie open-source release, Windows may show *"Windows protected your PC"*. Click **More info → Run anyway**. You can verify the download anytime against `SHA256SUMS.txt` on the Release page.
+   - *Tip:* Right-click the LlamaWatcher system tray icon and enable **Start with Windows** if you want it to launch automatically at login (no Admin required).
+3. **Follow the 4-step Setup Wizard** that opens automatically in your browser at `http://127.0.0.1:7860`:
+   - **Step 1 — Account & Folders:** Create your local admin password, optionally generate an `engine_api_key` (for LAN/agent tools), and confirm or add extra **Engines** and **Models** folders across drives.
    - **Step 2 — Hello World Engine & Model:** One-click installs a host-matched `llama.cpp` build (works on CPU-only or any GPU) plus the tiny universal `Qwen2.5-0.5B-Instruct (Q4_K_M, ~491 MB)` starter model — skipping downloads automatically if already in any library folder (`✓ In Library`).
    - **Step 3 — Launch & Test Chat:** Click **Create & Launch Hello World Server**, watch the live status turn **✓ Ready**, and click **Open Local Chat in Browser ↗** to send your first message.
    - **Step 4 — Size a Model for Your PC:** Continue straight to hardware-matched picks sized automatically to your largest GPU, system RAM, and desktop headroom.
+
+### Linux *(Coming soon)*
+
+> *Coming soon:* A guided Linux Quick Start and packaging walkthrough is on the way. `llamawatcher-linux-amd64` is already cross-compiled in CI on every release — see [Developer / CLI / Headless Usage](#developer--cli--headless-usage) below if you'd like to run it headless now.
+
+### macOS *(Coming soon)*
+
+> *Coming soon:* A native macOS Quick Start and Apple Silicon validation guide is on the way. `llamawatcher-darwin-arm64-headless` is already cross-compiled in CI on every release — see [Developer / CLI / Headless Usage](#developer--cli--headless-usage) below if you'd like to try it early.
 
 ---
 
@@ -35,7 +46,7 @@ No terminal required: download the app, double-click, follow the 4-step **Guided
 
 - **Unified First-Time Setup Wizard**: Account creation, optional API key generation, multi-folder workspace paths, universal **Hello World** starter (`Qwen2.5 0.5B`), live `/health` status, browser chat link, and hardware-aware model sizing in one modal flow.
 - **Hardware-Aware Recommendations (Engine-Agnostic)**: Automatically detects your largest GPU, system RAM, and Windows/Linux desktop headroom to pick the best engine (`llama.cpp`, `Basalt`, or `Strata`) and fill curated slots — **Best Intelligence** (≥64K), **High Context** (128K+), **Max Speed**, **Best Subagent** (32K), and **Concurrent 2** (`2×128K+`, `parallel: 2`) (see [`docs/hardware-sizing-guide.md`](docs/hardware-sizing-guide.md)).
-- **Multi-Folder Runtimes & Models Libraries**: Keep `llama.cpp` / `Basalt` / `Strata` binaries and model weights across multiple drives (`C:\`, `D:\`, `E:\`, NAS mounts). Configs, Engine Manager, Recommended picks, and Quick Smoke-Test starters scan every configured folder equally and show **`✓ In Library`** instead of re-downloading.
+- **Multi-Folder Engines & Models Libraries**: Keep all `llama.cpp`, `Basalt`, and `Strata` builds together under one simple `engines/` parent folder (plus optional extra drives like `D:\engines`, `E:\weights`, or NAS mounts). Configs, Engine Manager, Recommended picks, and Quick Smoke-Test starters scan every configured folder equally and show **`✓ In Library`** instead of re-downloading.
 - **Easy-to-Edit YAML Run Configs & Live CLI Preview**: Any engine flag works out of the box with live `--help` schema validation, hover tooltips, portable shorthand filenames, and **Copy AI Context** / **Paste & Test** agent tuning loops.
 - **Measured-Only Speed-Tier Badges**: Run real benchmarks to earn honest speed tags (`xslow`, `slow`, `medium`, `med-high`, `fast` [50–90 tok/s], and CSS tartan **`xfast`** [90+ tok/s]).
 - **Built-in & Custom Benchmark Suites**: Speed vs. Intelligence scoring, thinking-loop detection, Pareto plot, Tier 3/4 stress suites, external adapters (`llama-benchy`, `SACB`, `Toolery`), and config-hashed run history.

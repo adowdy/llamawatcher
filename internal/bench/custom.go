@@ -120,6 +120,34 @@ func LoadCustomSuitesFromDir(suitesDir string) ([]Suite, []SuiteWarning, error) 
 	return out, warnings, nil
 }
 
+// LoadCustomSuitesFromDirs loads valid YAML suites from all dirs, deduplicating by suite ID (earlier dirs win).
+func LoadCustomSuitesFromDirs(dirs []string) ([]Suite, []SuiteWarning, error) {
+	var out []Suite
+	var warnings []SuiteWarning
+	seenIDs := map[string]bool{}
+	var firstErr error
+	for idx, rawDir := range dirs {
+		dir := strings.TrimSpace(rawDir)
+		if dir == "" {
+			continue
+		}
+		loaded, warns, err := LoadCustomSuitesFromDir(dir)
+		if err != nil && idx == 0 && firstErr == nil {
+			firstErr = err
+		}
+		warnings = append(warnings, warns...)
+		for _, s := range loaded {
+			id := strings.ToLower(s.Info().ID)
+			if seenIDs[id] {
+				continue
+			}
+			seenIDs[id] = true
+			out = append(out, s)
+		}
+	}
+	return out, warnings, firstErr
+}
+
 // ParseCustomSuiteYAML parses and validates raw YAML text into a runnable CustomYAMLSuite.
 func ParseCustomSuiteYAML(rawYAML, fallbackID string) (*CustomYAMLSuite, error) {
 	var spec CustomSuiteSpec
@@ -229,6 +257,28 @@ func ListCustomSuiteFiles(suitesDir string) ([]CustomSuiteFile, error) {
 			item.Error = perr.Error()
 		}
 		out = append(out, item)
+	}
+	return out, nil
+}
+
+// ListCustomSuiteFilesFromDirs lists custom YAML suite files across multiple dirs, deduplicating by ID (earlier dirs win).
+func ListCustomSuiteFilesFromDirs(dirs []string) ([]CustomSuiteFile, error) {
+	var out []CustomSuiteFile
+	seen := map[string]bool{}
+	for _, rawDir := range dirs {
+		dir := strings.TrimSpace(rawDir)
+		if dir == "" {
+			continue
+		}
+		files, _ := ListCustomSuiteFiles(dir)
+		for _, f := range files {
+			key := strings.ToLower(f.ID)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, f)
+		}
 	}
 	return out, nil
 }

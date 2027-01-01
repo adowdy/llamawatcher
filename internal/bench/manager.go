@@ -29,9 +29,10 @@ type Manager struct {
 	suiteByID   map[string]Suite
 	warnings    []SuiteWarning
 	client      *Client
-	historyPath string
-	suitesDir   string
-	activeRun      *RunRecord
+	historyPath     string
+	suitesDir       string
+	extraSuitesDirs []string
+	activeRun       *RunRecord
 	activeCanc     context.CancelFunc
 	history        []RunRecord
 	apiKeyResolver func(rc config.RunConfig) string
@@ -69,12 +70,10 @@ func NewManager(historyPath, suitesDir string) *Manager {
 	return m
 }
 
-// ReloadSuites resets to built-in suites and loads valid *.yaml/*.yml files from suitesDir, collecting any per-file warnings.
+// ReloadSuites resets to built-in suites and loads valid *.yaml/*.yml files from all configured suites dirs.
 func (m *Manager) ReloadSuites() error {
-	m.mu.RLock()
-	dir := m.suitesDir
-	m.mu.RUnlock()
-	custom, warnings, err := LoadCustomSuitesFromDir(dir)
+	dirs := m.AllSuitesDirs()
+	custom, warnings, err := LoadCustomSuitesFromDirs(dirs)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -90,17 +89,62 @@ func (m *Manager) ReloadSuites() error {
 	return err
 }
 
-// SuitesDir returns the configured custom YAML suites directory.
+// SuitesDir returns the primary configured custom YAML suites directory.
 func (m *Manager) SuitesDir() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.suitesDir
 }
 
-// SetSuitesDir updates the custom suites directory and reloads suites from disk.
+// AllSuitesDirs returns the primary suitesDir followed by deduplicated extra suites directories.
+func (m *Manager) AllSuitesDirs() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var dirs []string
+	seen := map[string]bool{}
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		clean := filepath.Clean(trimmed)
+		key := strings.ToLower(clean)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		dirs = append(dirs, clean)
+	}
+	add(m.suitesDir)
+	for _, extra := range m.extraSuitesDirs {
+		add(extra)
+	}
+	return dirs
+}
+
+// SetSuitesDir updates the primary custom suites directory and reloads suites from disk.
 func (m *Manager) SetSuitesDir(dir string) error {
 	m.mu.Lock()
 	m.suitesDir = strings.TrimSpace(dir)
+	m.mu.Unlock()
+	return m.ReloadSuites()
+}
+
+// SetExtraSuitesDirs updates additional custom suites directories and reloads suites from disk.
+func (m *Manager) SetExtraSuitesDirs(dirs []string) error {
+	m.mu.Lock()
+	m.extraSuitesDirs = append([]string(nil), dirs...)
+	m.mu.Unlock()
+	return m.ReloadSuites()
+}
+
+// SetAllSuitesDirs atomically updates primary and extra custom suites directories and reloads once.
+func (m *Manager) SetAllSuitesDirs(primary string, extras []string) error {
+	m.mu.Lock()
+	if strings.TrimSpace(primary) != "" {
+		m.suitesDir = strings.TrimSpace(primary)
+	}
+	m.extraSuitesDirs = append([]string(nil), extras...)
 	m.mu.Unlock()
 	return m.ReloadSuites()
 }

@@ -259,7 +259,11 @@ func TestUIAssetsAndMultiEngineWorkflow(t *testing.T) {
 	for _, marker := range []string{
 		"newCfgEnginePicker",
 		"newCfgEngineNote",
-		"setBasaltRuntimeDir",
+		"configDirsList",
+		"engineDirsList",
+		"modelWeightDirsList",
+		"customTestDirsList",
+		"Custom Tests Directories",
 		"/api/engines",
 		"/api/configs/templates?engine=",
 		"${eng}|${exe}",
@@ -1593,12 +1597,144 @@ func TestMultiFolderModelLibraryAndStarterInLibraryAPIs(t *testing.T) {
 		t.Fatal("expected shared_pair (Concurrent 2) slot in win-32gb-5090 recommendations")
 	}
 
-	// 6. UI contains multi-folder Settings input, In Library indicator, and Parallel 2 possible badge elements.
+	// 6. UI contains unified editable directory lists (no per-row Save), ★ Default switcher, In Library indicator, and Parallel 2 possible badge elements.
 	idx := doJSONReq(t, h, http.MethodGet, "/", nil).Body.String()
-	for _, needle := range []string{"extraModelsDirsList", "btnAddExtraModelDir", "extraRuntimesDirsList", "btnAddExtraRuntimeDir", "in-library-pill", "wizStarterInLibrary", "data-starter-slot", "Parallel 2 possible", "wizStep1", "wizExtraRuntimesList", "wizEngineApiKey", "speed-xfast"} {
+	for _, needle := range []string{"configDirsList", "engineDirsList", "modelWeightDirsList", "customTestDirsList", "btnAddConfigDir", "btnAddEngineDir", "btnAddModelWeightDir", "btnAddCustomTestDir", "Custom Tests Directories", "dir-star-btn", "in-library-pill", "wizStarterInLibrary", "data-starter-slot", "Parallel 2 possible", "wizStep1", "wizExtraRuntimesList", "wizEngineApiKey", "speed-xfast"} {
 		if !strings.Contains(idx, needle) {
 			t.Fatalf("expected %q in index.html", needle)
 		}
+	}
+}
+
+func TestExtraConfigsAndCustomTestsDirsEndToEnd(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	h := srv.Handler()
+
+	extraConfigs := filepath.Join(base, "configs-extra")
+	extraSuites := filepath.Join(base, "suites-extra")
+	for _, d := range []string{extraConfigs, extraSuites} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := config.SaveRunConfigYAML(extraConfigs, "from-extra-dir", "name: From Extra Dir\nmodel: demo.gguf\n"); err != nil {
+		t.Fatal(err)
+	}
+	suiteYAML := "id: extra-custom-test\nname: Extra Custom Test\ntasks:\n  - id: ping\n    prompt: Say OK\n    checks:\n      contains:\n        - OK\n"
+	if err := os.WriteFile(filepath.Join(extraSuites, "extra-custom-test.yaml"), []byte(suiteYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	putRec := doJSONReq(t, h, http.MethodPut, "/api/settings", map[string]any{
+		"extra_configs_dirs": []string{extraConfigs},
+		"extra_suites_dirs":  []string{extraSuites},
+	})
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings = %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	// Config from extra_configs_dirs appears in GET /api/configs.
+	cfgsRec := doJSONReq(t, h, http.MethodGet, "/api/configs", nil)
+	if cfgsRec.Code != http.StatusOK || !strings.Contains(cfgsRec.Body.String(), "from-extra-dir") {
+		t.Fatalf("expected from-extra-dir in GET /api/configs: %d %s", cfgsRec.Code, cfgsRec.Body.String())
+	}
+
+	// Custom test suite from extra_suites_dirs appears in GET /api/bench/suites.
+	suitesRec := doJSONReq(t, h, http.MethodGet, "/api/bench/suites", nil)
+	if suitesRec.Code != http.StatusOK || !strings.Contains(suitesRec.Body.String(), "extra-custom-test") {
+		t.Fatalf("expected extra-custom-test in GET /api/bench/suites: %d %s", suitesRec.Code, suitesRec.Body.String())
+	}
+}
+
+func TestModelWeightDirectoryWorkflowEndToEnd(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	h := srv.Handler()
+
+	configsDir := filepath.Join(base, "configs")
+	primaryDir := filepath.Join(base, "weights-primary")
+	extraDir := filepath.Join(base, "weights-extra")
+	for _, d := range []string{configsDir, primaryDir, extraDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Place weights ONLY inside extraDir (not primaryDir).
+	addedModel := filepath.Join(extraDir, "added-dir-model.gguf")
+	glimmerPath := filepath.Join(extraDir, "Muse-Glimmer-1.5-30B-NVFP4.basalt")
+	smokeQwen := filepath.Join(extraDir, "qwen2.5-0.5b-instruct-q4_k_m.gguf")
+	for _, p := range []string{addedModel, glimmerPath, smokeQwen} {
+		if err := os.WriteFile(p, []byte("weights"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Create a RunConfig referencing added-dir-model.gguf by shorthand BEFORE adding extraDir.
+	cfgYAML := "name: Shorthand Extra Test\nmodel: added-dir-model.gguf\nargs:\n  ctx-size: 8192\n"
+	if _, err := config.SaveRunConfigYAML(configsDir, "shorthand-extra", cfgYAML); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Configure primaryDir only -> preview warns model is missing.
+	if rec := doJSONReq(t, h, http.MethodPut, "/api/settings", map[string]any{
+		"models_dir":        primaryDir,
+		"extra_models_dirs": []string{},
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT initial settings = %d %s", rec.Code, rec.Body.String())
+	}
+	prevBefore := doJSONReq(t, h, http.MethodPost, "/api/configs/preview", map[string]string{"raw_yaml": cfgYAML})
+	if prevBefore.Code != http.StatusOK || !strings.Contains(prevBefore.Body.String(), "not found") {
+		t.Fatalf("expected missing model warning before adding extraDir, got %d %s", prevBefore.Code, prevBefore.Body.String())
+	}
+
+	// 2. Add extraDir -> RunConfig preview, GET /api/configs, GET /api/models, and GET /api/recommendations ALL find it!
+	if rec := doJSONReq(t, h, http.MethodPut, "/api/settings", map[string]any{
+		"models_dir":        primaryDir,
+		"extra_models_dirs": []string{extraDir},
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT add extraDir = %d %s", rec.Code, rec.Body.String())
+	}
+	prevAfter := doJSONReq(t, h, http.MethodPost, "/api/configs/preview", map[string]string{"raw_yaml": cfgYAML})
+	if prevAfter.Code != http.StatusOK || strings.Contains(prevAfter.Body.String(), "not found") {
+		t.Fatalf("expected model resolved after adding extraDir, got %d %s", prevAfter.Code, prevAfter.Body.String())
+	}
+	if !strings.Contains(prevAfter.Body.String(), "added-dir-model.gguf") {
+		t.Fatalf("expected resolved added-dir-model.gguf path in preview: %s", prevAfter.Body.String())
+	}
+	cfgsRec := doJSONReq(t, h, http.MethodGet, "/api/configs", nil)
+	if cfgsRec.Code != http.StatusOK || strings.Contains(cfgsRec.Body.String(), "not found") {
+		t.Fatalf("expected GET /api/configs to resolve shorthand model in extraDir, got %d %s", cfgsRec.Code, cfgsRec.Body.String())
+	}
+	mdlRec := doJSONReq(t, h, http.MethodGet, "/api/models", nil)
+	if !strings.Contains(mdlRec.Body.String(), "added-dir-model.gguf") || !strings.Contains(mdlRec.Body.String(), `"in_library":true`) {
+		t.Fatalf("expected GET /api/models to list added-dir-model.gguf and mark starter in_library=true: %s", mdlRec.Body.String())
+	}
+	recRes := doJSONReq(t, h, http.MethodGet, "/api/recommendations?preset=win-32gb-5090", nil)
+	if !strings.Contains(recRes.Body.String(), `"already_downloaded":true`) {
+		t.Fatalf("expected recommendations to detect Glimmer in extraDir: %s", recRes.Body.String())
+	}
+
+	// 3. Star/promote extraDir to default models_dir (old primaryDir moves to extra_models_dirs).
+	starRec := doJSONReq(t, h, http.MethodPut, "/api/settings", map[string]any{
+		"models_dir":        extraDir,
+		"extra_models_dirs": []string{primaryDir},
+	})
+	if starRec.Code != http.StatusOK {
+		t.Fatalf("PUT star extraDir = %d %s", starRec.Code, starRec.Body.String())
+	}
+	var stResp struct {
+		Settings settings.Settings `json:"settings"`
+	}
+	if err := json.Unmarshal(starRec.Body.Bytes(), &stResp); err != nil {
+		t.Fatal(err)
+	}
+	if stResp.Settings.ModelsDir != extraDir || len(stResp.Settings.ExtraModelsDirs) != 1 || stResp.Settings.ExtraModelsDirs[0] != primaryDir {
+		t.Fatalf("expected starred default=%q extras=[%q], got default=%q extras=%v", extraDir, primaryDir, stResp.Settings.ModelsDir, stResp.Settings.ExtraModelsDirs)
+	}
+	// Still resolves cleanly across both folders after star swap!
+	prevStar := doJSONReq(t, h, http.MethodPost, "/api/configs/preview", map[string]string{"raw_yaml": cfgYAML})
+	if prevStar.Code != http.StatusOK || strings.Contains(prevStar.Body.String(), "not found") {
+		t.Fatalf("expected model still resolved after starring extraDir, got %d %s", prevStar.Code, prevStar.Body.String())
 	}
 }
 
