@@ -29,7 +29,7 @@ args:
   main-gpu: 0
   n-gpu-layers: 999
   ctx-size: 262144            # Full 256K native context using recovered headless headroom
-  parallel: 1                 # Raise to 2 if serving concurrent coding agents
+  # parallel: 2                 # Raise to 2 if serving concurrent coding agents
   cache-type-k: q8_0
   cache-type-v: q8_0
   flash-attn: "on"
@@ -41,6 +41,6 @@ args:
   top-p: 0.95
   top-k: 20
   min-p: 0
-  api-key-file: ${secret_file:engine_api_key}
+  # api-key-file: ${secret_file:engine_api_key}
   override-tensor:
     - "per_layer_token_embd=CPU"

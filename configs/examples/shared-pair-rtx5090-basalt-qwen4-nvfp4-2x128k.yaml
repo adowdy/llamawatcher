@@ -41,4 +41,4 @@ args:
   presence-penalty: 0.4
   penalty-last-n: 512
   health-loading: "503"
-  api-key-file: ${secret_file:engine_api_key}
+  # api-key-file: ${secret_file:engine_api_key}

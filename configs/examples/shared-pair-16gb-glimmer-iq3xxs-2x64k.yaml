@@ -37,4 +37,4 @@ args:
   top-p: 0.95
   top-k: 64
   reasoning-effort: medium
-  api-key-file: ${secret_file:engine_api_key}
+  # api-key-file: ${secret_file:engine_api_key}

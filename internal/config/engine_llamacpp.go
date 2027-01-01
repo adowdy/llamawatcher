@@ -290,6 +290,8 @@ func (a *llamaCppAdapter) RenderTemplateYAML(templateID, displayName, modelsDir 
 	if extraComment != "" {
 		b.WriteString(extraComment)
 	}
+	b.WriteString("  # parallel: 2\n")
+	b.WriteString("  # api-key-file: ${secret_file:engine_api_key}\n")
 	return b.String(), nil
 }
 

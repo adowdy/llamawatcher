@@ -22,5 +22,7 @@ args:
   batch-size: 512
   ubatch-size: 512
   cors-origins: "*"
+  # parallel: 2
+  # api-key-file: ${secret_file:engine_api_key}
 
 extra_args: []

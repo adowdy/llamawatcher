@@ -23,7 +23,7 @@ args:
   main-gpu: 0
   n-gpu-layers: 999
   ctx-size: 32768
-  parallel: 1
+  # parallel: 2
   cache-type-k: q4_0
   cache-type-v: q4_0
   flash-attn: "on"
@@ -34,4 +34,4 @@ args:
   temp: 0.6
   top-p: 0.95
   top-k: 20
-  api-key-file: ${secret_file:engine_api_key}
+  # api-key-file: ${secret_file:engine_api_key}

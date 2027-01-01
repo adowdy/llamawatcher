@@ -20,11 +20,11 @@ model: Gemma-4-12B-it-F8.basalt
 args:
   gpu: 0
   max-context: 65536
-  max-running: 1
+  # max-running: 2
   kv: fp8
   checkpoint-pool-mib: 512
   prompt-cache: 1
   ram-reserve-mib: 1024
   fit-max-tokens: true
   health-loading: "503"
-  api-key-file: ${secret_file:engine_api_key}
+  # api-key-file: ${secret_file:engine_api_key}

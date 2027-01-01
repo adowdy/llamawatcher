@@ -717,6 +717,8 @@ func (a *basaltAdapter) RenderTemplateYAML(templateID, displayName, modelsDir st
 	b.WriteString("priority: normal\n")
 	b.WriteString("\nargs:\n")
 	b.WriteString(argsBlock.String())
+	b.WriteString("  # max-running: 2\n")
+	b.WriteString("  # api-key-file: ${secret_file:engine_api_key}\n")
 	return b.String(), nil
 }
 

@@ -2890,10 +2890,11 @@ model: %q
 args:
   ctx-size: 4096
   n-gpu-layers: 99
-  parallel: 1
+  # parallel: 2
   flash-attn: on
   jinja: true
   timeout: 120
+  # api-key-file: ${secret_file:engine_api_key}
 
 extra_args: []
 `, port, displayName, runtimeDir, config.DefaultBinaryName(), port, modelPath)

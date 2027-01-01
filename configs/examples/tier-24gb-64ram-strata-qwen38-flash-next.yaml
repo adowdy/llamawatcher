@@ -22,4 +22,5 @@ args:
   vision: "off"
   tune: skip
   vram-reserve-mib: 512   # Headless Linux default; raise to 2560 on Windows desktop
-  api-key: ${secret:engine_api_key}
+  # parallel: 2
+  # api-key: ${secret:engine_api_key}

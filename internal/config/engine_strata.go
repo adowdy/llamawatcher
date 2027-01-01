@@ -763,7 +763,8 @@ func (a *strataAdapter) RenderTemplateYAML(templateID, displayName, modelsDir st
 		b.WriteString("  # STRATA_ALLOWED_HOSTS: \"my-host\"  # Needed if proxied by hostname without an api-key\n")
 		b.WriteString("\nargs:\n")
 		b.WriteString("  config: strata-model.json\n")
-		b.WriteString("  parallel: 1\n")
+		b.WriteString("  # parallel: 2\n")
+		b.WriteString("  # api-key: ${secret:engine_api_key}\n")
 	case "strata-qwen4":
 		modelPlaceholder := filepath.Join("models", "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf")
 		if strings.TrimSpace(modelsDir) != "" {
@@ -777,7 +778,7 @@ func (a *strataAdapter) RenderTemplateYAML(templateID, displayName, modelsDir st
 		b.WriteString("  # CUDA_VISIBLE_DEVICES: \"0\"\n")
 		b.WriteString("\nargs:\n")
 		b.WriteString("  context: 64k\n")
-		b.WriteString("  parallel: 1\n")
+		b.WriteString("  # parallel: 2\n")
 		b.WriteString("  vision: off\n")
 		b.WriteString("  tune: skip\n")
 		b.WriteString("  gpu: 0\n")
@@ -796,7 +797,7 @@ func (a *strataAdapter) RenderTemplateYAML(templateID, displayName, modelsDir st
 		b.WriteString("  # STRATA_ALLOWED_HOSTS: \"my-host\"\n")
 		b.WriteString("\nargs:\n")
 		b.WriteString("  context: 64k\n")
-		b.WriteString("  parallel: 1\n")
+		b.WriteString("  # parallel: 2\n")
 		b.WriteString("  vision: off\n")
 		b.WriteString("  tune: skip\n")
 		b.WriteString("  vram-reserve-mib: 2048\n")
