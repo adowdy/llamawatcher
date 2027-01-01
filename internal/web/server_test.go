@@ -1458,7 +1458,7 @@ func TestUnifiedRecommendationsUIHasNoEngineTabs(t *testing.T) {
 		t.Fatalf("expected 32K subagent config created, got: %s", subRec.Body.String())
 	}
 
-	// Verify creating Slot 5 (Concurrent 2 / shared_pair) on RTX 5090 creates ONE parallel: 2 config with subagent_profile!
+	// Verify creating Slot 5 (Concurrent 2 / shared_pair) on RTX 5090 creates ONE direct max-running: 2 config (no pair_alias/subagent_profile).
 	sharedRec := doJSONReq(t, srv.Handler(), http.MethodPost, "/api/recommendations/create-config", map[string]any{
 		"model_id":            "basalt-muse-glimmer-1.5-30b",
 		"quant_id":            "NVFP4",
@@ -1470,8 +1470,9 @@ func TestUnifiedRecommendationsUIHasNoEngineTabs(t *testing.T) {
 	if sharedRec.Code != http.StatusCreated {
 		t.Fatalf("POST /api/recommendations/create-config (shared_pair) status=%d body=%s", sharedRec.Code, sharedRec.Body.String())
 	}
-	if !strings.Contains(sharedRec.Body.String(), `"shared_weights":true`) || !strings.Contains(sharedRec.Body.String(), `"subagent_profile":`) {
-		t.Fatalf("expected shared_weights Concurrent 2 config with subagent_profile, got: %s", sharedRec.Body.String())
+	sharedBody := sharedRec.Body.String()
+	if !strings.Contains(sharedBody, `"max-running":2`) || strings.Contains(sharedBody, `"subagent_profile":`) || strings.Contains(sharedBody, `"pair_alias":`) {
+		t.Fatalf("expected direct Concurrent 2 config with max-running=2 and no pair_alias/subagent_profile, got: %s", sharedBody)
 	}
 }
 

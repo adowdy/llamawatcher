@@ -454,6 +454,7 @@
     .pill.engine-llamacpp { color: #f472b6; border-color: rgba(244, 114, 182, 0.45); background: rgba(236, 72, 153, 0.15); }
     .pill.engine-default { color: var(--muted); border-color: var(--border); background: var(--panel-2); }
     .pill.score { color: #fde047; border-color: rgba(253, 224, 71, 0.45); background: rgba(234, 179, 8, 0.14); }
+    .pill.concurrent { color: #6ee7b7; border-color: rgba(16, 185, 129, 0.5); background: rgba(6, 78, 59, 0.35); }
     .pill.speed-too-slow, .pill.speed-xslow { color: #fca5a5; border-color: rgba(239, 68, 68, 0.55); background: rgba(127, 29, 29, 0.45); }
     .pill.speed-human-reading, .pill.speed-slow { color: #fdba74; border-color: rgba(249, 115, 22, 0.5); background: rgba(154, 52, 18, 0.35); }
     .pill.speed-agentic-poor, .pill.speed-medium { color: #fde68a; border-color: rgba(245, 158, 11, 0.5); background: rgba(146, 64, 14, 0.32); }
@@ -3108,6 +3109,34 @@ server:
       });
     }
 
+    function getConfigConcurrency(cfg) {
+      if (!cfg) return 0;
+      const args = cfg.args && typeof cfg.args === 'object' ? cfg.args : null;
+      if (args) {
+        for (const k of ['max-running', 'max_running', 'parallel', 'np']) {
+          if (Object.prototype.hasOwnProperty.call(args, k)) {
+            const n = parseInt(String(args[k]), 10);
+            if (Number.isFinite(n) && n >= 2) return n;
+          }
+        }
+      }
+      if (Array.isArray(cfg.extra_args)) {
+        for (let i = 0; i < cfg.extra_args.length; i++) {
+          const tok = String(cfg.extra_args[i] ?? '').trim();
+          const eqMatch = tok.match(/^(?:--max-running|--max_running|--parallel|-np)=(\d+)$/i);
+          if (eqMatch) {
+            const n = parseInt(eqMatch[1], 10);
+            if (Number.isFinite(n) && n >= 2) return n;
+          }
+          if (/^(?:--max-running|--max_running|--parallel|-np)$/i.test(tok) && i + 1 < cfg.extra_args.length) {
+            const n = parseInt(String(cfg.extra_args[i + 1]).trim(), 10);
+            if (Number.isFinite(n) && n >= 2) return n;
+          }
+        }
+      }
+      return 0;
+    }
+
     function renderConfigList() {
       const list = el('configList');
       list.innerHTML = '';
@@ -3127,6 +3156,8 @@ server:
         if (isActive) pill = `<span class="pill running">active</span>`;
         else if (hasErrors) pill = `<span class="pill warn">check</span>`;
         const defPill = cfg.id === state.defaultConfigId ? `<span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.45);">default</span>` : '';
+        const concN = getConfigConcurrency(cfg);
+        const concPill = concN >= 2 ? `<span class="pill concurrent" title="Configured for ${concN} concurrent sessions in the shared context pool">concurrent ${concN}</span>` : '';
         const engPill = (cfg.companion && cfg.companion.model)
           ? `${renderEngineBadge(cfg.engine, true)} <span class="pill" style="color:#67e8f9;border-color:rgba(34,211,238,0.45);" title="Dual-model Pair Mux (${escapeHtml(cfg.engine)} + ${escapeHtml(cfg.companion.engine || cfg.engine)})">pair</span>`
           : renderEngineBadge(cfg.engine, true);
@@ -3157,7 +3188,7 @@ server:
             <button type="button" class="icon-btn config-menu-btn" data-config-menu="${escapeHtml(cfg.id)}" aria-haspopup="menu" aria-expanded="false" title="Config actions">⋯</button>
           </div>
           <div class="config-item-tags">
-            ${engPill}${pill}${defPill}${scorePill}${speedTierPill}${timeTag}
+            ${engPill}${concPill}${pill}${defPill}${scorePill}${speedTierPill}${timeTag}
           </div>
         `;
         row.onclick = () => selectConfig(cfg.id);
@@ -6333,13 +6364,11 @@ tasks:
         ? `<span class="pill" style="color:#c4b5fd;border-color:rgba(167,139,250,0.45);background:rgba(46,16,101,0.32);">Cloud-Paired · Full GPU 32K</span>`
         : '';
       const sharedPairBadge = isSharedPair
-        ? `<span class="pill" style="color:#6ee7b7;border-color:rgba(16,185,129,0.5);background:rgba(6,78,59,0.35);">Shared Weights · 2×${Math.round((cur.per_slot_context || (cur.context_size / 2)) / 1024)}K · thinking:${escapeHtml(cur.subagent_effort || 'low')}</span>`
+        ? `<span class="pill concurrent">Concurrent 2 · 2×${Math.round((cur.per_slot_context || (cur.context_size / 2)) / 1024)}K</span>`
         : '';
       const pairBadge = pairComp
         ? `<span class="pill" style="color:#67e8f9;border-color:rgba(34,211,238,0.45);background:rgba(8,51,68,0.35);">Dual Models · planner + subagent</span>`
-        : isSharedPair
-          ? `<span class="pill" style="color:#67e8f9;border-color:rgba(34,211,238,0.45);background:rgba(8,51,68,0.35);">Pair Mux · planner + subagent</span>`
-          : '';
+        : '';
       const estBadge = cur.estimated_note
         ? `<span class="pill warn" title="${escapeHtml(cur.estimated_note)}">Estimated · Unverified</span>`
         : '';

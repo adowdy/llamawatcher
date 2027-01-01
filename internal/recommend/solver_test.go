@@ -132,8 +132,11 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 		t.Fatalf("5090 Slot 5 expected Concurrent 2 title, got %q", shared5090.SlotTitle)
 	}
 	sharedRC, serr := config.ParseRunConfigYAML(shared5090.YAML, shared5090.SuggestedConfigID)
-	if serr != nil || !sharedRC.IsSharedPair() || sharedRC.SubagentProfile.ReasoningEffort != "low" {
-		t.Fatalf("5090 Slot 5 Concurrent 2 YAML invalid: err=%v rc=%+v\n%s", serr, sharedRC, shared5090.YAML)
+	if serr != nil || sharedRC.IsSharedPair() || sharedRC.SubagentProfile != nil || sharedRC.PairAlias != "" {
+		t.Fatalf("5090 Slot 5 Concurrent 2 YAML must omit pair_alias/subagent_profile: err=%v rc=%+v\n%s", serr, sharedRC, shared5090.YAML)
+	}
+	if sharedRC.Args["max-running"] != 2 {
+		t.Fatalf("5090 Slot 5 Concurrent 2 expected max-running=2, got %#v\n%s", sharedRC.Args["max-running"], shared5090.YAML)
 	}
 	if !sub5090.Parallel2Possible || sub5090.Parallel != 1 || sub5090.Parallel2Note == "" {
 		t.Fatalf("5090 Slot 4 expected Parallel2Possible=true with Parallel=1 baseline, got possible=%v parallel=%d note=%q",
