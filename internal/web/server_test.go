@@ -1942,11 +1942,22 @@ func TestUpdaterEndpointsAndUI(t *testing.T) {
 		Enabled:          true,
 		CurrentVersion:   "v0.2.0",
 		CurrentHash:      "aaa1111",
+		TargetExePath:    `C:\Users\Test\AppData\Local\Programs\LlamaWatcher\llamawatcher.exe`,
+		WillRelocate:     true,
+		RelocatedFrom:    `C:\Users\Test\Downloads\llamawatcher-windows-amd64.exe`,
 		UpdateAvailable:  true,
 		AvailableVersion: "v0.2.1",
 		Phase:            "available",
 	}}
 	srv.SetUpdater(fu)
+
+	relRec := doJSONReq(t, h, http.MethodGet, "/api/updater/status", nil)
+	if relRec.Code != http.StatusOK ||
+		!strings.Contains(relRec.Body.String(), `"will_relocate":true`) ||
+		!strings.Contains(relRec.Body.String(), `"target_exe_path":`) ||
+		!strings.Contains(relRec.Body.String(), `"relocated_from":`) {
+		t.Fatalf("GET /api/updater/status missing relocation fields: %d %s", relRec.Code, relRec.Body.String())
+	}
 
 	ckRec := doJSONReq(t, h, http.MethodPost, "/api/updater/check", nil)
 	if ckRec.Code != http.StatusOK || !strings.Contains(ckRec.Body.String(), `"available_version":"v0.2.1"`) {

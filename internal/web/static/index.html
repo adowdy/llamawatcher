@@ -7527,12 +7527,24 @@ tasks:
         return;
       }
 
+      if (st.relocated_from) {
+        try {
+          if (sessionStorage.getItem('lw_relocated_notice') !== (st.current_commit || curVer)) {
+            sessionStorage.setItem('lw_relocated_notice', st.current_commit || curVer);
+            showToast(`Updated to ${curVer} and added to Start Menu (${st.exe_path || 'AppData\\Local\\Programs\\LlamaWatcher'}). You can safely delete the old copy in Downloads.`);
+          }
+        } catch (_) {}
+      }
+
       if (st.update_available) {
         const sizeMb = st.available_size > 0 ? ` (${(st.available_size / (1024 * 1024)).toFixed(1)} MB)` : '';
         const btnLabel = `⬆ Update to ${availLabel}`;
+        const relocateTip = st.will_relocate && st.target_exe_path
+          ? ` — will install to Start Menu (${st.target_exe_path})`
+          : '';
         if (hdrBtn) {
           hdrBtn.textContent = btnLabel;
-          hdrBtn.title = `Pull & install ${availLabel}${sizeMb} from GitHub Releases and restart`;
+          hdrBtn.title = `Pull & install ${availLabel}${sizeMb} from GitHub Releases${relocateTip} and restart`;
           hdrBtn.disabled = false;
           hdrBtn.style.display = 'inline-flex';
         }
@@ -7541,7 +7553,7 @@ tasks:
           setBtn.disabled = false;
           setBtn.style.display = 'inline-flex';
         }
-        if (setMeta) setMeta.textContent = `Update ${availLabel}${sizeMb} is available. ${lastCheckTxt}.`;
+        if (setMeta) setMeta.textContent = `Update ${availLabel}${sizeMb} is available${relocateTip}. ${lastCheckTxt}.`;
         return;
       }
 
@@ -7549,6 +7561,8 @@ tasks:
       if (setBtn) setBtn.style.display = 'none';
       if (st.last_error) {
         if (setMeta) setMeta.textContent = `Update check error: ${st.last_error} · ${lastCheckTxt}`;
+      } else if (st.relocated_from) {
+        if (setMeta) setMeta.textContent = `Up to date (${curVer}). Installed to Start Menu — you can safely delete ${st.relocated_from}. ${lastCheckTxt}.`;
       } else {
         if (setMeta) setMeta.textContent = `Up to date (${curVer}). ${lastCheckTxt}.`;
       }

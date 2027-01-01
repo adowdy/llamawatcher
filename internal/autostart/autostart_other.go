@@ -15,3 +15,7 @@ func SetEnabled(_ bool, _ string) error {
 func SetEnabledWithHome(_ bool, _, _ string) error {
 	return errors.New("start-with-OS toggle is only implemented on Windows; use systemd on Linux")
 }
+
+func SetEnabledForExe(_ bool, _, _, _ string) error {
+	return errors.New("start-with-OS toggle is only implemented on Windows; use systemd on Linux")
+}

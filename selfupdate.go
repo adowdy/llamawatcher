@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/adowdy/llamawatcher/internal/autostart"
 	"github.com/adowdy/llamawatcher/internal/runner"
 	"github.com/adowdy/llamawatcher/internal/secrets"
 	"github.com/adowdy/llamawatcher/internal/settings"
@@ -19,9 +20,11 @@ import (
 
 // startSelfUpdater runs the release-channel update check loop for stamped (CI-built) binaries.
 // It checks every 30 seconds in notify-only mode so the dashboard shows an Update button; when
-// triggered, it downloads & verifies the binary, swaps the exe, relaunches itself (same flags,
-// same active model), and shuts down.
-func startSelfUpdater(ctx context.Context, store *settings.Store, mgr *runner.Manager, sec *secrets.Store, shutdown func()) *updater.Service {
+// triggered, it downloads & verifies the binary, installs it (relocating Downloads/Temp copies
+// to %LOCALAPPDATA%\Programs\LlamaWatcher with a Start Menu shortcut, or swapping in place for
+// canonical/portable installs), refreshes Windows autostart to point at the new executable,
+// relaunches itself (same flags, same active model), and shuts down.
+func startSelfUpdater(ctx context.Context, store *settings.Store, mgr *runner.Manager, sec *secrets.Store, configsDirFlag, homeFlag, updatedFrom string, shutdown func()) *updater.Service {
 	exe, err := os.Executable()
 	if err != nil {
 		log.Printf("updater disabled: resolve executable: %v", err)
@@ -32,8 +35,22 @@ func startSelfUpdater(ctx context.Context, store *settings.Store, mgr *runner.Ma
 	}
 	updater.CleanupOld(exe)
 
+	relocating := updater.ShouldRelocate(exe, homeFlag)
+	targetExe := exe
+	if relocating {
+		if canon := updater.CanonicalExePath(); canon != "" {
+			targetExe = canon
+			updater.CleanupOld(targetExe)
+		} else {
+			relocating = false
+		}
+	}
+
 	svc := updater.NewService(updater.NewClient(version.Repo), updater.Config{
 		ExePath:        exe,
+		TargetExePath:  targetExe,
+		Relocating:     relocating,
+		RelocatedFrom:  strings.TrimSpace(updatedFrom),
 		CurrentVersion: version.Display(),
 		CurrentCommit:  version.Commit,
 		CurrentBuilt:   version.BuiltTime(),
@@ -57,12 +74,26 @@ func startSelfUpdater(ctx context.Context, store *settings.Store, mgr *runner.Ma
 			v, _ := sec.Get(secrets.EngineAPIKeyName)
 			return v
 		},
-		Apply: func() error {
-			args := relaunchArgs(strings.TrimSpace(mgr.GetStatus().ActiveConfigID))
-			if err := updater.Relaunch(exe, args); err != nil {
+		Apply: func(installedExe string) error {
+			if canon := updater.CanonicalExePath(); canon != "" && updater.SamePath(installedExe, canon) {
+				if err := updater.EnsureStartMenuShortcut(installedExe); err != nil {
+					log.Printf("updater: ensure Start Menu shortcut failed: %v", err)
+				}
+			}
+			if autostart.Supported() && autostart.IsEnabled() {
+				if err := autostart.SetEnabledForExe(true, installedExe, configsDirFlag, homeFlag); err != nil {
+					log.Printf("updater: refresh Windows autostart failed: %v", err)
+				}
+			}
+			relocateSource := ""
+			if !updater.SamePath(installedExe, exe) {
+				relocateSource = exe
+			}
+			args := relaunchArgs(strings.TrimSpace(mgr.GetStatus().ActiveConfigID), relocateSource)
+			if err := updater.Relaunch(installedExe, args); err != nil {
 				return err
 			}
-			log.Printf("updater: relaunched %s; shutting down old instance", filepath.Base(exe))
+			log.Printf("updater: relaunched %s; shutting down old instance", installedExe)
 			shutdown()
 			os.Exit(0)
 			return nil
@@ -74,14 +105,15 @@ func startSelfUpdater(ctx context.Context, store *settings.Store, mgr *runner.Ma
 
 // relaunchArgs rebuilds the current invocation's flags for the new process: every flag that
 // was explicitly set is preserved, except per-launch ones, plus --no-browser (no tab storm on
-// update), --start <active model> (the model that was serving comes straight back) and
-// --wait-pid (so the new process waits for this one to release its ports).
-func relaunchArgs(activeConfigID string) []string {
+// update), --start <active model> (the model that was serving comes straight back), optional
+// --updated-from <old exe> after relocation, and --wait-pid (so the new process waits for this
+// one to release its ports).
+func relaunchArgs(activeConfigID, relocatedFrom string) []string {
 	var args []string
 	hadStart := ""
 	flag.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "wait-pid", "no-browser", "autostart":
+		case "wait-pid", "no-browser", "autostart", "updated-from":
 			return
 		case "start":
 			hadStart = f.Value.String()
@@ -95,6 +127,9 @@ func relaunchArgs(activeConfigID string) []string {
 	}
 	if start != "" {
 		args = append(args, "--start="+start)
+	}
+	if strings.TrimSpace(relocatedFrom) != "" {
+		args = append(args, "--updated-from="+strings.TrimSpace(relocatedFrom))
 	}
 	args = append(args, "--no-browser", fmt.Sprintf("--wait-pid=%d", os.Getpid()))
 	return args

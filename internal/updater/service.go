@@ -20,14 +20,17 @@ type Hooks struct {
 	Endpoint func() string
 	// APIKey returns the bearer key for the model server ("" if none).
 	APIKey func() string
-	// Apply is called after the new binary is swapped into place. It must relaunch the
-	// app and exit; it returns an error only if relaunch failed (the swap is then rolled back).
-	Apply func() error
+	// Apply is called after the new binary is installed at targetExe. It must relaunch the
+	// app and exit; it returns an error only if relaunch failed (the install is then rolled back).
+	Apply func(targetExe string) error
 }
 
 // Config tunes the loop.
 type Config struct {
 	ExePath        string
+	TargetExePath  string // destination for the updated binary (defaults to ExePath)
+	Relocating     bool   // true when updating will relocate from Downloads/Temp to TargetExePath
+	RelocatedFrom  string // non-empty when this process was just relaunched after relocation
 	CurrentVersion string
 	CurrentCommit  string
 	CurrentBuilt   time.Time
@@ -53,6 +56,9 @@ type Status struct {
 	AvailableSize    int64     `json:"available_size,omitempty"`
 	ReleaseURL       string    `json:"release_url,omitempty"`
 	ExePath          string    `json:"exe_path,omitempty"`
+	TargetExePath    string    `json:"target_exe_path,omitempty"`
+	WillRelocate     bool      `json:"will_relocate,omitempty"`
+	RelocatedFrom    string    `json:"relocated_from,omitempty"`
 	Phase            string    `json:"phase"`
 	LastCheck        time.Time `json:"last_check"`
 	LastError        string    `json:"last_error,omitempty"`
@@ -87,6 +93,9 @@ func NewService(client *Client, cfg Config, hooks Hooks) *Service {
 	if cfg.UnknownIdleMax <= 0 {
 		cfg.UnknownIdleMax = 30 * time.Minute
 	}
+	if strings.TrimSpace(cfg.TargetExePath) == "" {
+		cfg.TargetExePath = cfg.ExePath
+	}
 	curVer := strings.TrimSpace(cfg.CurrentVersion)
 	if curVer == "" {
 		curVer = short(cfg.CurrentCommit)
@@ -104,6 +113,9 @@ func NewService(client *Client, cfg Config, hooks Hooks) *Service {
 			CurrentHash:    cfg.CurrentCommit,
 			CurrentBuiltAt: curBuiltAt,
 			ExePath:        cfg.ExePath,
+			TargetExePath:  cfg.TargetExePath,
+			WillRelocate:   cfg.Relocating,
+			RelocatedFrom:  strings.TrimSpace(cfg.RelocatedFrom),
 			Phase:          "idle",
 		},
 	}
@@ -201,8 +213,9 @@ func (s *Service) applyAsset(asset Asset, commit string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	newPath := s.cfg.ExePath + ".new"
-	log.Printf("updater: downloading %s", short(commit))
+	targetExe := s.cfg.TargetExePath
+	newPath := targetExe + ".new"
+	log.Printf("updater: downloading %s -> %s", short(commit), targetExe)
 	if err := s.client.Download(ctx, asset, newPath); err != nil {
 		log.Printf("updater: download failed: %v", err)
 		s.set(func(st *Status) {
@@ -216,9 +229,10 @@ func (s *Service) applyAsset(asset Asset, commit string) {
 		st.Pending = commit
 		st.Phase = "installing"
 	})
-	log.Printf("updater: installing %s", short(commit))
-	if err := Swap(s.cfg.ExePath, newPath); err != nil {
-		log.Printf("updater: swap failed: %v", err)
+	log.Printf("updater: installing %s at %s", short(commit), targetExe)
+	hadOld, err := Install(targetExe, newPath)
+	if err != nil {
+		log.Printf("updater: install failed: %v", err)
 		_ = os.Remove(newPath)
 		s.set(func(st *Status) {
 			st.Applying = false
@@ -233,13 +247,11 @@ func (s *Service) applyAsset(asset Asset, commit string) {
 	// Give the dashboard's 1s poll a moment to observe "relaunching" before exiting.
 	time.Sleep(300 * time.Millisecond)
 	if s.hooks.Apply != nil {
-		if err := s.hooks.Apply(); err != nil {
+		if err := s.hooks.Apply(targetExe); err != nil {
 			log.Printf("updater: relaunch failed, rolling back: %v", err)
-			_ = os.Rename(s.cfg.ExePath, newPath)
-			if rbErr := os.Rename(s.cfg.ExePath+".old", s.cfg.ExePath); rbErr != nil {
-				log.Printf("updater: ROLLBACK FAILED: %v (previous binary at %s.old)", rbErr, s.cfg.ExePath)
+			if rbErr := RollbackInstall(targetExe, newPath, hadOld); rbErr != nil {
+				log.Printf("updater: ROLLBACK FAILED: %v (previous binary at %s.old)", rbErr, targetExe)
 			}
-			_ = os.Remove(newPath)
 			s.set(func(st *Status) {
 				st.Applying = false
 				st.Phase = "error"
@@ -330,7 +342,8 @@ func (s *Service) checkOnce(ctx context.Context) {
 		return
 	}
 
-	newPath := s.cfg.ExePath + ".new"
+	targetExe := s.cfg.TargetExePath
+	newPath := targetExe + ".new"
 	log.Printf("updater: update available %s -> %s; downloading", short(s.cfg.CurrentCommit), short(m.Commit))
 	if err := s.client.Download(ctx, asset, newPath); err != nil {
 		s.set(func(st *Status) { st.LastError = err.Error(); st.Phase = "error" })
@@ -351,20 +364,19 @@ func (s *Service) checkOnce(ctx context.Context) {
 
 	s.set(func(st *Status) { st.Applying = true; st.Phase = "installing" })
 	log.Printf("updater: installing %s", short(m.Commit))
-	if err := Swap(s.cfg.ExePath, newPath); err != nil {
+	hadOld, err := Install(targetExe, newPath)
+	if err != nil {
 		s.set(func(st *Status) { st.Applying = false; st.Phase = "error"; st.LastError = err.Error() })
-		log.Printf("updater: swap failed: %v", err)
+		log.Printf("updater: install failed: %v", err)
 		_ = os.Remove(newPath)
 		return
 	}
 	if s.hooks.Apply != nil {
-		if err := s.hooks.Apply(); err != nil {
+		if err := s.hooks.Apply(targetExe); err != nil {
 			log.Printf("updater: relaunch failed, rolling back: %v", err)
-			_ = os.Rename(s.cfg.ExePath, newPath)
-			if rbErr := os.Rename(s.cfg.ExePath+".old", s.cfg.ExePath); rbErr != nil {
-				log.Printf("updater: ROLLBACK FAILED: %v (previous binary at %s.old)", rbErr, s.cfg.ExePath)
+			if rbErr := RollbackInstall(targetExe, newPath, hadOld); rbErr != nil {
+				log.Printf("updater: ROLLBACK FAILED: %v (previous binary at %s.old)", rbErr, targetExe)
 			}
-			_ = os.Remove(newPath)
 			s.set(func(st *Status) { st.Applying = false; st.Phase = "error"; st.LastError = fmt.Sprintf("relaunch: %v", err) })
 		}
 	}
