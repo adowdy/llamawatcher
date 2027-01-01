@@ -109,3 +109,67 @@ func TestProbeIdleStrataStatus(t *testing.T) {
 		t.Fatalf("ProbeIdle(strata idle) = %v, want Idle", got)
 	}
 }
+
+func TestServiceNotifyOnlyAndStartApply(t *testing.T) {
+	payload := []byte("NEW-V021-BINARY")
+	sum := sha256.Sum256(payload)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest.json":
+			fmt.Fprintf(w, `{"version":"v0.2.1","commit":"ccc3333","built_at":"2030-01-01T00:00:00Z","assets":{%q:{"name":"lw.exe","url":%q,"sha256":%q,"size":%d}}}`,
+				PlatformKey(), srv.URL+"/bin", hex.EncodeToString(sum[:]), len(payload))
+		case "/bin":
+			_, _ = w.Write(payload)
+		}
+	}))
+	defer srv.Close()
+
+	exe := filepath.Join(t.TempDir(), "llamawatcher.exe")
+	if err := os.WriteFile(exe, []byte("OLD-V020-BINARY"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appliedCh := make(chan struct{}, 1)
+	svc := NewService(&Client{HTTP: srv.Client(), ManifestURL: srv.URL + "/latest.json"}, Config{
+		ExePath:        exe,
+		CurrentVersion: "v0.2.0",
+		CurrentCommit:  "aaa1111",
+		CurrentBuilt:   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Repo:           "adowdy/llamawatcher",
+		NotifyOnly:     true,
+	}, Hooks{
+		Apply: func() error {
+			appliedCh <- struct{}{}
+			return nil
+		},
+	})
+
+	// CheckNow in NotifyOnly mode detects update without downloading or applying.
+	st := svc.CheckNow(context.Background())
+	if !st.UpdateAvailable || st.AvailableVersion != "v0.2.1" || st.Applying || st.Phase != "available" {
+		t.Fatalf("unexpected CheckNow status: %+v", st)
+	}
+	if st.ReleaseURL != "https://github.com/adowdy/llamawatcher/releases/tag/v0.2.1" {
+		t.Fatalf("unexpected ReleaseURL: %q", st.ReleaseURL)
+	}
+	if b, _ := os.ReadFile(exe); string(b) != "OLD-V020-BINARY" {
+		t.Fatalf("NotifyOnly check must not modify exe, got %q", b)
+	}
+
+	// StartApply downloads, swaps, and invokes Apply; concurrent call returns error.
+	if err := svc.StartApply(); err != nil {
+		t.Fatalf("StartApply: %v", err)
+	}
+	if err := svc.StartApply(); err == nil {
+		t.Fatal("expected error from concurrent StartApply")
+	}
+
+	select {
+	case <-appliedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Apply callback")
+	}
+	if b, _ := os.ReadFile(exe); string(b) != "NEW-V021-BINARY" {
+		t.Fatalf("exe = %q, want NEW-V021-BINARY", b)
+	}
+}

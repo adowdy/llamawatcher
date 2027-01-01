@@ -1432,6 +1432,7 @@
     <div class="brand">
       <button id="btnMobileDrawer" type="button" class="small mobile-only" aria-label="Open configs drawer" title="Open Run Configs">☰ Configs</button>
       <h1>LlamaWatcher</h1>
+      <span id="appVersionPill" class="pill" style="display:none;font-size:11px;opacity:0.85;"></span>
       <div class="nav-tabs">
         <button id="tabConfig" class="nav-tab active">Run Config &amp; Logs</button>
         <button id="tabBench" class="nav-tab">Tests &amp; Benchmarks <span id="benchRunningDot" class="pill warn" style="display:none;">running</span></button>
@@ -1442,6 +1443,7 @@
       <div id="statusMeta" class="status-meta">No active server</div>
     </div>
     <div class="controls">
+      <button id="btnAppUpdate" type="button" class="small" style="display:none;background:rgba(16,185,129,0.2);border-color:rgba(16,185,129,0.65);color:#6ee7b7;font-weight:600;"></button>
       <div class="more-menu-wrap">
         <button id="btnMoreActions" type="button" class="more-btn" aria-haspopup="true" aria-expanded="false" title="More actions">⋯</button>
         <div id="moreActionsMenu" class="dropdown-menu" role="menu">
@@ -1693,6 +1695,17 @@
               <button id="btnRunWizard" type="button" class="small">Run Setup Wizard</button>
               <button id="btnAccount" type="button" class="small">Change Password</button>
               <button id="btnLogout" type="button" class="danger small">Sign Out</button>
+            </div>
+          </div>
+          <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:13px;font-weight:600;color:var(--text);">App Version &amp; Updates <span id="settingsAppVersion" class="pill" style="margin-left:6px;">dev</span></div>
+              <div id="settingsUpdateMeta" class="status-meta" style="white-space:normal;">Checks GitHub Releases every 30 seconds on release builds.</div>
+              <div id="settingsAppExePath" class="status-meta mono" style="font-size:11px;opacity:0.75;white-space:normal;word-break:break-all;"></div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button id="btnCheckUpdates" type="button" class="small">Check for Updates</button>
+              <button id="btnSettingsAppUpdate" type="button" class="small primary" style="display:none;">Install Update</button>
             </div>
           </div>
         </div>
@@ -7466,6 +7479,153 @@ tasks:
       };
     }
 
+    let updaterPollTimer = null;
+    let updaterFastTimer = null;
+    let updaterSawDisconnect = false;
+    let updaterInitialCommit = '';
+
+    function renderUpdaterStatus(st) {
+      if (!st) return;
+      const verPill = el('appVersionPill');
+      const hdrBtn = el('btnAppUpdate');
+      const setVer = el('settingsAppVersion');
+      const setMeta = el('settingsUpdateMeta');
+      const setExe = el('settingsAppExePath');
+      const setBtn = el('btnSettingsAppUpdate');
+      const checkBtn = el('btnCheckUpdates');
+
+      const curVer = st.current_version || 'dev';
+      if (verPill) {
+        verPill.textContent = curVer;
+        verPill.title = st.current_built_at ? `Built ${st.current_built_at}` : (st.current_commit || 'Development build');
+        verPill.style.display = 'inline-flex';
+      }
+      if (setVer) setVer.textContent = curVer;
+      if (setExe) setExe.textContent = st.exe_path || '';
+
+      if (!st.enabled && st.phase === 'disabled') {
+        if (hdrBtn) hdrBtn.style.display = 'none';
+        if (setBtn) setBtn.style.display = 'none';
+        if (setMeta) setMeta.textContent = 'Running a local/unstamped dev build (in-app updates disabled).';
+        if (checkBtn) checkBtn.disabled = true;
+        return;
+      }
+      if (checkBtn) checkBtn.disabled = !!st.applying;
+
+      const availLabel = st.available_version || (st.available_commit ? st.available_commit.slice(0, 7) : 'latest');
+      const lastCheckTxt = st.last_check && !st.last_check.startsWith('0001-')
+        ? `Last checked ${new Date(st.last_check).toLocaleTimeString()}`
+        : 'Waiting for first check…';
+
+      if (st.applying || st.phase === 'downloading' || st.phase === 'installing' || st.phase === 'relaunching') {
+        const label = st.phase === 'downloading' ? 'Downloading update…'
+          : st.phase === 'installing' ? 'Installing update…'
+          : 'Restarting LlamaWatcher…';
+        if (hdrBtn) { hdrBtn.textContent = label; hdrBtn.disabled = true; hdrBtn.style.display = 'inline-flex'; }
+        if (setBtn) { setBtn.textContent = label; setBtn.disabled = true; setBtn.style.display = 'inline-flex'; }
+        if (setMeta) setMeta.textContent = `${label} (${availLabel})`;
+        return;
+      }
+
+      if (st.update_available) {
+        const sizeMb = st.available_size > 0 ? ` (${(st.available_size / (1024 * 1024)).toFixed(1)} MB)` : '';
+        const btnLabel = `⬆ Update to ${availLabel}`;
+        if (hdrBtn) {
+          hdrBtn.textContent = btnLabel;
+          hdrBtn.title = `Pull & install ${availLabel}${sizeMb} from GitHub Releases and restart`;
+          hdrBtn.disabled = false;
+          hdrBtn.style.display = 'inline-flex';
+        }
+        if (setBtn) {
+          setBtn.textContent = `Install ${availLabel}`;
+          setBtn.disabled = false;
+          setBtn.style.display = 'inline-flex';
+        }
+        if (setMeta) setMeta.textContent = `Update ${availLabel}${sizeMb} is available. ${lastCheckTxt}.`;
+        return;
+      }
+
+      if (hdrBtn) hdrBtn.style.display = 'none';
+      if (setBtn) setBtn.style.display = 'none';
+      if (st.last_error) {
+        if (setMeta) setMeta.textContent = `Update check error: ${st.last_error} · ${lastCheckTxt}`;
+      } else {
+        if (setMeta) setMeta.textContent = `Up to date (${curVer}). ${lastCheckTxt}.`;
+      }
+    }
+
+    async function pollUpdaterStatus() {
+      try {
+        const st = await api('/api/updater/status');
+        if (updaterFastTimer) {
+          if (updaterInitialCommit && st.current_commit && st.current_commit !== updaterInitialCommit) {
+            clearInterval(updaterFastTimer);
+            updaterFastTimer = null;
+            showToast(`Updated to ${st.current_version || 'new version'} — reloading…`);
+            setTimeout(() => window.location.reload(), 600);
+            return;
+          }
+          if (updaterSawDisconnect && !st.applying && st.phase !== 'downloading' && st.phase !== 'installing' && st.phase !== 'relaunching') {
+            clearInterval(updaterFastTimer);
+            updaterFastTimer = null;
+            showToast(`LlamaWatcher restarted — reloading…`);
+            setTimeout(() => window.location.reload(), 600);
+            return;
+          }
+        }
+        renderUpdaterStatus(st);
+        if (st.applying && !updaterFastTimer) startUpdaterFastPoll(st.current_commit || '');
+      } catch (_) {
+        if (updaterFastTimer) {
+          updaterSawDisconnect = true;
+          const hdrBtn = el('btnAppUpdate');
+          if (hdrBtn) { hdrBtn.textContent = 'Restarting LlamaWatcher…'; hdrBtn.style.display = 'inline-flex'; hdrBtn.disabled = true; }
+        }
+      }
+    }
+
+    function startUpdaterFastPoll(curCommit) {
+      updaterInitialCommit = curCommit || '';
+      updaterSawDisconnect = false;
+      if (updaterFastTimer) clearInterval(updaterFastTimer);
+      updaterFastTimer = setInterval(pollUpdaterStatus, 1000);
+    }
+
+    async function triggerAppUpdate() {
+      const hdrBtn = el('btnAppUpdate');
+      const setBtn = el('btnSettingsAppUpdate');
+      if (hdrBtn) { hdrBtn.disabled = true; hdrBtn.textContent = 'Starting update…'; }
+      if (setBtn) { setBtn.disabled = true; setBtn.textContent = 'Starting update…'; }
+      try {
+        const st = await api('/api/updater/apply', { method: 'POST' });
+        renderUpdaterStatus(st);
+        startUpdaterFastPoll(st.current_commit || '');
+      } catch (e) {
+        showToast(e.message, true);
+        await pollUpdaterStatus();
+      }
+    }
+
+    async function checkUpdatesNow() {
+      const btn = el('btnCheckUpdates');
+      if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+      try {
+        const st = await api('/api/updater/check', { method: 'POST' });
+        renderUpdaterStatus(st);
+        if (st.update_available) showToast(`Update available: ${st.available_version || 'new build'}`);
+        else if (st.last_error) showToast(`Update check failed: ${st.last_error}`, true);
+        else showToast(`Up to date (${st.current_version || 'dev'})`);
+      } catch (e) {
+        showToast(e.message, true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Check for Updates'; }
+      }
+    }
+
+    if (el('btnAppUpdate')) el('btnAppUpdate').onclick = triggerAppUpdate;
+    if (el('btnSettingsAppUpdate')) el('btnSettingsAppUpdate').onclick = triggerAppUpdate;
+    if (el('btnCheckUpdates')) el('btnCheckUpdates').onclick = checkUpdatesNow;
+
     async function bootDashboard(opts = {}) {
       if (state.dashboardBooted) return;
       state.dashboardBooted = true;
@@ -7474,6 +7634,8 @@ tasks:
       await loadRuntimesState(false);
       await loadConfigs(false);
       pollPowerStatus();
+      pollUpdaterStatus();
+      if (!updaterPollTimer) updaterPollTimer = setInterval(() => { if (state.authenticated) pollUpdaterStatus(); }, 30000);
       const st = await api('/api/status');
       renderStatus(st);
       const logData = await api('/api/logs');

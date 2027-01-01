@@ -28,6 +28,7 @@ type Asset struct {
 
 // Manifest is the latest.json published next to the release assets.
 type Manifest struct {
+	Version string           `json:"version,omitempty"`
 	Commit  string           `json:"commit"`
 	BuiltAt string           `json:"built_at"`
 	Assets  map[string]Asset `json:"assets"`
@@ -67,6 +68,7 @@ func (c *Client) FetchManifest(ctx context.Context) (Manifest, error) {
 		return m, err
 	}
 	req.Header.Set("User-Agent", "llamawatcher-updater")
+	req.Header.Set("Cache-Control", "no-cache")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return m, err
@@ -109,6 +111,7 @@ func (c *Client) Download(ctx context.Context, a Asset, dest string) error {
 		return err
 	}
 	req.Header.Set("User-Agent", "llamawatcher-updater")
+	req.Header.Set("Cache-Control", "no-cache")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return err

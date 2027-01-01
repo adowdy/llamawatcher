@@ -129,16 +129,50 @@ jobs:
           PKG="github.com/adowdy/llamawatcher/internal/version"
           mkdir -p dist
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
-            -ldflags "-H=windowsgui -s -w -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuiltAt=$BUILT" \
+            -ldflags "-H=windowsgui -s -w -X $PKG.Version=$TAG -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuiltAt=$BUILT" \
             -o dist/llamawatcher-windows-amd64.exe .
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
-            -ldflags "-s -w -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuiltAt=$BUILT" \
+            -ldflags "-s -w -X $PKG.Version=$TAG -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuiltAt=$BUILT" \
             -o dist/llamawatcher-linux-amd64 .
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -tags headless -trimpath \
-            -ldflags "-s -w -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuiltAt=$BUILT" \
+            -ldflags "-s -w -X $PKG.Version=$TAG -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuiltAt=$BUILT" \
             -o dist/llamawatcher-darwin-arm64-headless .
           (cd dist && sha256sum llamawatcher-windows-amd64.exe llamawatcher-linux-amd64 llamawatcher-darwin-arm64-headless > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
+          WIN_SHA=$(sha256sum dist/llamawatcher-windows-amd64.exe | awk '{print $1}')
+          LIN_SHA=$(sha256sum dist/llamawatcher-linux-amd64 | awk '{print $1}')
+          MAC_SHA=$(sha256sum dist/llamawatcher-darwin-arm64-headless | awk '{print $1}')
+          WIN_SIZE=$(stat -c%s dist/llamawatcher-windows-amd64.exe)
+          LIN_SIZE=$(stat -c%s dist/llamawatcher-linux-amd64)
+          MAC_SIZE=$(stat -c%s dist/llamawatcher-darwin-arm64-headless)
+          cat > dist/latest.json <<EOF
+          {
+            "version": "$TAG",
+            "commit": "$GITHUB_SHA",
+            "built_at": "$BUILT",
+            "assets": {
+              "windows-amd64": {
+                "name": "llamawatcher-windows-amd64.exe",
+                "url": "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/llamawatcher-windows-amd64.exe",
+                "sha256": "$WIN_SHA",
+                "size": $WIN_SIZE
+              },
+              "linux-amd64": {
+                "name": "llamawatcher-linux-amd64",
+                "url": "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/llamawatcher-linux-amd64",
+                "sha256": "$LIN_SHA",
+                "size": $LIN_SIZE
+              },
+              "darwin-arm64": {
+                "name": "llamawatcher-darwin-arm64-headless",
+                "url": "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/llamawatcher-darwin-arm64-headless",
+                "sha256": "$MAC_SHA",
+                "size": $MAC_SIZE
+              }
+            }
+          }
+          EOF
+          cat dist/latest.json
 
       - name: Create public GitHub Release
         run: |
@@ -147,5 +181,11 @@ jobs:
             dist/llamawatcher-linux-amd64 \
             dist/llamawatcher-darwin-arm64-headless \
             dist/SHA256SUMS.txt \
+            dist/latest.json \
             --title "LlamaWatcher $TAG" \
             --generate-notes
+          # Also point rolling latest/latest.json at this versioned release so running GitHub exes detect it.
+          if ! gh release view latest >/dev/null 2>&1; then
+            gh release create latest --prerelease --target "$GITHUB_SHA" --title "Latest (main)" --notes "Rolling release manifest consumed by the in-app updater."
+          fi
+          gh release upload latest dist/latest.json --clobber

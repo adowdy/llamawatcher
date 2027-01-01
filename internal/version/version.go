@@ -5,12 +5,14 @@ import "time"
 
 // Stamped at release build time:
 //
+//	-X github.com/adowdy/llamawatcher/internal/version.Version=<tag>
 //	-X github.com/adowdy/llamawatcher/internal/version.Commit=<sha>
 //	-X github.com/adowdy/llamawatcher/internal/version.BuiltAt=<RFC3339 UTC>
 //
 // A plain `go build` leaves them empty, which marks the binary as a dev build
 // that never self-updates.
 var (
+	Version = ""
 	Commit  = ""
 	BuiltAt = ""
 )
@@ -32,6 +34,14 @@ func Short() string {
 	return Commit
 }
 
+// Display returns the stamped release version tag when available, else Short().
+func Display() string {
+	if Version != "" {
+		return Version
+	}
+	return Short()
+}
+
 // BuiltTime parses BuiltAt; the zero time means unknown.
 func BuiltTime() time.Time {
 	t, err := time.Parse(time.RFC3339, BuiltAt)
@@ -45,6 +55,9 @@ func BuiltTime() time.Time {
 func String() string {
 	if !IsRelease() {
 		return "dev (unstamped build)"
+	}
+	if Version != "" {
+		return Version + " (" + Short() + ", built " + BuiltAt + ")"
 	}
 	return Short() + " (built " + BuiltAt + ")"
 }
