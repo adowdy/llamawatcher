@@ -454,7 +454,6 @@
     .pill.engine-llamacpp { color: #f472b6; border-color: rgba(244, 114, 182, 0.45); background: rgba(236, 72, 153, 0.15); }
     .pill.engine-default { color: var(--muted); border-color: var(--border); background: var(--panel-2); }
     .pill.score { color: #fde047; border-color: rgba(253, 224, 71, 0.45); background: rgba(234, 179, 8, 0.14); }
-    .pill.remote { color: #2dd4bf; border-color: rgba(45, 212, 191, 0.45); background: rgba(20, 184, 166, 0.14); }
     .pill.speed-too-slow, .pill.speed-xslow { color: #fca5a5; border-color: rgba(239, 68, 68, 0.55); background: rgba(127, 29, 29, 0.45); }
     .pill.speed-human-reading, .pill.speed-slow { color: #fdba74; border-color: rgba(249, 115, 22, 0.5); background: rgba(154, 52, 18, 0.35); }
     .pill.speed-agentic-poor, .pill.speed-medium { color: #fde68a; border-color: rgba(245, 158, 11, 0.5); background: rgba(146, 64, 14, 0.32); }
@@ -3119,7 +3118,6 @@ server:
         if (isActive) pill = `<span class="pill running">active</span>`;
         else if (hasErrors) pill = `<span class="pill warn">check</span>`;
         const defPill = cfg.id === state.defaultConfigId ? `<span class="pill" style="color:var(--accent);border-color:rgba(56,189,248,0.45);">default</span>` : '';
-        const remotePill = cfg.allow_remote_run ? `<span class="pill remote" title="Approved for remote Runner tokens">remote</span>` : '';
         const engPill = (cfg.companion && cfg.companion.model)
           ? `${renderEngineBadge(cfg.engine, true)} <span class="pill" style="color:#67e8f9;border-color:rgba(34,211,238,0.45);" title="Dual-model Pair Mux (${escapeHtml(cfg.engine)} + ${escapeHtml(cfg.companion.engine || cfg.engine)})">pair</span>`
           : renderEngineBadge(cfg.engine, true);
@@ -3150,7 +3148,7 @@ server:
             <button type="button" class="icon-btn config-menu-btn" data-config-menu="${escapeHtml(cfg.id)}" aria-haspopup="menu" aria-expanded="false" title="Config actions">⋯</button>
           </div>
           <div class="config-item-tags">
-            ${engPill}${pill}${defPill}${remotePill}${scorePill}${speedTierPill}${timeTag}
+            ${engPill}${pill}${defPill}${scorePill}${speedTierPill}${timeTag}
           </div>
         `;
         row.onclick = () => selectConfig(cfg.id);
