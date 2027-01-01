@@ -58,45 +58,63 @@ func (p *BasaltProvider) FetchCatalog(ctx context.Context, client *http.Client, 
 		return nil, fmt.Errorf("decode github basalt releases: %w", err)
 	}
 
-	var chosen *githubRelease
+	var newest *githubRelease
+	var variants []RuntimeVariant
+	const maxReleases = 3
+	matchedReleases := 0
+
 	for i := range releases {
 		rel := &releases[i]
 		if rel.Draft || len(rel.Assets) == 0 {
 			continue
 		}
+		assets := make([]ReleaseAsset, 0, len(rel.Assets))
 		hasBin := false
 		for _, a := range rel.Assets {
 			low := strings.ToLower(a.Name)
 			if strings.HasPrefix(low, "basalt-") && (strings.HasSuffix(low, ".zip") || strings.HasSuffix(low, ".tar.gz")) {
 				hasBin = true
-				break
 			}
+			assets = append(assets, ReleaseAsset{
+				Name: a.Name,
+				URL:  a.BrowserDownloadURL,
+				Size: a.Size,
+			})
 		}
-		if hasBin {
-			chosen = rel
+		if !hasBin {
+			continue
+		}
+		relVars, _ := BuildBasaltVariants(rel.TagName, assets, hw)
+		if len(relVars) == 0 {
+			continue
+		}
+		if newest == nil {
+			newest = rel
+		}
+		for _, v := range relVars {
+			v.ID = rel.TagName + "-" + v.ID
+			v.Recommended = matchedReleases == 0 && v.Recommended
+			variants = append(variants, v)
+		}
+		matchedReleases++
+		if matchedReleases >= maxReleases {
 			break
 		}
 	}
-	if chosen == nil {
+	if newest == nil {
 		return nil, fmt.Errorf("no Basalt binary release found in latest %d releases", len(releases))
 	}
 
-	assets := make([]ReleaseAsset, 0, len(chosen.Assets))
-	for _, a := range chosen.Assets {
-		assets = append(assets, ReleaseAsset{
-			Name: a.Name,
-			URL:  a.BrowserDownloadURL,
-			Size: a.Size,
-		})
+	recID := ""
+	if len(variants) > 0 {
+		recID = variants[0].ID
 	}
-
-	variants, recID := BuildBasaltVariants(chosen.TagName, assets, hw)
 	return &ReleaseCatalog{
 		Engine:        config.EngineBasalt,
 		Repo:          basaltRepo,
-		Tag:           chosen.TagName,
-		PublishedAt:   chosen.PublishedAt,
-		ReleaseURL:    chosen.HTMLURL,
+		Tag:           newest.TagName,
+		PublishedAt:   newest.PublishedAt,
+		ReleaseURL:    newest.HTMLURL,
 		Hardware:      hw,
 		Variants:      variants,
 		RecommendedID: recID,
@@ -149,7 +167,17 @@ func BuildBasaltVariants(tag string, assets []ReleaseAsset, hw HardwareProfile) 
 			core = osTok + "-" + archTok
 		}
 
-		label := fmt.Sprintf("Basalt Blackwell (%s/%s)", osTok, archTok)
+		osPretty := strings.ToUpper(osTok[:1]) + osTok[1:]
+		cudaVer := ""
+		if hw.CUDAMajor >= 13 {
+			cudaVer = hw.CUDAVersion
+		} else if osTok == "windows" && hw.HasBlackwell {
+			cudaVer = "13"
+		}
+		label := fmt.Sprintf("Blackwell (%s %s)", osPretty, archTok)
+		if cudaVer != "" {
+			label = fmt.Sprintf("Blackwell CUDA %s (%s %s)", cudaVer, osPretty, archTok)
+		}
 		reason := "Official Basalt prebuilt runtime (requires an NVIDIA Blackwell / RTX 50-series GPU to run)"
 		if hw.HasBlackwell {
 			reason = fmt.Sprintf("Matched NVIDIA Blackwell GPU (%s); official prebuilt Basalt runtime", hw.PrimaryGPU)
@@ -162,6 +190,7 @@ func BuildBasaltVariants(tag string, assets []ReleaseAsset, hw HardwareProfile) 
 			Tag:             tag,
 			Label:           label,
 			Backend:         "blackwell",
+			CUDAVersion:     cudaVer,
 			Recommended:     true,
 			RecommendReason: reason,
 			InstallDirName:  installDir,

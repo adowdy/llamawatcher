@@ -90,6 +90,15 @@ func TestBasaltProviderFetchCatalog(t *testing.T) {
 				"assets":   []map[string]any{},
 			},
 			{
+				"tag_name":     "v0.12.0",
+				"draft":        false,
+				"published_at": "2026-12-20T17:17:53Z",
+				"html_url":     "https://github.com/jesdga95/basalt/releases/tag/v0.12.0",
+				"assets": []map[string]any{
+					{"name": "basalt-v0.12.0-windows-x64.zip", "browser_download_url": "https://example.invalid/win12.zip", "size": 91_500_000},
+				},
+			},
+			{
 				"tag_name":     "v0.8.0",
 				"draft":        false,
 				"published_at": "2026-12-15T17:17:53Z",
@@ -113,7 +122,10 @@ func TestBasaltProviderFetchCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchCatalog: %v", err)
 	}
-	if cat.Engine != config.EngineBasalt || cat.Repo != basaltRepo || cat.Tag != "v0.8.0" || cat.RecommendedID != "windows-x64" {
+	if cat.Engine != config.EngineBasalt || cat.Repo != basaltRepo || cat.Tag != "v0.12.0" || cat.RecommendedID != "v0.12.0-windows-x64" || len(cat.Variants) != 2 {
 		t.Fatalf("unexpected catalog: %+v", cat)
+	}
+	if !cat.Variants[0].Recommended || cat.Variants[1].Recommended || cat.Variants[1].ID != "v0.8.0-windows-x64" {
+		t.Fatalf("expected newest variant recommended and older variant present, got %+v", cat.Variants)
 	}
 }

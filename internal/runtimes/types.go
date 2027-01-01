@@ -74,6 +74,7 @@ type RuntimeManifest struct {
 	VariantID    string    `json:"variant_id"`
 	Backend      string    `json:"backend"`
 	CUDAVersion  string    `json:"cuda_version,omitempty"`
+	Label        string    `json:"label,omitempty"`
 	PrimaryAsset string    `json:"primary_asset"`
 	Companions   []string  `json:"companions,omitempty"`
 	InstalledAt  time.Time `json:"installed_at"`
@@ -87,6 +88,8 @@ type InstalledRuntime struct {
 	BinaryPath  string    `json:"binary_path"`
 	BinaryName  string    `json:"binary_name"`
 	Tag         string    `json:"tag,omitempty"`
+	VariantID   string    `json:"variant_id,omitempty"`
+	Label       string    `json:"label,omitempty"`
 	Backend     string    `json:"backend,omitempty"`
 	CUDAVersion string    `json:"cuda_version,omitempty"`
 	Companions  []string  `json:"companions,omitempty"`

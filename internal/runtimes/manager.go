@@ -383,6 +383,8 @@ func inspectInstalledDir(dir, baseDir, hintEngine string) (InstalledRuntime, boo
 		BinaryPath:  binPath,
 		BinaryName:  binName,
 		Tag:         man.Tag,
+		VariantID:   man.VariantID,
+		Label:       man.Label,
 		Backend:     man.Backend,
 		CUDAVersion: man.CUDAVersion,
 		Companions:  man.Companions,
@@ -732,10 +734,15 @@ func (m *Manager) runInstall(ctx context.Context, cancel context.CancelFunc, _ *
 		}
 	}
 
+	label := strings.TrimSpace(variant.Label)
+	if variant.Engine == config.EngineBasalt && cudaVer != "" && label != "" && !strings.Contains(strings.ToUpper(label), "CUDA") {
+		label = label + " · CUDA " + cudaVer
+	}
 	manifest := RuntimeManifest{
 		Engine:       variant.Engine,
 		Tag:          variant.Tag,
 		VariantID:    variant.ID,
+		Label:        label,
 		Backend:      variant.Backend,
 		CUDAVersion:  cudaVer,
 		PrimaryAsset: variant.PrimaryAsset.Name,
