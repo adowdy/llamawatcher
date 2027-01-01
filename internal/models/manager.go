@@ -175,6 +175,10 @@ func (m *Manager) ListLocal() []LocalModel {
 
 			lm, ok := grouped[groupKey]
 			if !ok {
+				paramsB := DetectParamsB(displayName)
+				if paramsB == 0 {
+					paramsB = DetectParamsB(relSlash)
+				}
 				lm = &LocalModel{
 					RelPath:    relSlash,
 					Path:       cleanPath,
@@ -182,6 +186,7 @@ func (m *Manager) ListLocal() []LocalModel {
 					Name:       displayName,
 					Engine:     eng,
 					Quant:      detectQuantLabel(name),
+					ParamsB:    paramsB,
 					ModifiedAt: info.ModTime(),
 				}
 				grouped[groupKey] = lm

@@ -10,6 +10,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,8 +23,13 @@ const (
 )
 
 var (
-	splitShardRe = regexp.MustCompile(`^(.*)-(\d{5})-of-(\d{5})(\.[^.]+)$`)
-	quantRe      = regexp.MustCompile(`(?i)\b(UD-IQ\d+_[A-Z0-9_]+|UD-Q\d+_[A-Z0-9_]+|IQ\d+_[A-Z0-9_]+|Q\d+_[A-Z0-9_]+|NVFP4|FP8|BF16|F16|FP16|F32|SQ-\d+|COMPACT|BALANCED|ULTRA)\b`)
+	splitShardRe    = regexp.MustCompile(`^(.*)-(\d{5})-of-(\d{5})(\.[^.]+)$`)
+	quantRe         = regexp.MustCompile(`(?i)\b(UD-IQ\d+_[A-Z0-9_]+|UD-Q\d+_[A-Z0-9_]+|IQ\d+_[A-Z0-9_]+|Q\d+_[A-Z0-9_]+|NVFP4|FP8|BF16|F16|FP16|F32|SQ-\d+|COMPACT|BALANCED|ULTRA)\b`)
+	modelExtRe      = regexp.MustCompile(`(?i)\.(gguf|basalt|strata)$`)
+	shardSuffixRe   = regexp.MustCompile(`-\d{5}-of-\d{5}$`)
+	moeParamsRe     = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(\d+)\s*x\s*(\d+(?:\.\d+)?)b(?:$|[^a-z0-9])`)
+	totalParamsRe   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])e?(\d+(?:\.\d+)?)b(?:$|[^a-z0-9])`)
+	millionParamsRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(\d+(?:\.\d+)?)m(?:$|[^a-z0-9])`)
 )
 
 // ParseHFInput extracts owner/repo, revision (default "main"), and optional file path from a slug or huggingface.co URL.
@@ -248,4 +254,54 @@ func detectQuantLabel(name string) string {
 		return strings.ToUpper(m)
 	}
 	return ""
+}
+
+// DetectParamsB extracts the total parameter count in billions from a model filename or relative path.
+// It excludes MoE active-parameter tokens (e.g. A3B, A4B) so Qwen4-35B-A3B returns 35.
+func DetectParamsB(name string) float64 {
+	s := strings.TrimSpace(name)
+	if s == "" {
+		return 0
+	}
+	s = modelExtRe.ReplaceAllString(s, "")
+	s = shardSuffixRe.ReplaceAllString(s, "")
+
+	// Priority 1: MoE NxYB notation (e.g. 8x7B -> 56).
+	best := 0.0
+	for _, m := range moeParamsRe.FindAllStringSubmatch(s, -1) {
+		n, err1 := strconv.ParseFloat(m[1], 64)
+		y, err2 := strconv.ParseFloat(m[2], 64)
+		if err1 == nil && err2 == nil {
+			val := n * y
+			if val > best && val <= 2000 {
+				best = val
+			}
+		}
+	}
+	if best > 0 {
+		return best
+	}
+
+	// Priority 2: Total NB / ENB notation (excludes active ANB tokens like A3B, A4B).
+	for _, m := range totalParamsRe.FindAllStringSubmatch(s, -1) {
+		val, err := strconv.ParseFloat(m[1], 64)
+		if err == nil && val > best && val <= 2000 {
+			best = val
+		}
+	}
+	if best > 0 {
+		return best
+	}
+
+	// Priority 3: Million-parameter fallback (e.g. 360M -> 0.36).
+	for _, m := range millionParamsRe.FindAllStringSubmatch(s, -1) {
+		val, err := strconv.ParseFloat(m[1], 64)
+		if err == nil {
+			b := val / 1000.0
+			if b > best && b <= 2000 {
+				best = b
+			}
+		}
+	}
+	return best
 }

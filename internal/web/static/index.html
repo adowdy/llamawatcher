@@ -1985,6 +1985,14 @@
                   <div id="modelsRootMeta" class="asset-path"></div>
                 </div>
                 <div class="pane-actions">
+                  <select id="localModelsSort" class="ui-select" aria-label="Sort local models" title="Sort local models" style="padding:4px 8px;font-size:12px;">
+                    <option value="recent">Sort: Recent</option>
+                    <option value="params_desc">Sort: Params (Largest)</option>
+                    <option value="params_asc">Sort: Params (Smallest)</option>
+                    <option value="size_desc">Sort: File Size (Largest)</option>
+                    <option value="size_asc">Sort: File Size (Smallest)</option>
+                    <option value="name_asc">Sort: Name (A–Z)</option>
+                  </select>
                   <button id="btnOpenModelsDirFromTab" type="button" class="small">Open Folder</button>
                   <button id="btnRefreshModels" type="button" class="small">Refresh</button>
                 </div>
@@ -2719,6 +2727,7 @@ server:
       extraModelsDirs: [],
       starterModels: [],
       localModels: [],
+      localModelsSort: ['recent', 'params_desc', 'params_asc', 'size_desc', 'size_asc', 'name_asc'].includes(localStorage.getItem('lw_local_models_sort')) ? localStorage.getItem('lw_local_models_sort') : 'recent',
       modelDlJob: null,
       modelPollTimer: null,
       powerPollTimer: null,
@@ -5995,10 +6004,73 @@ tasks:
       }
     }
 
+    const LOCAL_MODEL_SORTS = ['recent', 'params_desc', 'params_asc', 'size_desc', 'size_asc', 'name_asc'];
+
+    function normalizeLocalModelsSort(mode) {
+      return LOCAL_MODEL_SORTS.includes(mode) ? mode : 'recent';
+    }
+
+    function formatParamsB(val) {
+      const n = Number(val || 0);
+      if (!(n > 0)) return '';
+      if (n < 0.5) {
+        return `${Math.round(n * 1000)}M`;
+      }
+      const rounded = Math.round(n * 10) / 10;
+      return Number.isInteger(rounded) ? `${rounded}B` : `${rounded.toFixed(1)}B`;
+    }
+
+    function getSortedLocalModels(items) {
+      const list = [...(items || [])];
+      const mode = normalizeLocalModelsSort(state.localModelsSort);
+      const cmpName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
+      if (mode === 'params_desc') {
+        return list.sort((a, b) => {
+          const ap = Number(a.params_b || 0);
+          const bp = Number(b.params_b || 0);
+          if ((ap > 0) !== (bp > 0)) return ap > 0 ? -1 : 1;
+          if (ap !== bp) return bp - ap;
+          const sz = Number(b.size_bytes || 0) - Number(a.size_bytes || 0);
+          return sz !== 0 ? sz : cmpName(a, b);
+        });
+      }
+      if (mode === 'params_asc') {
+        return list.sort((a, b) => {
+          const ap = Number(a.params_b || 0);
+          const bp = Number(b.params_b || 0);
+          if ((ap > 0) !== (bp > 0)) return ap > 0 ? -1 : 1;
+          if (ap !== bp) return ap - bp;
+          const sz = Number(a.size_bytes || 0) - Number(b.size_bytes || 0);
+          return sz !== 0 ? sz : cmpName(a, b);
+        });
+      }
+      if (mode === 'size_desc') {
+        return list.sort((a, b) => {
+          const sz = Number(b.size_bytes || 0) - Number(a.size_bytes || 0);
+          return sz !== 0 ? sz : cmpName(a, b);
+        });
+      }
+      if (mode === 'size_asc') {
+        return list.sort((a, b) => {
+          const sz = Number(a.size_bytes || 0) - Number(b.size_bytes || 0);
+          return sz !== 0 ? sz : cmpName(a, b);
+        });
+      }
+      if (mode === 'name_asc') {
+        return list.sort(cmpName);
+      }
+      return list.sort((a, b) => {
+        const am = parseTimestampMs(a.modified_at);
+        const bm = parseTimestampMs(b.modified_at);
+        if (am !== bm) return bm - am;
+        return cmpName(a, b);
+      });
+    }
+
     function renderLocalModels() {
       const list = el('localModelsList');
       if (!list) return;
-      const items = state.localModels || [];
+      const items = getSortedLocalModels(state.localModels || []);
       if (items.length === 0) {
         list.innerHTML = '<div class="status-meta">No local .gguf, .basalt, or .strata files found in your Models directory yet.</div>';
         return;
@@ -6008,6 +6080,7 @@ tasks:
         const row = document.createElement('div');
         row.className = 'asset-row';
         const engLabel = runtimeEngineLabel(m.engine || 'llama.cpp');
+        const paramPill = m.params_b > 0 ? `<span class="pill" title="Total parameters">${escapeHtml(formatParamsB(m.params_b))}</span>` : '';
         const quantPill = m.quant ? `<span class="pill">${escapeHtml(m.quant)}</span>` : '';
         const shardPill = m.shard_count > 1 ? `<span class="pill">${m.shard_count} shards</span>` : '';
         const mmPill = m.paired_mmproj ? `<span class="pill">+mmproj</span>` : '';
@@ -6019,7 +6092,7 @@ tasks:
             <div class="asset-title-row">
               <span>${escapeHtml(m.name)}</span>
               <span class="pill engine-badge">${escapeHtml(engLabel)}</span>
-              ${quantPill}${shardPill}${mmPill}${libPill}
+              ${paramPill}${quantPill}${shardPill}${mmPill}${libPill}
               <span class="status-meta">${formatBytes(m.size_bytes)}</span>
             </div>
             <div class="asset-path" title="${escapeHtml(m.path)}">${escapeHtml(elideMiddlePath(m.path, 54))}</div>
@@ -6530,6 +6603,14 @@ tasks:
           state.modelDlJob = res.job || null;
           renderModelDownloadJob();
         } catch (e) { showToast(e.message, true); }
+      };
+    }
+    if (el('localModelsSort')) {
+      el('localModelsSort').value = normalizeLocalModelsSort(state.localModelsSort);
+      el('localModelsSort').onchange = () => {
+        state.localModelsSort = normalizeLocalModelsSort(el('localModelsSort').value);
+        try { localStorage.setItem('lw_local_models_sort', state.localModelsSort); } catch (_) {}
+        renderLocalModels();
       };
     }
     if (el('btnRefreshModels')) el('btnRefreshModels').onclick = loadModelsState;
