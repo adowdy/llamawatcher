@@ -1697,6 +1697,16 @@
               <button id="btnLogout" type="button" class="danger small">Sign Out</button>
             </div>
           </div>
+          <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:10px;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:13px;font-weight:600;color:var(--text);">Dashboard Network Access <span id="dashboardNetBadge" class="pill" style="margin-left:6px;">Local only (127.0.0.1)</span></div>
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--text);font-size:12.5px;margin-top:4px;">
+                <input id="setDashboardLanAccess" type="checkbox" />
+                Allow LAN / VPN peers to access this dashboard (bind <code>0.0.0.0</code>)
+              </label>
+              <div class="status-meta" style="white-space:normal;margin-top:2px;">Stays local-only during initial setup. Enable to reach LlamaWatcher from other devices (e.g. Nord Meshnet, Tailscale, or home LAN). Applies immediately without stopping your running model.</div>
+            </div>
+          </div>
           <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
             <div style="min-width:0;flex:1;">
               <div style="font-size:13px;font-weight:600;color:var(--text);">App Version &amp; Updates <span id="settingsAppVersion" class="pill" style="margin-left:6px;">dev</span></div>
@@ -2581,6 +2591,13 @@ server:
               <button id="btnWizGenApiKey" type="button" class="small">Generate</button>
               <button id="btnWizCopyApiKey" type="button" class="small">Copy</button>
             </div>
+          </div>
+          <div class="form-field" style="margin-top:4px;border-top:1px solid rgba(255,255,255,0.06);padding-top:8px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--text);font-size:12.5px;">
+              <input id="wizDashboardLanAccess" type="checkbox" />
+              Also allow LAN / VPN peers to access this dashboard after setup (bind <code>0.0.0.0</code>)
+            </label>
+            <div class="status-meta" style="white-space:normal;">First-run setup stays safely on <code>127.0.0.1</code> and switches to <code>0.0.0.0</code> only after your admin password is saved.</div>
           </div>
         </div>
 
@@ -5381,9 +5398,56 @@ tasks:
       renderAllWorkspaceDirLists();
     }
 
+    async function loadDashboardNetworkState() {
+      try {
+        const net = await api('/api/settings/dashboard-network');
+        const lan = !!net.lan_access;
+        const port = net.port || 7860;
+        const chk = el('setDashboardLanAccess');
+        const badge = el('dashboardNetBadge');
+        if (chk) chk.checked = lan;
+        if (badge) {
+          if (lan) {
+            badge.textContent = `LAN / VPN (${net.host || '0.0.0.0'}:${port})`;
+            badge.className = 'pill warn';
+          } else {
+            badge.textContent = `Local only (${net.host || '127.0.0.1'}:${port})`;
+            badge.className = 'pill';
+          }
+        }
+        const wizChk = el('wizDashboardLanAccess');
+        if (wizChk && !wizFirstRunMode) wizChk.checked = lan;
+      } catch (_) {}
+    }
+
+    if (el('setDashboardLanAccess')) {
+      el('setDashboardLanAccess').onchange = async (ev) => {
+        const chk = ev.target;
+        const wantLan = !!chk.checked;
+        chk.disabled = true;
+        try {
+          const res = await api('/api/settings/dashboard-network', {
+            method: 'PUT',
+            body: JSON.stringify({ lan_access: wantLan }),
+          });
+          const port = res.port || 7860;
+          await loadDashboardNetworkState();
+          showToast(wantLan
+            ? `Dashboard now reachable on LAN / VPN (0.0.0.0:${port})`
+            : `Dashboard restricted to local only (127.0.0.1:${port})`);
+        } catch (e) {
+          chk.checked = !wantLan;
+          showToast(e.message, true);
+        } finally {
+          chk.disabled = false;
+        }
+      };
+    }
+
     async function loadSettings() {
       try {
         const data = await api('/api/settings');
+        loadDashboardNetworkState();
         const s = data.settings || {};
         state.defaultConfigId = s.default_config_id || '';
         state.autoStartDefault = !!s.auto_start_default;
@@ -7176,6 +7240,13 @@ tasks:
             });
             wizHasEngineApiKey = true;
             if (el('wizEngineApiKey')) el('wizEngineApiKey').value = '';
+          }
+
+          if (el('wizDashboardLanAccess')?.checked) {
+            await api('/api/settings/dashboard-network', {
+              method: 'PUT',
+              body: JSON.stringify({ lan_access: true }),
+            });
           }
 
           if (!state.dashboardBooted) {

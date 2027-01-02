@@ -194,6 +194,93 @@ func LoadAppConfig(configsDir string) (AppConfig, error) {
 	return cfg, nil
 }
 
+// SaveAppServerHost persists server.host in configs/_app.yaml while preserving
+// existing port, TLS paths, defaults, and YAML comments.
+func SaveAppServerHost(configsDir, host string) error {
+	host = strings.TrimSpace(host)
+	if strings.EqualFold(host, "localhost") {
+		host = "127.0.0.1"
+	}
+	if host != "127.0.0.1" && host != "0.0.0.0" && host != "::" && net.ParseIP(host) == nil {
+		return fmt.Errorf("invalid dashboard host %q (use 127.0.0.1, 0.0.0.0, ::, or an IP address)", host)
+	}
+	if err := os.MkdirAll(configsDir, 0o755); err != nil {
+		return fmt.Errorf("create configs dir %s: %w", configsDir, err)
+	}
+	appPath := filepath.Join(configsDir, "_app.yaml")
+	data, err := os.ReadFile(appPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			content := fmt.Sprintf("# Global application defaults for llamawatcher.\nserver:\n  host: %s\n  port: 7860\n", host)
+			if err := os.WriteFile(appPath, []byte(content), 0o644); err != nil {
+				return fmt.Errorf("write %s: %w", appPath, err)
+			}
+			_, err = LoadAppConfig(configsDir)
+			return err
+		}
+		return fmt.Errorf("read %s: %w", appPath, err)
+	}
+
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("parse %s: %w", appPath, err)
+	}
+	if doc.Kind == 0 {
+		doc.Kind = yaml.DocumentNode
+		doc.Content = []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return fmt.Errorf("unexpected YAML structure in %s", appPath)
+	}
+	root := doc.Content[0]
+	var serverNode *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "server" {
+			serverNode = root.Content[i+1]
+			break
+		}
+	}
+	if serverNode == nil {
+		serverNode = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		root.Content = append(root.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "server"},
+			serverNode,
+		)
+	}
+	if serverNode.Kind != yaml.MappingNode {
+		return fmt.Errorf("server section in %s must be a YAML mapping", appPath)
+	}
+	updatedHost := false
+	for i := 0; i+1 < len(serverNode.Content); i += 2 {
+		if serverNode.Content[i].Value == "host" {
+			serverNode.Content[i+1].Kind = yaml.ScalarNode
+			serverNode.Content[i+1].Tag = "!!str"
+			serverNode.Content[i+1].Value = host
+			updatedHost = true
+			break
+		}
+	}
+	if !updatedHost {
+		serverNode.Content = append(serverNode.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "host"},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: host},
+		)
+	}
+
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return fmt.Errorf("encode %s: %w", appPath, err)
+	}
+	_ = enc.Close()
+	if err := os.WriteFile(appPath, buf.Bytes(), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", appPath, err)
+	}
+	_, err = LoadAppConfig(configsDir)
+	return err
+}
+
 // MergeEngineRuntimeDirs merges persisted per-engine runtime directories into AppConfig.Defaults.
 func MergeEngineRuntimeDirs(app AppConfig, dirs map[string]string) AppConfig {
 	if len(dirs) == 0 && len(app.Defaults.EngineRuntimeDirs) == 0 {

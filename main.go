@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -178,24 +179,6 @@ func main() {
 		},
 	)
 
-	addr := net.JoinHostPort(appCfg.Server.Host, strconv.Itoa(appCfg.Server.Port))
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		log.Fatalf("listen %s: %v", addr, err)
-	}
-
-	if err := instance.Write(dataDir, instance.Info{
-		PID:       os.Getpid(),
-		URL:       dashboardURL,
-		Host:      appCfg.Server.Host,
-		Port:      appCfg.Server.Port,
-		TLS:       tlsEnabled,
-		BaseDir:   baseDir,
-		StartedAt: time.Now().UTC(),
-	}); err != nil {
-		log.Printf("write instance file: %v", err)
-	}
-
 	benchHistoryPath := filepath.Join(baseDir, "benchmarks", "history.jsonl")
 	suitesDir := userSettings.SuitesDir
 	_ = os.MkdirAll(suitesDir, 0o755)
@@ -275,11 +258,19 @@ func main() {
 		defer rp.Close()
 	}
 
-	srv := &http.Server{
-		Handler:           authMgr.Middleware(webSrv.Handler()),
-		ReadHeaderTimeout: 10 * time.Second,
-		TLSConfig:         serverTLSConfig,
+	dashHTTP := &dashboardHTTP{
+		port:       appCfg.Server.Port,
+		tlsEnabled: tlsEnabled,
+		tlsConfig:  serverTLSConfig,
+		handler:    authMgr.Middleware(webSrv.Handler()),
+		configsDir: configsDir,
+		dataDir:    dataDir,
+		baseDir:    baseDir,
 	}
+	if err := dashHTTP.Start(appCfg.Server.Host); err != nil {
+		log.Fatalf("listen %s:%d: %v", appCfg.Server.Host, appCfg.Server.Port, err)
+	}
+	webSrv.SetOnDashboardHostChanged(dashHTTP.Rebind)
 
 	launchConfigByID := func(id string) {
 		id = strings.TrimSpace(id)
@@ -309,20 +300,6 @@ func main() {
 		log.Printf("tray start %q: config not found in %s", id, dir)
 	}
 
-	go func() {
-		if tlsEnabled {
-			log.Printf("LlamaWatcher dashboard listening on %s (HTTPS/TLS enabled, configs: %s)", dashboardURL, configsDir)
-			if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Printf("https server error: %v", err)
-			}
-			return
-		}
-		log.Printf("LlamaWatcher dashboard listening on %s (configs: %s)", dashboardURL, configsDir)
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("http server error: %v", err)
-		}
-	}()
-
 	targetStartID := resolveStartupConfigID(*startFlag, userSettings, stateStore.Load())
 	if targetStartID != "" {
 		configs, err := config.LoadAllRunConfigsMulti(append([]string{configsDir}, userSettings.ExtraConfigsDirs...))
@@ -347,7 +324,7 @@ func main() {
 		mgr.Shutdown()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(ctx)
+		_ = dashHTTP.Shutdown(ctx)
 		_ = instance.Remove(dataDir)
 	}
 
@@ -417,6 +394,101 @@ func main() {
 
 func shouldOpenBrowserOnLaunch(autostart, noBrowser bool) bool {
 	return !autostart && !noBrowser
+}
+
+type dashboardHTTP struct {
+	mu         sync.Mutex
+	srv        *http.Server
+	host       string
+	port       int
+	tlsEnabled bool
+	tlsConfig  *tls.Config
+	handler    http.Handler
+	configsDir string
+	dataDir    string
+	baseDir    string
+}
+
+func (d *dashboardHTTP) Start(host string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.startLocked(host)
+}
+
+func (d *dashboardHTTP) startLocked(host string) error {
+	addr := net.JoinHostPort(host, strconv.Itoa(d.port))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{
+		Handler:           d.handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         d.tlsConfig,
+	}
+	d.srv = srv
+	d.host = host
+	url := buildDashboardURL(host, d.port, d.tlsEnabled)
+	if err := instance.Write(d.dataDir, instance.Info{
+		PID:       os.Getpid(),
+		URL:       url,
+		Host:      host,
+		Port:      d.port,
+		TLS:       d.tlsEnabled,
+		BaseDir:   d.baseDir,
+		StartedAt: time.Now().UTC(),
+	}); err != nil {
+		log.Printf("write instance file: %v", err)
+	}
+	go func() {
+		if d.tlsEnabled {
+			log.Printf("LlamaWatcher dashboard listening on %s (bind %s:%d, HTTPS/TLS enabled, configs: %s)", url, host, d.port, d.configsDir)
+			if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("https server error: %v", err)
+			}
+			return
+		}
+		log.Printf("LlamaWatcher dashboard listening on %s (bind %s:%d, configs: %s)", url, host, d.port, d.configsDir)
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("http server error: %v", err)
+		}
+	}()
+	return nil
+}
+
+func (d *dashboardHTTP) Rebind(newHost string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if newHost == d.host {
+		return nil
+	}
+	prevHost := d.host
+	if d.srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = d.srv.Shutdown(ctx)
+		cancel()
+		d.srv = nil
+	}
+	if err := d.startLocked(newHost); err != nil {
+		log.Printf("dashboard rebind %s -> %s failed: %v; restoring %s", prevHost, newHost, err, prevHost)
+		if rbErr := d.startLocked(prevHost); rbErr != nil {
+			log.Printf("dashboard rollback to %s failed: %v", prevHost, rbErr)
+		}
+		return err
+	}
+	log.Printf("dashboard listener rebound %s:%d -> %s:%d", prevHost, d.port, newHost, d.port)
+	return nil
+}
+
+func (d *dashboardHTTP) Shutdown(ctx context.Context) error {
+	d.mu.Lock()
+	srv := d.srv
+	d.srv = nil
+	d.mu.Unlock()
+	if srv == nil {
+		return nil
+	}
+	return srv.Shutdown(ctx)
 }
 
 func buildDashboardURL(host string, port int, tlsEnabled bool) string {

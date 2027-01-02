@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -79,9 +80,10 @@ type Server struct {
 	secretStore       *secrets.Store
 	routerProxy       *router.Proxy
 	powerMgr          *power.Manager
-	updater           UpdaterController
-	onSettingsChanged func()
-	gpuNamesFn        func() []string
+	updater                UpdaterController
+	onSettingsChanged      func()
+	onDashboardHostChanged func(newHost string) error
+	gpuNamesFn             func() []string
 }
 
 func NewServer(configsDir string, appCfg config.AppConfig, manager *runner.Manager, benchMgr *bench.Manager, settingsStore *settings.Store) *Server {
@@ -188,6 +190,13 @@ func (s *Server) SetUpdater(u UpdaterController) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.updater = u
+}
+
+// SetOnDashboardHostChanged registers a live listener rebind callback for dashboard network access toggles.
+func (s *Server) SetOnDashboardHostChanged(fn func(newHost string) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onDashboardHostChanged = fn
 }
 
 func (s *Server) appStateStore() *autostart.StateStore {
@@ -448,6 +457,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/recommendations/create-config", s.handleCreateRecommendedConfig)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
+	mux.HandleFunc("GET /api/settings/dashboard-network", s.handleGetDashboardNetwork)
+	mux.HandleFunc("PUT /api/settings/dashboard-network", s.handleUpdateDashboardNetwork)
 	mux.HandleFunc("POST /api/settings/open-folder", s.handleOpenFolder)
 	mux.HandleFunc("POST /api/settings/test-webhook", s.handleTestWebhook)
 	mux.HandleFunc("GET /api/crashes", s.handleListCrashes)
@@ -3253,4 +3264,91 @@ func (s *Server) handleUpdaterApply(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, u.Status())
+}
+
+func isWildcardHost(host string) bool {
+	h := strings.TrimSpace(host)
+	return h == "0.0.0.0" || h == "::"
+}
+
+func (s *Server) handleGetDashboardNetwork(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	host := strings.TrimSpace(s.appCfg.Server.Host)
+	port := s.appCfg.Server.Port
+	rebindSupported := s.onDashboardHostChanged != nil
+	s.mu.RUnlock()
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	if port <= 0 {
+		port = 7860
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"host":                  host,
+		"port":                  port,
+		"lan_access":            isWildcardHost(host),
+		"live_rebind_supported": rebindSupported,
+	})
+}
+
+func (s *Server) handleUpdateDashboardNetwork(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		LANAccess *bool  `json:"lan_access"`
+		Host      string `json:"host"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+	targetHost := strings.TrimSpace(body.Host)
+	if body.LANAccess != nil {
+		if *body.LANAccess {
+			targetHost = "0.0.0.0"
+		} else {
+			targetHost = "127.0.0.1"
+		}
+	}
+	if targetHost == "" {
+		writeError(w, http.StatusBadRequest, "missing lan_access or host")
+		return
+	}
+	if strings.EqualFold(targetHost, "localhost") {
+		targetHost = "127.0.0.1"
+	}
+	if err := config.SaveAppServerHost(s.currentConfigsDir(), targetHost); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "invalid dashboard host") {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.mu.Lock()
+	prevHost := strings.TrimSpace(s.appCfg.Server.Host)
+	if prevHost == "" {
+		prevHost = "127.0.0.1"
+	}
+	s.appCfg.Server.Host = targetHost
+	port := s.appCfg.Server.Port
+	if port <= 0 {
+		port = 7860
+	}
+	rebindFn := s.onDashboardHostChanged
+	s.mu.Unlock()
+
+	rebinding := prevHost != targetHost && rebindFn != nil
+	writeJSON(w, http.StatusOK, map[string]any{
+		"host":       targetHost,
+		"port":       port,
+		"lan_access": isWildcardHost(targetHost),
+		"rebinding":  rebinding,
+	})
+	if rebinding {
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			if err := rebindFn(targetHost); err != nil {
+				log.Printf("dashboard rebind to %s failed: %v", targetHost, err)
+			}
+		}()
+	}
 }
