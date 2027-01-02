@@ -214,3 +214,46 @@ func TestLoadAppConfigAndResolveTLS(t *testing.T) {
 		t.Fatal("expected error when only --tls-key is set")
 	}
 }
+
+func TestSaveAppServerHost(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. Creates _app.yaml from scratch when absent.
+	if err := SaveAppServerHost(dir, "0.0.0.0"); err != nil {
+		t.Fatalf("SaveAppServerHost(create 0.0.0.0): %v", err)
+	}
+	cfg, err := LoadAppConfig(dir)
+	if err != nil {
+		t.Fatalf("LoadAppConfig: %v", err)
+	}
+	if cfg.Server.Host != "0.0.0.0" || cfg.Server.Port != 7860 {
+		t.Fatalf("unexpected created _app.yaml server: %+v", cfg.Server)
+	}
+
+	// 2. Updates existing _app.yaml while preserving port, TLS fields, and defaults.
+	customYAML := "server:\n  host: 0.0.0.0\n  port: 8443\n  tls_cert: certs/a.crt\n  tls_key: certs/a.key\ndefaults:\n  log_lines: 2500\n"
+	if err := os.WriteFile(filepath.Join(dir, "_app.yaml"), []byte(customYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveAppServerHost(dir, "127.0.0.1"); err != nil {
+		t.Fatalf("SaveAppServerHost(update 127.0.0.1): %v", err)
+	}
+	cfg, err = LoadAppConfig(dir)
+	if err != nil {
+		t.Fatalf("LoadAppConfig after update: %v", err)
+	}
+	if cfg.Server.Host != "127.0.0.1" || cfg.Server.Port != 8443 || cfg.Server.TLSCert != "certs/a.crt" || cfg.Server.TLSKey != "certs/a.key" || cfg.Defaults.LogLines != 2500 {
+		t.Fatalf("expected existing fields preserved, got: %+v", cfg)
+	}
+
+	// 3. Normalizes localhost -> 127.0.0.1 and rejects invalid hosts.
+	if err := SaveAppServerHost(dir, "localhost"); err != nil {
+		t.Fatalf("SaveAppServerHost(localhost): %v", err)
+	}
+	if cfg, err = LoadAppConfig(dir); err != nil || cfg.Server.Host != "127.0.0.1" {
+		t.Fatalf("expected localhost normalized to 127.0.0.1, got %+v err=%v", cfg.Server, err)
+	}
+	if err := SaveAppServerHost(dir, "not a host!"); err == nil {
+		t.Fatal("expected error for invalid dashboard host")
+	}
+}

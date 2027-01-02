@@ -1981,3 +1981,86 @@ func TestUpdaterEndpointsAndUI(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardNetworkAccessEndpointAndUI(t *testing.T) {
+	srv, base, configsDir := newTestServer(t)
+	h := srv.Handler()
+
+	reboundCh := make(chan string, 2)
+	srv.SetOnDashboardHostChanged(func(newHost string) error {
+		reboundCh <- newHost
+		return nil
+	})
+
+	// 1. Defaults to local-only 127.0.0.1.
+	getRec := doJSONReq(t, h, http.MethodGet, "/api/settings/dashboard-network", nil)
+	if getRec.Code != http.StatusOK || !strings.Contains(getRec.Body.String(), `"lan_access":false`) || !strings.Contains(getRec.Body.String(), `"host":"127.0.0.1"`) {
+		t.Fatalf("GET /api/settings/dashboard-network = %d %s", getRec.Code, getRec.Body.String())
+	}
+
+	// 2. Enabling LAN access persists _app.yaml and triggers live rebind to 0.0.0.0.
+	putOn := doJSONReq(t, h, http.MethodPut, "/api/settings/dashboard-network", map[string]any{"lan_access": true})
+	if putOn.Code != http.StatusOK || !strings.Contains(putOn.Body.String(), `"lan_access":true`) || !strings.Contains(putOn.Body.String(), `"rebinding":true`) {
+		t.Fatalf("PUT lan_access=true = %d %s", putOn.Code, putOn.Body.String())
+	}
+	select {
+	case got := <-reboundCh:
+		if got != "0.0.0.0" {
+			t.Fatalf("rebind got %q, want 0.0.0.0", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for rebind to 0.0.0.0")
+	}
+	if appCfg, err := config.LoadAppConfig(configsDir); err != nil || appCfg.Server.Host != "0.0.0.0" {
+		t.Fatalf("expected persisted server.host=0.0.0.0, got %+v err=%v", appCfg.Server, err)
+	}
+
+	// 3. Disabling LAN access returns to 127.0.0.1.
+	putOff := doJSONReq(t, h, http.MethodPut, "/api/settings/dashboard-network", map[string]any{"lan_access": false})
+	if putOff.Code != http.StatusOK || !strings.Contains(putOff.Body.String(), `"lan_access":false`) {
+		t.Fatalf("PUT lan_access=false = %d %s", putOff.Code, putOff.Body.String())
+	}
+	select {
+	case got := <-reboundCh:
+		if got != "127.0.0.1" {
+			t.Fatalf("rebind got %q, want 127.0.0.1", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for rebind to 127.0.0.1")
+	}
+
+	// 4. Observer and runner tokens are blocked (403) from dashboard network settings.
+	authMgr, err := auth.NewManager(filepath.Join(base, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ah := authMgr.Middleware(h)
+	setupReq := httptest.NewRequest(http.MethodPost, "/api/auth/setup", strings.NewReader(`{"username":"admin","password":"StrongAdminPassword123"}`))
+	setupReq.RemoteAddr = "127.0.0.1:4100"
+	setupRec := httptest.NewRecorder()
+	ah.ServeHTTP(setupRec, setupReq)
+	if setupRec.Code != http.StatusOK {
+		t.Fatalf("setup = %d %s", setupRec.Code, setupRec.Body.String())
+	}
+	for _, role := range []auth.Role{auth.RoleObserver, auth.RoleRunner} {
+		tok, _, err := authMgr.CreateToken("tok-"+string(role), role, false, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPut, "/api/settings/dashboard-network", strings.NewReader(`{"lan_access":true}`))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		ah.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("role %s PUT /api/settings/dashboard-network = %d, want 403", role, rec.Code)
+		}
+	}
+
+	// 5. UI contains Settings toggle, badge, and Setup Wizard Step 1 checkbox.
+	idx := doJSONReq(t, h, http.MethodGet, "/", nil).Body.String()
+	for _, needle := range []string{"setDashboardLanAccess", "dashboardNetBadge", "wizDashboardLanAccess", "/api/settings/dashboard-network"} {
+		if !strings.Contains(idx, needle) {
+			t.Fatalf("expected %q in index.html", needle)
+		}
+	}
+}
