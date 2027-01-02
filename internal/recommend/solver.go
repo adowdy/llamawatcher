@@ -14,12 +14,14 @@ import (
 )
 
 const (
+	SlotAllRounder          = "all_rounder"
 	SlotIntelligence        = "intelligence"
 	SlotContext             = "context"
 	SlotSpeed               = "speed"
 	SlotSubagent            = "subagent"
 	SlotSharedPair          = "shared_pair"
 	SlotPair                = "pair"
+	VariantAllRounder       = "all_rounder"
 	VariantBaseline64K      = "baseline_64k"
 	VariantHighIntel32K     = "high_intelligence_32k"
 	VariantFloor32K         = "floor_32k"
@@ -156,6 +158,12 @@ func Solve(cat *Catalog, caps SystemCapabilities, opts SolveOptions) SolveRespon
 
 	usedModelIDs := map[string]bool{}
 	usedBaseModels := map[string]bool{}
+
+	// Slot 0: All-Rounder (Smartest big-context agentic profile with Vision + Concurrent 2 enabled out of the box).
+	// Does NOT reserve model IDs in usedModelIDs/usedBaseModels so Slots 1–5 retain their full baseline choices.
+	if allRounder, ok0 := pickBestAllRounder(candidatePool, caps, opts, port); ok0 {
+		resp.Recommendations = append(resp.Recommendations, allRounder)
+	}
 
 	// Slot 1: Best Intelligence (>=64K baseline, 32K floor on tight 8 GB cards) with decent token speed.
 	slot1, ok1 := pickBestForSlot(candidatePool, caps, opts, SlotIntelligence, BaselineMinContext, usedModelIDs, usedBaseModels)
@@ -457,6 +465,140 @@ func recommendedSubagentEffort(m CatalogModel) string {
 		return "none"
 	}
 	return "low"
+}
+
+func isVisionCapable(m CatalogModel) bool {
+	if m.MMProj != nil && strings.TrimSpace(m.MMProj.File) != "" {
+		return true
+	}
+	if m.Engine == config.EngineBasalt && m.HarnessArgs != nil {
+		if v, ok := m.HarnessArgs["vision"]; ok {
+			s := strings.ToLower(strings.TrimSpace(fmt.Sprint(v)))
+			if s != "" && s != "off" && s != "false" && s != "0" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func visionVRAMMiB(m CatalogModel) int {
+	if m.MMProj != nil && m.MMProj.VRAMMiB > 0 {
+		return m.MMProj.VRAMMiB
+	}
+	if isVisionCapable(m) {
+		return 960
+	}
+	return 0
+}
+
+func pickBestAllRounder(pool []CatalogModel, caps SystemCapabilities, opts SolveOptions, port int) (Recommendation, bool) {
+	usableVRAM := caps.Headroom.UsableVRAMMiB
+	if caps.UnifiedMemory && usableVRAM <= 0 {
+		usableVRAM = caps.Headroom.UsableRAMMiB
+	}
+	if usableVRAM < 8*1024 {
+		return Recommendation{}, false
+	}
+
+	visionOpts := opts
+	visionOpts.IncludeVision = true
+
+	type candEntry struct {
+		rec   Recommendation
+		score float64
+	}
+	var best *candEntry
+
+	// Prefer 2×128K (256K pool), falling back to 2×64K (128K) or 2×32K (64K) on tighter cards.
+	for _, totalCtx := range []int{262144, 131072, 65536} {
+		requireFast := totalCtx >= 131072
+		for pass := 0; pass < 2; pass++ {
+			enforceFast := requireFast && pass == 0
+			for _, m := range pool {
+				if !isVisionCapable(m) || m.TotalParamsB >= 80.0 {
+					continue
+				}
+				for _, q := range m.Quants {
+					cand, ok := evaluateCandidate(m, q, caps, visionOpts, totalCtx, totalCtx)
+					if !ok {
+						continue
+					}
+					if enforceFast && !isSubagentSpeedViable(m, cand) {
+						continue
+					}
+					if !cand.Memory.FitsInVRAM && !caps.UnifiedMemory {
+						// Allow MoE models that keep hot weights/KV inside VRAM and offload only
+						// cold embeddings/PLE to RAM when host RAM comfortably fits (e.g. llama.cpp Qwen4-35B-A3B).
+						usableRAM := caps.Headroom.UsableRAMMiB
+						if !cand.Memory.UsesRAMOffload || usableRAM <= 0 || cand.Memory.EstRAMMiB > usableRAM {
+							continue
+						}
+					}
+					if cand.Memory.TotalEstVRAMMiB > usableVRAM {
+						continue
+					}
+					sc := float64(m.IntelligenceTier)*1000.0 + engineSpeedBonus(m, caps) + quantHardwareAdjustment(m, q, caps)
+					if cand.Memory.FitsInVRAM {
+						sc += 100.0
+					}
+					if m.ActiveParamsB > 0 && m.ActiveParamsB <= 6.0 {
+						sc += 180.0
+					}
+					if cand.VerifiedBenchmark != nil {
+						sc += cand.VerifiedBenchmark.Intelligence*12.0 + math.Min(cand.VerifiedBenchmark.AvgGenTPS, 800.0)*0.45
+					}
+					if q.Q4SweetSpot {
+						sc += 120.0
+					}
+					if m.MMProj == nil || m.MMProj.Repo == q.Repo {
+						sc += 60.0
+					}
+					if best == nil || sc > best.score {
+						cp := cand
+						best = &candEntry{rec: cp, score: sc}
+					}
+				}
+			}
+			if best != nil || !requireFast {
+				break
+			}
+		}
+		if best != nil {
+			break
+		}
+	}
+	if best == nil {
+		return Recommendation{}, false
+	}
+
+	rec := best.rec
+	perSlot := rec.ContextSize / 2
+	subEffort := recommendedSubagentEffort(CatalogModel{ID: rec.ModelID})
+
+	rec.Slot = SlotAllRounder
+	rec.SlotTitle = fmt.Sprintf("Slot 0 · All-Rounder (Vision · Concurrent 2 · 2×%dK)", perSlot/1024)
+	rec.Variant = VariantAllRounder
+	rec.VariantLabel = fmt.Sprintf("All-Rounder · Vision + Concurrent 2 · 2×%dK", perSlot/1024)
+	rec.VariantIntent = fmt.Sprintf("Smartest big-context agentic profile with image ingestion (vision) and 2 concurrent %dK slots (%dK pool) ready out of the box — pair with harness delegation (recommended subagent reasoning_effort: %s).",
+		perSlot/1024, rec.ContextSize/1024, subEffort)
+	rec.Parallel = 2
+	rec.PerSlotContext = perSlot
+	rec.IncludeVision = true
+	rec.SubagentEffort = subEffort
+	rec.ShortContextAlternate = nil
+	rec.Parallel2Possible = false
+	rec.Parallel2Note = ""
+	rec.SuggestedConfigID = config.SlugifyID(fmt.Sprintf("allrounder-%s-%s-vision-2x%dk", rec.Engine, baseModelKey(rec.ModelID), perSlot/1024))
+	rec.SuggestedConfigName = fmt.Sprintf("All-Rounder: %s (Vision · 2×%dK)", shortModelLabel(rec.ModelName), perSlot/1024)
+	rec.Memory.Summary = fmt.Sprintf("Single-model %.1f / %.1f GiB usable VRAM (2×%dK = %dK pool, %s KV + %.1f GiB vision, %.1f GiB headroom)",
+		float64(rec.Memory.TotalEstVRAMMiB)/1024.0, float64(rec.Memory.UsableVRAMMiB)/1024.0,
+		perSlot/1024, rec.ContextSize/1024, rec.KVDtype, float64(rec.Memory.MMProjMiB)/1024.0, float64(rec.Memory.VRAMHeadroomMiB)/1024.0)
+	rec.FitRationale = fmt.Sprintf("All-Rounder Vision + Concurrent 2 (%s, 2×%dK = %dK pool + %.1f GiB vision): fits %.1f / %.1f GiB usable VRAM for agentic image ingestion and concurrent subtask delegation (subagent reasoning_effort: %s).",
+		rec.Engine, perSlot/1024, rec.ContextSize/1024, float64(rec.Memory.MMProjMiB)/1024.0,
+		float64(rec.Memory.TotalEstVRAMMiB)/1024.0, float64(rec.Memory.UsableVRAMMiB)/1024.0, subEffort)
+	rec.YAML = RenderSharedPairYAML(rec, caps, opts.RuntimeDir, port)
+	return rec, true
 }
 
 func pickBestSharedPair(pool []CatalogModel, caps SystemCapabilities, opts SolveOptions, slot1 Recommendation, port int) (Recommendation, bool) {
@@ -974,10 +1116,13 @@ func evaluateCandidate(m CatalogModel, q QuantOption, caps SystemCapabilities, o
 
 	mmprojMiB := 0
 	var activeMMProj *MMProjSpec
-	if opts.IncludeVision && m.MMProj != nil {
-		mmprojMiB = m.MMProj.VRAMMiB
-		cp := *m.MMProj
-		activeMMProj = &cp
+	includeVis := opts.IncludeVision && isVisionCapable(m)
+	if includeVis {
+		mmprojMiB = visionVRAMMiB(m)
+		if m.MMProj != nil {
+			cp := *m.MMProj
+			activeMMProj = &cp
+		}
 	}
 
 	// Candidate context ladder from massive (256K) down to floor (32K).
@@ -1035,6 +1180,10 @@ func evaluateCandidate(m CatalogModel, q QuantOption, caps SystemCapabilities, o
 				// Dense models with CPU-resident token embedding do O(1) lookups (not expert streaming);
 				// only MoE models spilling >=6 GiB of experts/PLE count as RAM offload.
 				usesOffload := m.Architecture == "moe" && m.SupportsRAMOffload && q.RAMWeightsMiB >= 6144 && !caps.UnifiedMemory
+				visTag := ""
+				if mmprojMiB > 0 {
+					visTag = ", +vision"
+				}
 				chosenMem = MemoryBreakdown{
 					GPUWeightsMiB:      weightsVRAM,
 					KVCacheMiB:         kvMiB,
@@ -1047,8 +1196,8 @@ func evaluateCandidate(m CatalogModel, q QuantOption, caps SystemCapabilities, o
 					UsableRAMMiB:       usableRAM,
 					FitsInVRAM:         !usesOffload,
 					UsesRAMOffload:     usesOffload,
-					Summary: fmt.Sprintf("Est. %.1f / %.1f GiB usable VRAM (%dK ctx, %s KV, %.1f GiB headroom)",
-						float64(totalVRAM)/1024.0, float64(usableVRAM)/1024.0, ctxTokens/1024, kvDtype, float64(headroom)/1024.0),
+					Summary: fmt.Sprintf("Est. %.1f / %.1f GiB usable VRAM (%dK ctx, %s KV%s, %.1f GiB headroom)",
+						float64(totalVRAM)/1024.0, float64(usableVRAM)/1024.0, ctxTokens/1024, kvDtype, visTag, float64(headroom)/1024.0),
 				}
 				break
 			}
@@ -1112,12 +1261,12 @@ func evaluateCandidate(m CatalogModel, q QuantOption, caps SystemCapabilities, o
 		ContextSize:         chosenCtx,
 		KVDtype:             chosenKV,
 		Parallel:            DefaultBaselineParallel,
-		IncludeVision:       opts.IncludeVision && activeMMProj != nil,
+		IncludeVision:       includeVis,
 		MMProj:              activeMMProj,
 		Memory:              chosenMem,
 		LocalModelPath:      localModelPath,
 		LocalMMProjPath:     localMMProjPath,
-		AlreadyDownloaded:   localModelPath != "",
+		AlreadyDownloaded:   localModelPath != "" && (!includeVis || activeMMProj == nil || m.Engine != config.EngineLlamaCpp || localMMProjPath != ""),
 		SuggestedConfigID:   cfgID,
 		SuggestedConfigName: cfgName,
 		FitRationale:        rationale,
@@ -1306,7 +1455,13 @@ func findLocalWeights(modelsDir string, extraModelsDirs []string, q QuantOption,
 	}
 
 	if mm != nil && mm.File != "" {
-		for _, cand := range []string{mm.File, filepath.Base(mm.File)} {
+		mmCands := make([]string, 0, 3)
+		if strings.TrimSpace(mm.Repo) != "" {
+			repoFolder := strings.ReplaceAll(mm.Repo, "/", "__")
+			mmCands = append(mmCands, filepath.ToSlash(filepath.Join(repoFolder, mm.File)))
+		}
+		mmCands = append(mmCands, mm.File, filepath.Base(mm.File))
+		for _, cand := range mmCands {
 			resolved := config.ResolveModelPath(app, cand)
 			if info, err := os.Stat(resolved); err == nil && !info.IsDir() {
 				mmprojPath = resolved
@@ -1449,7 +1604,11 @@ func RenderSharedPairYAML(rec Recommendation, caps SystemCapabilities, runtimeDi
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Auto-sized Concurrent 2 by LlamaWatcher for %s (%s)\n", caps.VRAMTierLabel, caps.Headroom.OSProfile)
+	if rec.Slot == SlotAllRounder {
+		fmt.Fprintf(&b, "# Auto-sized All-Rounder (Vision · Concurrent 2) by LlamaWatcher for %s (%s)\n", caps.VRAMTierLabel, caps.Headroom.OSProfile)
+	} else {
+		fmt.Fprintf(&b, "# Auto-sized Concurrent 2 by LlamaWatcher for %s (%s)\n", caps.VRAMTierLabel, caps.Headroom.OSProfile)
+	}
 	fmt.Fprintf(&b, "# %s\n", rec.FitRationale)
 	fmt.Fprintf(&b, "# Exposes a single direct OpenAI model on host:port with 2x%dK concurrent slots (%dK total pool).\n",
 		perSlotK, rec.ContextSize/1024)
@@ -1497,6 +1656,14 @@ func RenderSharedPairYAML(rec Recommendation, caps SystemCapabilities, runtimeDi
 		fmt.Fprintf(&b, "model: %s\n", yamlScalar(rec.Quant.StrataFamily))
 	} else if modelVal != "" {
 		fmt.Fprintf(&b, "model: %s\n", yamlScalar(modelVal))
+	}
+	if rec.IncludeVision && rec.MMProj != nil && rec.Engine == config.EngineLlamaCpp {
+		mmVal := rec.LocalMMProjPath
+		if mmVal == "" {
+			repoFolder := strings.ReplaceAll(rec.MMProj.Repo, "/", "__")
+			mmVal = filepath.ToSlash(filepath.Join(repoFolder, rec.MMProj.File))
+		}
+		fmt.Fprintf(&b, "mmproj: %s\n", yamlScalar(mmVal))
 	}
 
 	recForArgs := rec

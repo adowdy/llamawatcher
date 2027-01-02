@@ -33,8 +33,12 @@ func TestEmbeddedCatalogValidAndEveryPresetSolvesCleanly(t *testing.T) {
 				t.Fatalf("preset=%s engine=%s returned 0 recommendations", preset.ID, eng)
 			}
 			for _, rec := range res.Recommendations {
-				if rec.Parallel != 1 {
-					t.Fatalf("preset=%s engine=%s model=%s parallel=%d, want 1", preset.ID, eng, rec.ModelID, rec.Parallel)
+				wantPar := 1
+				if rec.Slot == SlotAllRounder || rec.Slot == SlotSharedPair {
+					wantPar = 2
+				}
+				if rec.Parallel != wantPar {
+					t.Fatalf("preset=%s engine=%s slot=%s model=%s parallel=%d, want %d", preset.ID, eng, rec.Slot, rec.ModelID, rec.Parallel, wantPar)
 				}
 				if rec.Memory.TotalEstVRAMMiB > rec.Memory.UsableVRAMMiB {
 					t.Fatalf("preset=%s engine=%s model=%s over budget: est=%d > usable=%d",
@@ -99,7 +103,7 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	if len(res5090.Recommendations) < 4 {
 		t.Fatalf("5090 expected >=4 slots (Slots 1, 2, 4 + Slot 5 Concurrent 2), got %d", len(res5090.Recommendations))
 	}
-	var sub5090, shared5090 *Recommendation
+	var allRounder5090, slot1_5090, slot2_5090, sub5090, shared5090 *Recommendation
 	for i := range res5090.Recommendations {
 		r := &res5090.Recommendations[i]
 		if r.Slot == SlotPair {
@@ -111,16 +115,31 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 		if strings.Contains(r.ModelID, "flash-next") {
 			t.Fatalf("32/32 RTX 5090 must not recommend RAM-thrashing 120B flash-next")
 		}
-		if r.Slot == SlotSubagent {
+		switch r.Slot {
+		case SlotAllRounder:
+			allRounder5090 = r
+		case SlotIntelligence:
+			slot1_5090 = r
+		case SlotContext:
+			slot2_5090 = r
+		case SlotSubagent:
 			sub5090 = r
-		}
-		if r.Slot == SlotSharedPair {
+		case SlotSharedPair:
 			shared5090 = r
 		}
 	}
-	if res5090.Recommendations[0].ModelID != "basalt-muse-glimmer-1.5-30b" || res5090.Recommendations[1].ModelID != "basalt-qwen4-35b-a3b" {
-		t.Fatalf("5090 slots = [%s, %s], want [basalt-muse-glimmer-1.5-30b, basalt-qwen4-35b-a3b]",
-			res5090.Recommendations[0].ModelID, res5090.Recommendations[1].ModelID)
+	if res5090.Recommendations[0].Slot != SlotAllRounder || allRounder5090 == nil {
+		t.Fatalf("5090 expected Slot 0 All-Rounder first, got slot=%q", res5090.Recommendations[0].Slot)
+	}
+	if allRounder5090.ModelID != "basalt-qwen4-35b-a3b" || allRounder5090.Parallel != 2 || allRounder5090.ContextSize != 262144 || !allRounder5090.IncludeVision || allRounder5090.Memory.MMProjMiB <= 0 {
+		t.Fatalf("5090 Slot 0 All-Rounder unexpected: %+v", allRounder5090)
+	}
+	arRC, arErr := config.ParseRunConfigYAML(allRounder5090.YAML, allRounder5090.SuggestedConfigID)
+	if arErr != nil || arRC.Args["max-running"] != 2 || arRC.Args["kv-pool"] != 262144 || arRC.Args["prompt-cache"] != 2 || arRC.Args["vision"] != "dynamic" {
+		t.Fatalf("5090 Slot 0 All-Rounder YAML invalid or missing flags: err=%v args=%+v\n%s", arErr, arRC.Args, allRounder5090.YAML)
+	}
+	if slot1_5090 == nil || slot2_5090 == nil || slot1_5090.ModelID != "basalt-muse-glimmer-1.5-30b" || slot2_5090.ModelID != "basalt-qwen4-35b-a3b" {
+		t.Fatalf("5090 slots 1/2 = [%v, %v], want [basalt-muse-glimmer-1.5-30b, basalt-qwen4-35b-a3b]", slot1_5090, slot2_5090)
 	}
 	if sub5090 == nil || sub5090.ContextSize != FloorMinContext || sub5090.ModelID != "basalt-qwen4-35b-a3b" {
 		t.Fatalf("5090 Slot 4 expected full-GPU Basalt Qwen4-35B 32K subagent, got %+v", sub5090)
@@ -153,17 +172,20 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	if len(res24x64.Recommendations) < 3 {
 		t.Fatalf("24GB+64RAM expected >=3 slots, got %d", len(res24x64.Recommendations))
 	}
-	if res24x64.Recommendations[0].ModelID != "strata-qwen38-flash-next" || res24x64.Recommendations[0].EstimatedNote == "" {
-		t.Fatalf("24/64 Slot 1 expected hypothetical strata-qwen38-flash-next with EstimatedNote, got %+v", res24x64.Recommendations[0])
-	}
-	var sub24x64 *Recommendation
+	var slot1_24x64, sub24x64 *Recommendation
 	for i := range res24x64.Recommendations {
 		if res24x64.Recommendations[i].Slot == SlotPair {
 			t.Fatalf("24/64 must NOT emit removed SlotPair recommendation, got %+v", res24x64.Recommendations[i])
 		}
+		if res24x64.Recommendations[i].Slot == SlotIntelligence {
+			slot1_24x64 = &res24x64.Recommendations[i]
+		}
 		if res24x64.Recommendations[i].Slot == SlotSubagent {
 			sub24x64 = &res24x64.Recommendations[i]
 		}
+	}
+	if slot1_24x64 == nil || slot1_24x64.ModelID != "strata-qwen38-flash-next" || slot1_24x64.EstimatedNote == "" {
+		t.Fatalf("24/64 Slot 1 expected hypothetical strata-qwen38-flash-next with EstimatedNote, got %+v", slot1_24x64)
 	}
 	if sub24x64 == nil || sub24x64.ContextSize != FloorMinContext || sub24x64.ModelID != "strata-qwen4-35b-a3b" {
 		t.Fatalf("24/64 Slot 4 expected full-GPU Strata Qwen4 32K subagent, got %+v", sub24x64)
@@ -172,8 +194,10 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	// Verify 8 GB tight Slot 1 does NOT falsely suggest parallel: 2.
 	caps8Tight := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: "win-8gb-16ram"})
 	res8Tight := Solve(cat, caps8Tight, SolveOptions{})
-	if len(res8Tight.Recommendations) > 0 && res8Tight.Recommendations[0].Parallel2Possible {
-		t.Fatalf("8 GB tight Slot 1 should not claim Parallel2Possible, got note=%q", res8Tight.Recommendations[0].Parallel2Note)
+	for _, r := range res8Tight.Recommendations {
+		if r.Slot == SlotIntelligence && r.Parallel2Possible {
+			t.Fatalf("8 GB tight Slot 1 should not claim Parallel2Possible, got note=%q", r.Parallel2Note)
+		}
 	}
 
 	// 3. 16 GB VRAM + 64 GB RAM unlocks hypothetical Strata Qwen3.8-Flash-Next IQ2_XS in Slot 1 + Strata Qwen4 in Slots 2/4!
@@ -182,8 +206,14 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	if len(res16x64.Recommendations) < 3 {
 		t.Fatalf("16GB+64RAM expected >=3 slots, got %d", len(res16x64.Recommendations))
 	}
-	if res16x64.Recommendations[0].ModelID != "strata-qwen38-flash-next" || res16x64.Recommendations[0].Quant.ID != "IQ2_XS" {
-		t.Fatalf("expected hypothetical Strata Qwen3.8-Flash-Next IQ2_XS in Slot 1 on 16GB+64RAM, got %+v", res16x64.Recommendations[0])
+	var slot1_16x64 *Recommendation
+	for i := range res16x64.Recommendations {
+		if res16x64.Recommendations[i].Slot == SlotIntelligence {
+			slot1_16x64 = &res16x64.Recommendations[i]
+		}
+	}
+	if slot1_16x64 == nil || slot1_16x64.ModelID != "strata-qwen38-flash-next" || slot1_16x64.Quant.ID != "IQ2_XS" {
+		t.Fatalf("expected hypothetical Strata Qwen3.8-Flash-Next IQ2_XS in Slot 1 on 16GB+64RAM, got %+v", slot1_16x64)
 	}
 
 	// 4. 128 GB DGX Spark puts DeepSeek-V4.1-Flash frontier pick in Slot 1 + Qwen4-35B-A3B Ultra 256K in Slot 2!
@@ -233,7 +263,7 @@ func TestFlagshipPicksAndShortContextAlternateBehavior(t *testing.T) {
 	}
 	seenBase := map[string]bool{}
 	for _, r := range res5080.Recommendations {
-		if r.Slot == SlotSubagent || r.Slot == SlotSharedPair || r.Slot == SlotPair {
+		if r.Slot == SlotAllRounder || r.Slot == SlotSubagent || r.Slot == SlotSharedPair || r.Slot == SlotPair {
 			continue
 		}
 		bk := baseModelKey(r.ModelID)
@@ -380,6 +410,68 @@ func TestRecommendedYAMLCommentedConcurrencyAndAPIKey(t *testing.T) {
 	}
 	if _, err := config.ParseRunConfigYAML(pairYAML, "pair-consistency-test"); err != nil {
 		t.Fatalf("RenderPairYAML output failed to parse: %v\n%s", err, pairYAML)
+	}
+}
+
+func TestSlot0AllRounderVisionLlamaCppAndTiers(t *testing.T) {
+	cat, err := LoadEmbeddedCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tmp := t.TempDir()
+	ggufPath := filepath.Join(tmp, "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf")
+	mmprojPath := filepath.Join(tmp, "mmproj-BF16.gguf")
+	if err := os.WriteFile(ggufPath, []byte("gguf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mmprojPath, []byte("mmproj"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	caps5090 := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: "win-32gb-5090"})
+	res := Solve(cat, caps5090, SolveOptions{
+		Engine:    config.EngineLlamaCpp,
+		ModelsDir: tmp,
+	})
+	if len(res.Recommendations) == 0 || res.Recommendations[0].Slot != SlotAllRounder {
+		t.Fatalf("expected Slot 0 All-Rounder for llama.cpp on 5090, got %+v", res.Recommendations)
+	}
+	ar := res.Recommendations[0]
+	if ar.ModelID != "llamacpp-qwen4-35b-a3b" || ar.Parallel != 2 || ar.ContextSize != 262144 || !ar.IncludeVision || ar.Memory.MMProjMiB != 960 {
+		t.Fatalf("unexpected llama.cpp 5090 All-Rounder: %+v", ar)
+	}
+	if !ar.AlreadyDownloaded || ar.LocalMMProjPath != mmprojPath {
+		t.Fatalf("expected AlreadyDownloaded=true and LocalMMProjPath=%q, got downloaded=%v mmproj=%q", mmprojPath, ar.AlreadyDownloaded, ar.LocalMMProjPath)
+	}
+	rc, err := config.ParseRunConfigYAML(ar.YAML, ar.SuggestedConfigID)
+	if err != nil {
+		t.Fatalf("ParseRunConfigYAML(All-Rounder): %v\n%s", err, ar.YAML)
+	}
+	if rc.MMProj != mmprojPath || rc.Args["parallel"] != 2 || rc.Args["ctx-size"] != 262144 {
+		t.Fatalf("unexpected All-Rounder parsed config: mmproj=%q args=%+v", rc.MMProj, rc.Args)
+	}
+
+	// Missing mmproj-BF16.gguf must mark AlreadyDownloaded=false even when the GGUF exists.
+	if err := os.Remove(mmprojPath); err != nil {
+		t.Fatal(err)
+	}
+	resNoMM := Solve(cat, caps5090, SolveOptions{Engine: config.EngineLlamaCpp, ModelsDir: tmp})
+	if resNoMM.Recommendations[0].AlreadyDownloaded {
+		t.Fatalf("expected AlreadyDownloaded=false when mmproj-BF16.gguf is missing")
+	}
+
+	// Tighter tiers (16 GB / 12 GB) must still produce a valid in-budget Slot 0 All-Rounder.
+	for _, presetID := range []string{"win-16gb-32ram", "win-12gb-32ram"} {
+		caps := ApplyOverride(SystemCapabilities{}, HardwareOverride{Preset: presetID})
+		r := Solve(cat, caps, SolveOptions{})
+		if len(r.Recommendations) == 0 || r.Recommendations[0].Slot != SlotAllRounder {
+			t.Fatalf("preset %s missing Slot 0 All-Rounder", presetID)
+		}
+		a := r.Recommendations[0]
+		if a.Memory.TotalEstVRAMMiB > a.Memory.UsableVRAMMiB || a.Parallel != 2 || !a.IncludeVision {
+			t.Fatalf("preset %s invalid All-Rounder: %+v", presetID, a)
+		}
 	}
 }
 

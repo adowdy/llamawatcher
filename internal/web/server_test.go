@@ -1169,6 +1169,7 @@ func TestRecommendationsEndpointAndCreateConfig(t *testing.T) {
 		"model_id":            "basalt-qwen4-35b-a3b",
 		"quant_id":            "NVFP4",
 		"engine":              "basalt",
+		"variant":             "baseline_64k",
 		"preset":              "win-32gb-5090",
 		"download_if_missing": false,
 	}
@@ -2076,5 +2077,89 @@ func TestDashboardNetworkAccessEndpointAndUI(t *testing.T) {
 	if crashesBodyIdx < 0 || crashListIdx < crashesBodyIdx || (settingsIdx > 0 && crashListIdx > settingsIdx) {
 		t.Fatalf("expected crashHistoryList inside crashesBody sibling tab before viewSettings (crashesBody=%d crashList=%d viewSettings=%d)",
 			crashesBodyIdx, crashListIdx, settingsIdx)
+	}
+}
+
+func TestCreateAllRounderVisionConfigAndUI(t *testing.T) {
+	srv, base, _ := newTestServer(t)
+	h := srv.Handler()
+
+	// Stage local Qwen4 GGUF + mmproj-BF16.gguf in a temp models dir.
+	modelsDir := filepath.Join(base, "models")
+	if err := os.MkdirAll(modelsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ggufPath := filepath.Join(modelsDir, "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf")
+	mmprojPath := filepath.Join(modelsDir, "mmproj-BF16.gguf")
+	if err := os.WriteFile(ggufPath, []byte("gguf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mmprojPath, []byte("mmproj"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv.settingsStore.Update(func(st *settings.Settings) {
+		st.ModelsDir = modelsDir
+	})
+
+	// 1. Create llama.cpp All-Rounder (Vision + Concurrent 2 + 256K) with local mmproj detected.
+	lcRec := doJSONReq(t, h, http.MethodPost, "/api/recommendations/create-config", map[string]any{
+		"model_id":            "llamacpp-qwen4-35b-a3b",
+		"quant_id":            "UD-Q4_K_XL",
+		"engine":              "llama.cpp",
+		"variant":             "all_rounder",
+		"preset":              "win-32gb-5090",
+		"download_if_missing": true,
+	})
+	if lcRec.Code != http.StatusCreated {
+		t.Fatalf("create llama.cpp all_rounder = %d %s", lcRec.Code, lcRec.Body.String())
+	}
+	var lcOut struct {
+		Config      config.RunConfig `json:"config"`
+		DownloadJob any              `json:"download_job"`
+	}
+	if err := json.Unmarshal(lcRec.Body.Bytes(), &lcOut); err != nil {
+		t.Fatalf("decode llama.cpp all_rounder: %v", err)
+	}
+	if lcOut.DownloadJob != nil {
+		t.Fatalf("expected no download job when both GGUF and mmproj exist locally, got %+v", lcOut.DownloadJob)
+	}
+	if lcOut.Config.MMProj != mmprojPath || lcOut.Config.Args["parallel"] != float64(2) && lcOut.Config.Args["parallel"] != 2 {
+		t.Fatalf("expected mmproj=%q and parallel=2, got mmproj=%q args=%+v", mmprojPath, lcOut.Config.MMProj, lcOut.Config.Args)
+	}
+
+	// 2. Create unified Basalt All-Rounder (Vision + Concurrent 2 + 256K).
+	bsRec := doJSONReq(t, h, http.MethodPost, "/api/recommendations/create-config", map[string]any{
+		"model_id":            "basalt-qwen4-35b-a3b",
+		"quant_id":            "NVFP4",
+		"engine":              "basalt",
+		"variant":             "all_rounder",
+		"preset":              "win-32gb-5090",
+		"download_if_missing": false,
+	})
+	if bsRec.Code != http.StatusCreated {
+		t.Fatalf("create basalt all_rounder = %d %s", bsRec.Code, bsRec.Body.String())
+	}
+	var bsOut struct {
+		Config config.RunConfig `json:"config"`
+	}
+	if err := json.Unmarshal(bsRec.Body.Bytes(), &bsOut); err != nil {
+		t.Fatalf("decode basalt all_rounder: %v", err)
+	}
+	if bsOut.Config.Args["vision"] != "dynamic" || bsOut.Config.Args["max-running"] != float64(2) && bsOut.Config.Args["max-running"] != 2 {
+		t.Fatalf("expected basalt dynamic vision and max-running=2, got args=%+v", bsOut.Config.Args)
+	}
+
+	// 3. UI hides +Vision toggle, renders All-Rounder button, and always switches to Run Config tab after creating.
+	idx := doJSONReq(t, h, http.MethodGet, "/", nil).Body.String()
+	if !strings.Contains(idx, "Create All-Rounder Config") {
+		t.Fatal("expected 'Create All-Rounder Config' in index.html")
+	}
+	visPos := strings.Index(idx, `id="recVisionToggle"`)
+	if visPos < 0 || !strings.Contains(idx[max(0, visPos-200):visPos], "display:none;") {
+		t.Fatal("expected recVisionToggle label hidden with display:none;")
+	}
+	wirePos := strings.Index(idx, "function wireRecCreateButtons")
+	if wirePos < 0 || !strings.Contains(idx[wirePos:min(len(idx), wirePos+1100)], "switchTab('config');") {
+		t.Fatal("expected wireRecCreateButtons to call switchTab('config') unconditionally")
 	}
 }

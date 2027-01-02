@@ -2040,7 +2040,7 @@
               <div class="pane-top">
                 <div>
                   <div class="pane-title">Recommended for Your PC</div>
-                  <div class="status-meta" style="white-space:normal;">Engine-agnostic slots sized to your largest GPU: <strong>Best Intelligence</strong> (≥64K), <strong>High Context</strong> (128K+), <strong>Max Speed</strong>, <strong>Best Subagent</strong> (32K), and <strong>Concurrent 2</strong> (2×128K+)</div>
+                  <div class="status-meta" style="white-space:normal;">Engine-agnostic slots sized to your largest GPU: <strong>All-Rounder</strong> (Vision · Concurrent 2 · 2×128K), <strong>Best Intelligence</strong> (≥64K), <strong>High Context</strong> (128K+), <strong>Max Speed</strong>, <strong>Best Subagent</strong> (32K), and <strong>Concurrent 2</strong> (2×128K+)</div>
                 </div>
                 <div class="pane-actions">
                   <button id="btnRefreshRecs" type="button" class="small">Refresh</button>
@@ -2055,7 +2055,7 @@
                 <select id="recPresetSelect" class="ui-select" style="flex:1 1 220px;padding:5px 8px;font-size:12px;" title="Simulate another hardware profile">
                   <option value="">Detected Hardware</option>
                 </select>
-                <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;" title="Reserve VRAM for multimodal vision sidecar (mmproj / dynamic vision)">
+                <label style="display:none;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;" title="Reserve VRAM for multimodal vision sidecar (mmproj / dynamic vision)">
                   <input id="recVisionToggle" type="checkbox" />
                   <span>+ Vision</span>
                 </label>
@@ -4260,7 +4260,7 @@ server:
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
             <div style="min-width:0;flex:1;">
               <div><strong>Hardware-sized pick (${escapeHtml(gpuLabel)}):</strong> ${escapeHtml(top.model_name)} ${renderEngineBadge(top.engine, true)} <span class="pill">${escapeHtml(top.quant.id)}</span> <span class="pill">${Math.round(top.context_size / 1024)}K</span> ${verifiedPill}</div>
-              <div class="status-meta" style="margin-top:2px;white-space:normal;">${escapeHtml(top.memory.summary)} · <code>1 slot</code>${top.already_downloaded ? ' · local weights ready ✓' : ''}</div>
+              <div class="status-meta" style="margin-top:2px;white-space:normal;">${escapeHtml(top.memory.summary)} · <code>${(top.parallel || 1) >= 2 ? `Concurrent ${top.parallel}` : '1 slot'}${top.include_vision ? ' · Vision' : ''}</code>${top.already_downloaded ? ' · local weights ready ✓' : ''}</div>
             </div>
             <button id="btnUseNewCfgRec" type="button" class="small primary">${top.already_downloaded ? 'Create Hardware-Sized Config' : 'Download &amp; Create'}</button>
           </div>
@@ -4283,6 +4283,7 @@ server:
               el('newConfigModal').classList.remove('open');
               await loadConfigs(false);
               selectConfig(out.config.id);
+              switchTab('config');
               if (out.download_job) {
                 loadModelsState();
                 showToast(`Created ${out.config.file_name} and started weight download`);
@@ -6432,7 +6433,7 @@ tasks:
       const mem = cur.memory || {};
       const pct = mem.usable_vram_mib > 0 ? Math.min(100, Math.round((mem.total_est_vram_mib / mem.usable_vram_mib) * 100)) : 0;
       const tightCls = pct >= 92 ? ' tight' : '';
-      const slotLabel = cur.slot_title || (cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot === 'subagent' ? 'Slot 4 · Best Subagent (32K)' : cur.slot === 'shared_pair' ? 'Slot 5 · Concurrent 2' : cur.slot);
+      const slotLabel = cur.slot_title || (cur.slot === 'all_rounder' ? 'Slot 0 · All-Rounder (Vision · Concurrent 2)' : cur.slot === 'intelligence' ? 'Slot 1 · Best Intelligence' : cur.slot === 'context' ? 'Slot 2 · High Context' : cur.slot === 'speed' ? 'Slot 3 · Max Speed' : cur.slot === 'subagent' ? 'Slot 4 · Best Subagent (32K)' : cur.slot === 'shared_pair' ? 'Slot 5 · Concurrent 2' : cur.slot);
       const vb = cur.verified_benchmark;
       let verifiedHtml = '';
       if (vb && vb.avg_gen_tps > 0) {
@@ -6464,6 +6465,7 @@ tasks:
         `;
       }
       const pairComp = cur.pair_companion || null;
+      const isAllRounder = cur.slot === 'all_rounder';
       const isSharedPair = cur.slot === 'shared_pair';
       const plannerLocal = pairComp ? !!cur.local_model_path : !!cur.already_downloaded;
       const subLocal = pairComp ? !!pairComp.already_downloaded : true;
@@ -6476,6 +6478,10 @@ tasks:
         ? (cur.already_downloaded
             ? 'Create Pair Config'
             : (missingPairBytes > 0 ? `Download Missing (${formatBytes(missingPairBytes)}) & Create Pair` : 'Create Pair Config'))
+        : isAllRounder
+          ? (cur.already_downloaded
+              ? 'Create All-Rounder Config'
+              : `Download (${formatBytes(cur.quant?.total_size_bytes || 0)}) & Create All-Rounder`)
         : isSharedPair
           ? (cur.already_downloaded
               ? 'Create Concurrent 2 Config'
@@ -6485,7 +6491,7 @@ tasks:
               : (cur.engine === 'strata' && cur.quant?.strata_family ? 'Create Config (Strata Auto-Pack)' : `Download (${formatBytes(cur.quant?.total_size_bytes || 0)}) & Create Config`));
       const inLibraryTip = pairComp
         ? `Planner: ${cur.local_model_path || ''}\nSubagent: ${pairComp.local_model_path || ''}`
-        : `Found in library: ${cur.local_model_path || ''}`;
+        : `Found in library: ${cur.local_model_path || ''}${cur.local_mmproj_path ? `\nVision mmproj: ${cur.local_mmproj_path}` : ''}`;
       const actionClusterHtml = cur.already_downloaded
         ? `<div class="asset-actions"><span class="in-library-pill" title="${escapeHtml(inLibraryTip)}">✓ In Library</span><button type="button" class="small primary" data-rec-create data-model-id="${escapeHtml(cur.model_id)}" data-quant-id="${escapeHtml(cur.quant?.id || '')}" data-engine="${escapeHtml(cur.engine)}" data-variant="${escapeHtml(cur.variant)}" data-already="1">${btnText}</button></div>`
         : `<button type="button" class="small primary" data-rec-create data-model-id="${escapeHtml(cur.model_id)}" data-quant-id="${escapeHtml(cur.quant?.id || '')}" data-engine="${escapeHtml(cur.engine)}" data-variant="${escapeHtml(cur.variant)}" data-already="0">${btnText}</button>`;
@@ -6493,7 +6499,10 @@ tasks:
       const subagentBadge = cur.slot === 'subagent'
         ? `<span class="pill" style="color:#c4b5fd;border-color:rgba(167,139,250,0.45);background:rgba(46,16,101,0.32);">Cloud-Paired · Full GPU 32K</span>`
         : '';
-      const sharedPairBadge = isSharedPair
+      const visionBadge = (isAllRounder || cur.include_vision)
+        ? `<span class="pill" style="color:#f0abfc;border-color:rgba(217,70,239,0.45);background:rgba(112,26,117,0.30);" title="Vision / image ingestion enabled in VRAM budget${cur.mmproj?.file ? ' (' + escapeHtml(cur.mmproj.file) + ')' : ''}">👁 Vision</span>`
+        : '';
+      const sharedPairBadge = (isAllRounder || isSharedPair)
         ? `<span class="pill concurrent">Concurrent 2 · 2×${Math.round((cur.per_slot_context || (cur.context_size / 2)) / 1024)}K</span>`
         : '';
       const pairBadge = pairComp
@@ -6539,9 +6548,10 @@ tasks:
               <strong style="font-size:13.5px;">${escapeHtml(pairComp ? cur.suggested_config_name : cur.model_name)}</strong>
               ${renderEngineBadge(cur.engine, true)}
               ${pairComp && pairComp.engine !== cur.engine ? renderEngineBadge(pairComp.engine, true) : ''}
-              ${!pairComp ? `<span class="pill">${escapeHtml(cur.quant?.id || '')}</span><span class="pill">${Math.round((cur.context_size || 0) / 1024)}K ctx</span><span class="pill">kv:${escapeHtml(cur.kv_dtype || '')}</span>${isSharedPair ? '' : ((cur.parallel || 1) >= 2 ? `<span class="pill concurrent">Concurrent ${cur.parallel}</span>` : '<span class="pill">1 slot</span>')}` : ''}
+              ${!pairComp ? `<span class="pill">${escapeHtml(cur.quant?.id || '')}</span><span class="pill">${Math.round((cur.context_size || 0) / 1024)}K ctx</span><span class="pill">kv:${escapeHtml(cur.kv_dtype || '')}</span>${(isAllRounder || isSharedPair) ? '' : ((cur.parallel || 1) >= 2 ? `<span class="pill concurrent">Concurrent ${cur.parallel}</span>` : '<span class="pill">1 slot</span>')}` : ''}
               ${offloadBadge}
               ${subagentBadge}
+              ${visionBadge}
               ${sharedPairBadge}
               ${pairBadge}
               ${p2Badge}
@@ -6586,6 +6596,7 @@ tasks:
             });
             await loadConfigs(false);
             selectConfig(out.config.id);
+            switchTab('config');
             if (out.download_job) {
               loadModelsState();
               showToast(`Created ${out.config.file_name} and started model download`);
@@ -6595,7 +6606,6 @@ tasks:
             if (opts?.closeWizard) {
               el('onboardingModal')?.classList.remove('open');
               try { await api('/api/onboarding/complete', { method: 'POST' }); } catch (_) {}
-              switchTab('config');
             }
           } catch (e) {
             showToast(e.message, true);
