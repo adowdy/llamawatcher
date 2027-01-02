@@ -756,10 +756,21 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 	})
 
 	findChosen := func(solveRes recommend.SolveResponse) *recommend.Recommendation {
+		wantAllRounder := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantAllRounder)
 		wantAlt := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantHighIntel32K)
 		wantSubagent := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantSubagent32K)
 		wantSharedPair := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantSharedPair)
 		wantPair := strings.EqualFold(strings.TrimSpace(body.Variant), recommend.VariantPair)
+		if wantAllRounder {
+			for i := range solveRes.Recommendations {
+				rec := &solveRes.Recommendations[i]
+				if rec.Slot == recommend.SlotAllRounder && rec.ModelID == body.ModelID &&
+					(body.QuantID == "" || strings.EqualFold(rec.Quant.ID, body.QuantID)) {
+					return rec
+				}
+			}
+			return nil
+		}
 		if wantSharedPair {
 			for i := range solveRes.Recommendations {
 				rec := &solveRes.Recommendations[i]
@@ -792,6 +803,9 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 		}
 		for i := range solveRes.Recommendations {
 			rec := &solveRes.Recommendations[i]
+			if rec.Slot == recommend.SlotAllRounder || rec.Slot == recommend.SlotSharedPair || rec.Slot == recommend.SlotPair {
+				continue
+			}
 			if wantAlt && rec.ShortContextAlternate != nil && rec.ShortContextAlternate.ModelID == body.ModelID {
 				if body.QuantID == "" || strings.EqualFold(rec.ShortContextAlternate.Quant.ID, body.QuantID) {
 					return rec.ShortContextAlternate
@@ -849,7 +863,7 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 	}
 
 	var rawYAML string
-	if recCopy.Slot == recommend.SlotSharedPair {
+	if recCopy.Slot == recommend.SlotAllRounder || recCopy.Slot == recommend.SlotSharedPair {
 		rawYAML = recommend.RenderSharedPairYAML(recCopy, caps, targetRuntimeDir, port)
 	} else if recCopy.PairCompanion != nil {
 		rawYAML = recommend.RenderPairYAML(recCopy, *recCopy.PairCompanion, caps, targetRuntimeDir, subagentRuntimeDir, port)
@@ -887,11 +901,16 @@ func (s *Server) handleCreateRecommendedConfig(w http.ResponseWriter, r *http.Re
 		}
 		if mm := s.modelMgr(); mm != nil && target.Quant.Repo != "" && len(target.Quant.Files) > 0 {
 			files := make([]string, 0, len(target.Quant.Files)+1)
-			for _, f := range target.Quant.Files {
-				files = append(files, f.Path)
+			if target.LocalModelPath == "" {
+				for _, f := range target.Quant.Files {
+					files = append(files, f.Path)
+				}
 			}
-			if target.IncludeVision && target.MMProj != nil && target.MMProj.Repo == target.Quant.Repo && target.MMProj.File != "" {
+			if target.IncludeVision && target.MMProj != nil && target.MMProj.Repo == target.Quant.Repo && target.MMProj.File != "" && target.LocalMMProjPath == "" {
 				files = append(files, target.MMProj.File)
+			}
+			if len(files) == 0 {
+				return
 			}
 			job, derr := mm.StartDownload(models.DownloadRequest{
 				Repo:  target.Quant.Repo,
