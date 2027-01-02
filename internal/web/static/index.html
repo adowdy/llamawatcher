@@ -1568,18 +1568,25 @@
 
       <section class="logs-pane">
         <div class="logs-header">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <button id="btnToggleLogs" class="small" title="Collapse or expand server logs">▾ Logs</button>
-            <span>Server Logs</span>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button id="btnToggleLogs" class="small" title="Collapse or expand logs &amp; crash forensics">▾ Logs</button>
+            <div class="nav-tabs" style="padding:2px;">
+              <button id="tabLogsServer" type="button" class="nav-tab active" style="padding:3px 9px;font-size:11.5px;">Server Logs</button>
+              <button id="tabLogsCrashes" type="button" class="nav-tab" style="padding:3px 9px;font-size:11.5px;">Crash Forensics <span id="crashCountBadge" class="pill warn" style="display:none;margin-left:4px;font-size:10px;padding:0 5px;">0</span></button>
+            </div>
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
-            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;">
+            <label id="autoScrollWrap" style="display:flex;align-items:center;gap:5px;cursor:pointer;">
               <input id="autoScroll" type="checkbox" checked /> Auto-scroll
             </label>
             <button id="btnClearLogs" class="small">Clear</button>
+            <button id="btnClearCrashesPane" type="button" class="small" style="display:none;">Clear Crashes</button>
           </div>
         </div>
         <div id="logsBody" class="logs-body"></div>
+        <div id="crashesBody" class="logs-body" style="display:none;font-family:var(--sans);">
+          <div id="crashHistoryList" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
       </section>
       </div>
 
@@ -1818,8 +1825,8 @@
         <div class="bench-card">
           <div class="pane-top">
             <div>
-              <div class="pane-title">Crash Forensics &amp; Alerts</div>
-              <div class="status-meta">Desktop notifications, optional webhook alerts (Discord / Slack / JSON), and structured crash history</div>
+              <div class="pane-title">Crash Alerts &amp; Notifications</div>
+              <div class="status-meta">Desktop notifications, optional webhook alerts (Discord / Slack / JSON), and crash history cleanup</div>
             </div>
             <div class="pane-actions">
               <button id="btnClearCrashes" type="button" class="small">Clear History</button>
@@ -1837,7 +1844,10 @@
               Show desktop toast on crash / recovery
             </label>
           </div>
-          <div id="crashHistoryList" style="display:flex;flex-direction:column;gap:6px;"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);">
+            <span id="settingsCrashSummary" class="status-meta">View structured crash records under <strong>Run Config &amp; Logs → Crash Forensics</strong>.</span>
+            <button id="btnViewCrashForensics" type="button" class="small">Open Crash Forensics ↗</button>
+          </div>
         </div>
 
         <div class="bench-card" id="secretsSettingsCard">
@@ -4572,6 +4582,32 @@ server:
       applyLogsCollapsed(next);
     };
     applyLogsCollapsed(localStorage.getItem('lw_logs_collapsed') === '1');
+
+    let activeLogsPaneTab = 'logs';
+    function setLogsPaneTab(tab) {
+      activeLogsPaneTab = tab === 'crashes' ? 'crashes' : 'logs';
+      const isCrashes = activeLogsPaneTab === 'crashes';
+      if (el('tabLogsServer')) el('tabLogsServer').classList.toggle('active', !isCrashes);
+      if (el('tabLogsCrashes')) el('tabLogsCrashes').classList.toggle('active', isCrashes);
+      if (el('logsBody')) el('logsBody').style.display = isCrashes ? 'none' : '';
+      if (el('crashesBody')) el('crashesBody').style.display = isCrashes ? '' : 'none';
+      if (el('autoScrollWrap')) el('autoScrollWrap').style.display = isCrashes ? 'none' : 'flex';
+      if (el('btnClearLogs')) el('btnClearLogs').style.display = isCrashes ? 'none' : '';
+      if (el('btnClearCrashesPane')) el('btnClearCrashesPane').style.display = isCrashes ? '' : 'none';
+      if (el('viewConfig').classList.contains('logs-collapsed')) {
+        localStorage.setItem('lw_logs_collapsed', '0');
+        applyLogsCollapsed(false);
+      }
+      if (isCrashes) loadCrashHistory();
+    }
+    if (el('tabLogsServer')) el('tabLogsServer').onclick = () => setLogsPaneTab('logs');
+    if (el('tabLogsCrashes')) el('tabLogsCrashes').onclick = () => setLogsPaneTab('crashes');
+    if (el('btnViewCrashForensics')) {
+      el('btnViewCrashForensics').onclick = () => {
+        switchTab('config');
+        setLogsPaneTab('crashes');
+      };
+    }
 
     el('btnClearLogs').onclick = async () => {
       el('logsBody').innerHTML = '';
@@ -7415,16 +7451,31 @@ tasks:
 
     async function loadCrashHistory() {
       const list = el('crashHistoryList');
-      if (!list) return;
+      const badge = el('crashCountBadge');
+      const summary = el('settingsCrashSummary');
       try {
         const data = await api('/api/crashes');
         const items = data.crashes || [];
+        if (badge) {
+          if (items.length > 0) {
+            badge.textContent = String(items.length);
+            badge.style.display = 'inline-flex';
+          } else {
+            badge.style.display = 'none';
+          }
+        }
+        if (summary) {
+          summary.innerHTML = items.length > 0
+            ? `<b>${items.length}</b> crash event${items.length === 1 ? '' : 's'} recorded — view under <strong>Run Config &amp; Logs → Crash Forensics</strong>.`
+            : 'No unexpected crashes recorded.';
+        }
+        if (!list) return;
         if (items.length === 0) {
           list.innerHTML = '<div class="status-meta">No unexpected crashes recorded.</div>';
           return;
         }
         list.innerHTML = '';
-        for (const c of items.slice(0, 15)) {
+        for (const c of items.slice(0, 50)) {
           const card = document.createElement('div');
           card.style.cssText = 'padding:8px 10px;border:1px solid var(--border);border-radius:7px;background:#0b1220;display:flex;flex-direction:column;gap:4px;';
           const badgeCls = c.event_type === 'recovered' ? 'flag-pill' : 'flag-pill warn';
@@ -7445,6 +7496,14 @@ tasks:
           list.appendChild(card);
         }
       } catch (_) {}
+    }
+
+    async function clearCrashHistory() {
+      try {
+        await api('/api/crashes/clear', { method: 'POST' });
+        await loadCrashHistory();
+        showToast('Crash history cleared');
+      } catch (e) { showToast(e.message, true); }
     }
 
     if (el('btnSaveAlerts')) {
@@ -7472,15 +7531,8 @@ tasks:
         } catch (e) { showToast(e.message, true); }
       };
     }
-    if (el('btnClearCrashes')) {
-      el('btnClearCrashes').onclick = async () => {
-        try {
-          await api('/api/crashes/clear', { method: 'POST' });
-          await loadCrashHistory();
-          showToast('Crash history cleared');
-        } catch (e) { showToast(e.message, true); }
-      };
-    }
+    if (el('btnClearCrashes')) el('btnClearCrashes').onclick = clearCrashHistory;
+    if (el('btnClearCrashesPane')) el('btnClearCrashesPane').onclick = clearCrashHistory;
 
     async function loadRouterState() {
       try {
@@ -7720,6 +7772,7 @@ tasks:
       await loadConfigs(false);
       pollPowerStatus();
       pollUpdaterStatus();
+      loadCrashHistory();
       if (!updaterPollTimer) updaterPollTimer = setInterval(() => { if (state.authenticated) pollUpdaterStatus(); }, 30000);
       const st = await api('/api/status');
       renderStatus(st);

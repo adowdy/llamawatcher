@@ -2063,4 +2063,18 @@ func TestDashboardNetworkAccessEndpointAndUI(t *testing.T) {
 			t.Fatalf("expected %q in index.html", needle)
 		}
 	}
+
+	// 6. Crash Forensics records live in a sibling tab of Server Logs (not buried inside Settings).
+	for _, needle := range []string{"tabLogsServer", "tabLogsCrashes", "crashesBody", "crashCountBadge", "btnClearCrashesPane", "btnViewCrashForensics"} {
+		if !strings.Contains(idx, needle) {
+			t.Fatalf("expected %q in index.html", needle)
+		}
+	}
+	crashesBodyIdx := strings.Index(idx, `id="crashesBody"`)
+	crashListIdx := strings.Index(idx, `id="crashHistoryList"`)
+	settingsIdx := strings.Index(idx, `id="viewSettings"`)
+	if crashesBodyIdx < 0 || crashListIdx < crashesBodyIdx || (settingsIdx > 0 && crashListIdx > settingsIdx) {
+		t.Fatalf("expected crashHistoryList inside crashesBody sibling tab before viewSettings (crashesBody=%d crashList=%d viewSettings=%d)",
+			crashesBodyIdx, crashListIdx, settingsIdx)
+	}
 }
